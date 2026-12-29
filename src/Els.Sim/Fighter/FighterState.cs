@@ -54,7 +54,64 @@ public record struct FighterState
     /// <summary>すり抜け中の足場の高さ（<see cref="DropThroughTimer"/> &gt; 0 の間だけ有効）。</summary>
     public float DropThroughY;
 
-    public readonly bool IsFastFalling => Locomotion == FighterLocomotionState.FastFall;
+    // --- 攻撃 ---
+    public MoveId ActiveMove;
+
+    /// <summary>技の経過ティック。出した瞬間が 1。空中技は <see cref="MoveDef.TotalTicks"/> で止まり、着地まで最後のポーズを保つ。</summary>
+    public int MoveTick;
+
+    /// <summary>今の技が1体以上に当たったか。ダッシュ・ジャンプキャンセルの条件になる。</summary>
+    public bool MoveHitConnected;
+
+    /// <summary>技を出すたびに増える番号。同じ攻撃が同じ相手に重ねて当たるのを防ぐ。</summary>
+    public int AttackInstanceId;
+
+    /// <summary>空中攻撃の動作と判定を保ったまま急降下しているか。次段への派生・着地・被弾で解ける。</summary>
+    public bool AttackFastFalling;
+
+    // --- 戦闘の先行入力 ---
+    public InputButtons AttackBufferButton;
+    public int AttackBufferTimer;
+
+    /// <summary>技・ヒットストップ中に成立したダブルタップの方向（<see cref="DashBufferTimer"/> &gt; 0 の間だけ有効）。</summary>
+    public int DashBufferDir;
+    public int DashBufferTimer;
+
+    // --- 被弾 ---
+    /// <summary>残りヒットストップ。この間は入力の記録だけを行い、他は一切進まない。</summary>
+    public int HitstopTimer;
+    public int HitstunTimer;
+    public int DownTimer;
+    public int WakeupTimer;
+    public int InvincibleTimer;
+
+    /// <summary>蓄積ダウン値。</summary>
+    public float Kd;
+    public int KdResetTimer;
+
+    /// <summary>次に着地したときダウンするか。</summary>
+    public bool WillKnockdown;
+
+    /// <summary>次に着地したとき一度跳ね返るか（叩き落とし）。</summary>
+    public bool BounceOnLanding;
+
+    /// <summary>最後に受けた攻撃の <see cref="AttackInstanceId"/>。</summary>
+    public int LastHitAttackId;
+
+    // --- コンボ・MP ---
+    public int ComboCount;
+    public int ComboTimer;
+    public float Mp;
+
+    /// <summary>急降下中か。空中攻撃を出しながらの急降下も含む。</summary>
+    public readonly bool IsFastFalling => Locomotion == FighterLocomotionState.FastFall || AttackFastFalling;
+
+    public readonly bool IsInvincible =>
+        InvincibleTimer > 0 || Locomotion is FighterLocomotionState.Down or FighterLocomotionState.Wakeup;
+
+    /// <summary>のけぞり〜起き上がりの、操作を受け付けない状態か。</summary>
+    public readonly bool IsReacting => Locomotion is FighterLocomotionState.Hitstun or FighterLocomotionState.Launch
+        or FighterLocomotionState.Down or FighterLocomotionState.Wakeup;
 
     /// <summary>本床の上に立った初期状態を作る。</summary>
     public static FighterState CreateGrounded(LineMap map, float s, int facing = 1) => new()

@@ -47,6 +47,9 @@ public sealed record FighterSpec
     /// <summary>急降下中の垂直速度（負の値）。</summary>
     public float FastFallVelocity { get; init; } = -22f;
 
+    /// <summary>急降下を受け付ける上昇速度の上限。既定値では頂点の約15ティック前（三角飛びの受付が終わった直後）から出せ、ジャンプ直後の暴発は防ぐ。空中攻撃中の急降下には適用しない。</summary>
+    public float FastFallMaxVelY { get; init; } = 8.5f;
+
     public float AirSpeed { get; init; } = 4.5f;
 
     /// <summary>空中ダッシュの水平速度。全移動の中で最も速い。</summary>
@@ -72,4 +75,36 @@ public sealed record FighterSpec
     // --- 当たり判定 ---
     public float HurtboxWidth { get; init; } = 0.7f;
     public float HurtboxHeight { get; init; } = 1.22f;
+
+    /// <summary>体同士の押し出しに使う幅。高さは <see cref="HurtboxHeight"/> を使う。</summary>
+    public float PushboxWidth { get; init; } = 0.65f;
+
+    // --- 戦闘 ---
+    public MoveTable Moves { get; init; } = MoveTable.Default;
+
+    /// <summary>攻撃とダッシュキャンセルの先行入力の有効ティック数（押したティックを含む）。</summary>
+    public int AttackBufferFrames { get; init; } = 12;
+
+    /// <summary>踏み込みが終わった後や、歩きから技を出したときの減速。</summary>
+    public float AttackFriction { get; init; } = 60f;
+
+    /// <summary>のけぞり・ダウン中に地面を滑る減速。</summary>
+    public float HitstunFriction { get; init; } = 12f;
+
+    /// <summary>蓄積するとダウンが確定するダウン値。</summary>
+    public float KdMax { get; init; } = 100f;
+
+    /// <summary>のけぞりから復帰した後、ダウン値が 0 に戻るまでのティック数。</summary>
+    public int KdResetDelayFrames { get; init; } = 45;
+
+    public int DownFrames { get; init; } = 24;
+    public int WakeupFrames { get; init; } = 14;
+
+    /// <summary>起き上がって動けるようになった後も続く無敵のティック数。</summary>
+    public int WakeupInvincibleFrames { get; init; } = 10;
+
+    /// <summary>叩き落とされて地面に当たったときに跳ね返る初速。</summary>
+    public float GroundBounceVelocity { get; init; } = 7f;
+
+    public float MaxMp { get; init; } = 300f;
 }

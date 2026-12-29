@@ -1,0 +1,387 @@
+namespace Els.Sim;
+
+/// <summary><see cref="MoveId"/> から技定義を引く不変の表。</summary>
+public sealed class MoveTable
+{
+    public static readonly MoveTable Default = CreateDefault();
+
+    private readonly MoveDef?[] _moves = new MoveDef?[Enum.GetValues<MoveId>().Length];
+
+    public MoveTable(IEnumerable<MoveDef> moves)
+    {
+        foreach (var move in moves)
+        {
+            var box = move.Hitbox;
+            if (move.Id == MoveId.None || _moves[(int)move.Id] is not null)
+            {
+                throw new ArgumentException($"技IDが不正、または重複しています: {move.Id}");
+            }
+
+            if (box.StartTick < 1 || box.EndTick < box.StartTick || box.EndTick > move.TotalTicks)
+            {
+                throw new ArgumentException($"{move.Id} の判定ティックが不正です: {box.StartTick}..{box.EndTick} / {move.TotalTicks}");
+            }
+
+            if (move.IsAirMove && box.EndTick != move.TotalTicks)
+            {
+                throw new ArgumentException($"{move.Id} は空中技なので、判定を最後のティック {move.TotalTicks} まで出し続ける必要があります: {box.EndTick}");
+            }
+
+            _moves[(int)move.Id] = move;
+        }
+    }
+
+    public MoveDef this[MoveId id] =>
+        _moves[(int)id] ?? throw new KeyNotFoundException($"技 {id} は定義されていません。");
+
+    private static MoveTable CreateDefault() => new(
+    [
+        // --- 地上Z連携 ---
+        new MoveDef
+        {
+            Id = MoveId.Z1,
+            Name = "Z1 斬り下ろし",
+            TotalTicks = 24,
+            ComboCancelStartTick = 13,
+            DashCancelStartTick = 14,
+            StepSpeed = 3f,
+            StepStartTick = 2,
+            StepEndTick = 7,
+            NextZ = MoveId.Z2,
+            NextX = MoveId.X1,
+            Hitbox = new HitboxDef
+            {
+                StartTick = 6, EndTick = 10,
+                OffsetS = 0.85f, OffsetY = 0.7f, Width = 1.5f, Height = 1.2f,
+                Damage = 10, MpGain = 4f, KnockdownValue = 10f,
+                HitstunTicks = 24, HitstopTicks = 4, KnockbackS = 2.5f,
+            },
+        },
+        new MoveDef
+        {
+            Id = MoveId.Z2,
+            Name = "Z2 斬り上げ",
+            TotalTicks = 26,
+            ComboCancelStartTick = 14,
+            DashCancelStartTick = 15,
+            TurnCancelStartTick = 12,
+            StepSpeed = 3.5f,
+            StepStartTick = 2,
+            StepEndTick = 8,
+            NextZ = MoveId.Z3,
+            NextX = MoveId.ZZX,
+            Hitbox = new HitboxDef
+            {
+                StartTick = 7, EndTick = 11,
+                OffsetS = 0.9f, OffsetY = 0.75f, Width = 1.6f, Height = 1.3f,
+                Damage = 12, MpGain = 4f, KnockdownValue = 12f,
+                HitstunTicks = 26, HitstopTicks = 4, KnockbackS = 2.8f,
+            },
+        },
+        new MoveDef
+        {
+            Id = MoveId.Z3,
+            Name = "Z3 薙ぎ払い",
+            TotalTicks = 28,
+            ComboCancelStartTick = 15,
+            DashCancelStartTick = 16,
+            TurnCancelStartTick = 13,
+            StepSpeed = 4f,
+            StepStartTick = 2,
+            StepEndTick = 8,
+            NextZ = MoveId.Z4,
+            NextX = MoveId.ZZX,
+            Hitbox = new HitboxDef
+            {
+                StartTick = 8, EndTick = 12,
+                OffsetS = 0.95f, OffsetY = 0.7f, Width = 1.8f, Height = 1.2f,
+                Damage = 15, MpGain = 5f, KnockdownValue = 16f,
+                HitstunTicks = 28, HitstopTicks = 5, KnockbackS = 3.2f,
+            },
+        },
+        new MoveDef
+        {
+            Id = MoveId.Z4,
+            Name = "Z4 吹き飛ばし",
+            TotalTicks = 35,
+            StepSpeed = 5f,
+            StepStartTick = 4,
+            StepEndTick = 11,
+            Hitbox = new HitboxDef
+            {
+                StartTick = 10, EndTick = 15,
+                OffsetS = 1.05f, OffsetY = 0.8f, Width = 2.1f, Height = 1.5f,
+                Damage = 24, MpGain = 8f, KnockdownValue = 45f,
+                HitstunTicks = 34, HitstopTicks = 7, KnockbackS = 8.5f, LaunchY = 7.5f,
+                ForceKnockdown = true,
+            },
+        },
+        new MoveDef
+        {
+            Id = MoveId.ZZX,
+            Name = "ZZX 打ち上げ",
+            TotalTicks = 30,
+            JumpCancelStartTick = 16,
+            DashCancelStartTick = 17,
+            StepSpeed = 4f,
+            StepStartTick = 3,
+            StepEndTick = 9,
+            Hitbox = new HitboxDef
+            {
+                StartTick = 9, EndTick = 13,
+                OffsetS = 0.9f, OffsetY = 1f, Width = 1.7f, Height = 2f,
+                Damage = 18, MpGain = 6f, KnockdownValue = 18f,
+                HitstunTicks = 38, HitstopTicks = 6, KnockbackS = 2.2f, LaunchY = 13f,
+            },
+        },
+
+        // --- 地上X連携（X系は全技、Z系より溜めと余韻を長く、判定を一回り大きくする） ---
+        new MoveDef
+        {
+            Id = MoveId.X1,
+            Name = "X1 強斬り",
+            TotalTicks = 32,
+            ComboCancelStartTick = 19,
+            DashCancelStartTick = 20,
+            StepSpeed = 4f,
+            StepStartTick = 5,
+            StepEndTick = 12,
+            NextX = MoveId.X2,
+            Hitbox = new HitboxDef
+            {
+                StartTick = 11, EndTick = 16,
+                OffsetS = 1.15f, OffsetY = 0.9f, Width = 2.25f, Height = 1.75f,
+                Damage = 22, MpGain = 6f, KnockdownValue = 18f,
+                HitstunTicks = 32, HitstopTicks = 7, KnockbackS = 4.2f,
+            },
+        },
+        new MoveDef
+        {
+            Id = MoveId.X2,
+            Name = "X2 返し薙ぎ",
+            TotalTicks = 35,
+            ComboCancelStartTick = 19,
+            DashCancelStartTick = 21,
+            StepSpeed = 5f,
+            StepStartTick = 5,
+            StepEndTick = 12,
+            NextZ = MoveId.XXZ,
+            NextX = MoveId.X3,
+            Hitbox = new HitboxDef
+            {
+                StartTick = 11, EndTick = 16,
+                OffsetS = 1.2f, OffsetY = 0.9f, Width = 2.35f, Height = 1.75f,
+                Damage = 26, MpGain = 7f, KnockdownValue = 20f,
+                HitstunTicks = 34, HitstopTicks = 8, KnockbackS = 4.8f,
+            },
+        },
+        new MoveDef
+        {
+            Id = MoveId.X3,
+            Name = "X3 重撃",
+            TotalTicks = 44,
+            StepSpeed = 6f,
+            StepStartTick = 8,
+            StepEndTick = 16,
+            Hitbox = new HitboxDef
+            {
+                StartTick = 15, EndTick = 21,
+                OffsetS = 1.3f, OffsetY = 1f, Width = 2.6f, Height = 2.05f,
+                Damage = 38, MpGain = 10f, KnockdownValue = 50f,
+                HitstunTicks = 38, HitstopTicks = 10, KnockbackS = 11.5f, LaunchY = 8.8f,
+                ForceKnockdown = true,
+            },
+        },
+        new MoveDef
+        {
+            Id = MoveId.XXZ,
+            Name = "XXZ 天衝打ち上げ",
+            TotalTicks = 36,
+            JumpCancelStartTick = 19,
+            DashCancelStartTick = 20,
+            StepSpeed = 5f,
+            StepStartTick = 5,
+            StepEndTick = 12,
+            Hitbox = new HitboxDef
+            {
+                StartTick = 11, EndTick = 16,
+                OffsetS = 1.1f, OffsetY = 1.2f, Width = 2.15f, Height = 2.45f,
+                Damage = 28, MpGain = 8f, KnockdownValue = 22f,
+                HitstunTicks = 42, HitstopTicks = 8, KnockbackS = 2.2f, LaunchY = 14.2f,
+            },
+        },
+
+        // --- ダッシュ攻撃 ---
+        new MoveDef
+        {
+            Id = MoveId.DashZ,
+            Name = "→→Z 突進斬り",
+            TotalTicks = 25,
+            ComboCancelStartTick = 13,
+            DashCancelStartTick = 14,
+            StepSpeed = 8.5f,
+            StepStartTick = 1,
+            StepEndTick = 8,
+            NextZ = MoveId.Z2,
+            NextX = MoveId.ZZX,
+            Hitbox = new HitboxDef
+            {
+                StartTick = 6, EndTick = 10,
+                OffsetS = 0.9f, OffsetY = 0.7f, Width = 1.7f, Height = 1.2f,
+                Damage = 12, MpGain = 5f, KnockdownValue = 12f,
+                HitstunTicks = 26, HitstopTicks = 5, KnockbackS = 2.5f,
+            },
+        },
+        new MoveDef
+        {
+            Id = MoveId.DashX,
+            Name = "→→X 突進かち上げ",
+            TotalTicks = 34,
+            JumpCancelStartTick = 19,
+            StepSpeed = 9f,
+            StepStartTick = 2,
+            StepEndTick = 8,
+            Hitbox = new HitboxDef
+            {
+                StartTick = 10, EndTick = 15,
+                OffsetS = 1.1f, OffsetY = 1.05f, Width = 2.15f, Height = 2.05f,
+                Damage = 24, MpGain = 7f, KnockdownValue = 26f,
+                HitstunTicks = 36, HitstopTicks = 8, KnockbackS = 4f, LaunchY = 12.2f,
+            },
+        },
+
+        // --- 空中攻撃（最後のポーズと判定を着地まで保つので、EndTick は TotalTicks に揃える） ---
+        new MoveDef
+        {
+            Id = MoveId.JumpZ,
+            Name = "空中Z 回転斬り",
+            TotalTicks = 23,
+            IsAirMove = true,
+            CancelOnLanding = true,
+            Hitbox = new HitboxDef
+            {
+                StartTick = 6, EndTick = 23,
+                OffsetS = 0.75f, OffsetY = 0.65f, Width = 1.7f, Height = 1.7f,
+                Damage = 11, MpGain = 4f, KnockdownValue = 10f,
+                HitstunTicks = 24, HitstopTicks = 4, KnockbackS = 2f, LaunchY = 6.5f,
+            },
+        },
+        new MoveDef
+        {
+            Id = MoveId.JumpX,
+            Name = "空中X 叩き落とし",
+            TotalTicks = 32,
+            IsAirMove = true,
+            CancelOnLanding = true,
+            Hitbox = new HitboxDef
+            {
+                StartTick = 10, EndTick = 32,
+                OffsetS = 1f, OffsetY = 0.5f, Width = 2.15f, Height = 2.3f,
+                Damage = 22, MpGain = 6f, KnockdownValue = 24f,
+                HitstunTicks = 32, HitstopTicks = 8, KnockbackS = 3f, LaunchY = -14f,
+            },
+        },
+
+        // --- ダッシュ空中Z連携（毎段、慣性を上書きして少し浮く） ---
+        new MoveDef
+        {
+            Id = MoveId.DashJumpZ1,
+            Name = "ダッシュ空中Z1 急襲斬り",
+            TotalTicks = 22,
+            IsAirMove = true,
+            CancelOnLanding = true,
+            ComboCancelStartTick = 11,
+            AirOverrideVelS = 5.4f,
+            AirOverrideVelY = 6.6f,
+            NextZ = MoveId.DashJumpZ2,
+            Hitbox = new HitboxDef
+            {
+                StartTick = 6, EndTick = 22,
+                OffsetS = 0.85f, OffsetY = 0.45f, Width = 1.8f, Height = 1.8f,
+                Damage = 11, MpGain = 4f, KnockdownValue = 10f,
+                HitstunTicks = 25, HitstopTicks = 4, KnockbackS = 2.4f, LaunchY = 6.8f,
+            },
+        },
+        new MoveDef
+        {
+            Id = MoveId.DashJumpZ2,
+            Name = "ダッシュ空中Z2 斬り返し",
+            TotalTicks = 22,
+            IsAirMove = true,
+            CancelOnLanding = true,
+            ComboCancelStartTick = 11,
+            AirOverrideVelS = 5.4f,
+            AirOverrideVelY = 6.6f,
+            NextZ = MoveId.DashJumpZ3,
+            Hitbox = new HitboxDef
+            {
+                StartTick = 6, EndTick = 22,
+                OffsetS = 0.85f, OffsetY = 0.6f, Width = 1.8f, Height = 1.9f,
+                Damage = 13, MpGain = 5f, KnockdownValue = 12f,
+                HitstunTicks = 26, HitstopTicks = 4, KnockbackS = 2.6f, LaunchY = 7f,
+            },
+        },
+        new MoveDef
+        {
+            Id = MoveId.DashJumpZ3,
+            Name = "ダッシュ空中Z3 吹き飛ばし",
+            TotalTicks = 30,
+            IsAirMove = true,
+            CancelOnLanding = true,
+            AirOverrideVelS = 5.4f,
+            AirOverrideVelY = 7f,
+            Hitbox = new HitboxDef
+            {
+                StartTick = 8, EndTick = 30,
+                OffsetS = 1f, OffsetY = 0.65f, Width = 2.1f, Height = 2.1f,
+                Damage = 22, MpGain = 8f, KnockdownValue = 40f,
+                HitstunTicks = 34, HitstopTicks = 7, KnockbackS = 9.2f, LaunchY = 7.5f,
+                ForceKnockdown = true,
+            },
+        },
+
+        // --- ダッシュ空中X連携 ---
+        new MoveDef
+        {
+            Id = MoveId.DashJumpX1,
+            Name = "ダッシュ空中X1 かち上げ",
+            TotalTicks = 27,
+            IsAirMove = true,
+            CancelOnLanding = true,
+            ComboCancelStartTick = 15,
+            AirOverrideVelS = 5.5f,
+            AirOverrideVelY = 6f,
+            NextX = MoveId.DashJumpX2,
+            Hitbox = new HitboxDef
+            {
+                StartTick = 8, EndTick = 27,
+                OffsetS = 1.05f, OffsetY = 0.5f, Width = 2.25f, Height = 2.2f,
+                Damage = 20, MpGain = 6f, KnockdownValue = 16f,
+                HitstunTicks = 30, HitstopTicks = 7, KnockbackS = 3f, LaunchY = 5.5f,
+            },
+        },
+        new MoveDef
+        {
+            Id = MoveId.DashJumpX2,
+            Name = "ダッシュ空中X2 急降下突き",
+            TotalTicks = 44,
+            IsAirMove = true,
+            CancelOnLanding = true,
+
+            // 一瞬浮いて構えてから突っ込む。
+            AirOverrideVelS = 3f,
+            AirOverrideVelY = 3f,
+            DiveStartTick = 8,
+            DiveVelS = 8.5f,
+            DiveVelY = -18.5f,
+            Hitbox = new HitboxDef
+            {
+                StartTick = 8, EndTick = 44,
+                OffsetS = 0.85f, OffsetY = 0.35f, Width = 2.05f, Height = 2.2f,
+                Damage = 34, MpGain = 9f, KnockdownValue = 45f,
+                HitstunTicks = 38, HitstopTicks = 9, KnockbackS = 11.0f, LaunchY = 7.5f,
+                ForceKnockdown = true,
+            },
+        },
+    ]);
+}

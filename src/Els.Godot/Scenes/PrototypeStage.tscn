@@ -6,6 +6,7 @@
 [ext_resource type="Script" path="res://Scripts/View/FighterView3D.cs" id="4_fighter"]
 [ext_resource type="Script" path="res://Scripts/View/LineCameraRig.cs" id="5_camera"]
 [ext_resource type="Script" path="res://Scripts/View/DebugHud.cs" id="6_hud"]
+[ext_resource type="Script" path="res://Scripts/Audio/BattleAudio.cs" id="7_audio"]
 
 [sub_resource type="Resource" id="FighterSpec"]
 script = ExtResource("2_spec")
@@ -25,12 +26,13 @@ sky = SubResource("Sky")
 ambient_light_source = 3
 tonemap_mode = 2
 
-[node name="PrototypeStage" type="Node3D" node_paths=PackedStringArray("Stage", "Fighter", "CameraRig", "Hud")]
+[node name="PrototypeStage" type="Node3D" node_paths=PackedStringArray("Stage", "Fighter", "CameraRig", "Hud", "Audio")]
 script = ExtResource("1_runner")
 Stage = NodePath("Stage3D")
 Fighter = NodePath("Stage3D/FighterView3D")
 CameraRig = NodePath("LineCameraRig")
 Hud = NodePath("DebugHud")
+Audio = NodePath("BattleAudio")
 Spec = SubResource("FighterSpec")
 
 [node name="WorldEnvironment" type="WorldEnvironment" parent="."]
@@ -61,3 +63,6 @@ far = 200.0
 
 [node name="DebugHud" type="CanvasLayer" parent="."]
 script = ExtResource("6_hud")
+
+[node name="BattleAudio" type="Node" parent="."]
+script = ExtResource("7_audio")

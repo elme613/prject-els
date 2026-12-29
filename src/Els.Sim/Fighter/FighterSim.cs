@@ -1,10 +1,10 @@
 namespace Els.Sim;
 
 /// <summary>
-/// ファイターの移動を1ティック(1/60秒)進める純粋関数。
+/// ファイター1体の移動・技・被弾後の動きを1ティック(1/60秒)進める純粋関数。攻撃の当たりは <see cref="CombatWorld"/> が解決する。
 /// 乱数・時刻・静的な可変状態に依存せず、結果は引数だけで決まる。
 /// </summary>
-public static class FighterSim
+public static partial class FighterSim
 {
     public const int TicksPerSecond = 60;
     public const float Dt = 1f / 60f;
@@ -22,41 +22,50 @@ public static class FighterSim
         events = FighterEvents.None;
 
         state.Tick++;
-        state.StateTicks++;
 
         var held = input.Buttons;
         var pressed = held & ~previous.PrevButtons;
+        var frozen = previous.HitstopTimer > 0;
 
         state.MoveDir = ResolveMoveDir(previous.MoveDir, held, pressed);
-        var dashDir = UpdateDoubleTap(ref state, held, pressed, spec);
+        var dashDir = UpdateDoubleTap(ref state, held, pressed, spec, frozen);
         var jumpPressed = (pressed & JumpButtons) != 0;
+        UpdateBuffers(ref state, pressed, jumpPressed, dashDir, spec, frozen);
+        state.PrevButtons = held;
 
-        if (jumpPressed)
+        if (frozen)
         {
-            state.JumpBufferTimer = spec.JumpBufferFrames;
-        }
-        else if (state.JumpBufferTimer > 0)
-        {
-            state.JumpBufferTimer--;
+            state.HitstopTimer--;
+            TryStartAttackFastFall(ref state, pressed, spec, ref events);
+            return state;
         }
 
+        state.StateTicks++;
+        UpdateCombatTimers(ref state);
         if (state.DropThroughTimer > 0)
         {
             state.DropThroughTimer--;
         }
 
-        if (state.Grounded)
+        if (state.IsReacting)
         {
-            UpdateGrounded(ref state, held, pressed, jumpPressed, dashDir, spec, map, ref events);
+            UpdateReaction(ref state, spec, ref events);
         }
-        else
+        else if (!UpdateAttack(ref state, ref dashDir, spec, ref events))
         {
-            UpdateAirborne(ref state, pressed, dashDir, spec, ref events);
+            if (state.Grounded)
+            {
+                UpdateGrounded(ref state, pressed, dashDir, spec, map, ref events);
+            }
+            else
+            {
+                UpdateAirborne(ref state, pressed, dashDir, spec, ref events);
+            }
         }
 
+        // 技を出した・派生したのと同じティックに押した↓も拾えるよう、技の処理の後に見る。
+        TryStartAttackFastFall(ref state, pressed, spec, ref events);
         Integrate(ref state, spec, map, ref events);
-
-        state.PrevButtons = held;
         return state;
     }
 
@@ -88,7 +97,8 @@ public static class FighterSim
         };
 
     /// <returns>このティックでダブルタップが成立した方向。不成立なら 0。</returns>
-    private static int UpdateDoubleTap(ref FighterState state, InputButtons held, InputButtons pressed, FighterSpec spec)
+    private static int UpdateDoubleTap(
+        ref FighterState state, InputButtons held, InputButtons pressed, FighterSpec spec, bool frozen)
     {
         if (state.DoubleTapDir != 0)
         {
@@ -112,7 +122,7 @@ public static class FighterSim
             state.DoubleTapTimer = spec.DoubleTapFrames;
             state.DoubleTapReleased = false;
         }
-        else if (state.DoubleTapTimer > 0 && --state.DoubleTapTimer == 0)
+        else if (!frozen && state.DoubleTapTimer > 0 && --state.DoubleTapTimer == 0)
         {
             ClearDoubleTap(ref state);
         }
@@ -129,9 +139,7 @@ public static class FighterSim
 
     private static void UpdateGrounded(
         ref FighterState state,
-        InputButtons held,
         InputButtons pressed,
-        bool jumpPressed,
         int dashDir,
         FighterSpec spec,
         LineMap map,
@@ -145,8 +153,8 @@ public static class FighterSim
         }
 
         // 着地硬直中の「↓を押したままジャンプ」は急降下直後の跳び直しなので、足場降りよりジャンプを優先する。
-        var dropByJump = jumpPressed
-            && (held & InputButtons.Down) != 0
+        var dropByJump = (pressed & JumpButtons) != 0
+            && IsHeld(state, InputButtons.Down)
             && state.Locomotion != FighterLocomotionState.Landing;
         if (((pressed & InputButtons.Down) != 0 || dropByJump) && map.CanDropThrough(state.S, state.Y))
         {
@@ -154,7 +162,7 @@ public static class FighterSim
             return;
         }
 
-        if (state.JumpBufferTimer > 0)
+        if (state.JumpBufferTimer > 0 || IsHeld(state, JumpButtons))
         {
             StartJump(ref state, spec, ref events);
             return;
@@ -237,12 +245,10 @@ public static class FighterSim
             StartAirDash(ref state, spec, ref events);
         }
 
-        if ((pressed & InputButtons.Down) != 0 && !state.IsFastFalling)
+        // 上昇の勢いが強いうちは受け付けず、ジャンプ直後の暴発を防ぐ。
+        if ((pressed & InputButtons.Down) != 0 && !state.IsFastFalling && state.VelY <= spec.FastFallMaxVelY)
         {
-            state.CoyoteTimer = 0;
-            state.CanReverseJump = false;
-            SetLocomotion(ref state, FighterLocomotionState.FastFall);
-            events |= FighterEvents.FastFallStarted;
+            StartFastFall(ref state, ref events);
         }
 
         UpdateAirControl(ref state, spec, ref events);
@@ -323,6 +329,7 @@ public static class FighterSim
 
     private static void Integrate(ref FighterState state, FighterSpec spec, LineMap map, ref FighterEvents events)
     {
+        var previousS = state.S;
         var targetS = state.S + (state.VelS * Dt);
         state.S = map.ClampS(targetS);
         if (state.S != targetS)
@@ -334,7 +341,25 @@ public static class FighterSim
         {
             if (!map.IsSupported(state.S, state.Y))
             {
+                // 体の押し出しですでに足場の外へ出ているときは、戻しても宙に浮くだけなのでそのまま落とす。
+                if (state.Locomotion is FighterLocomotionState.Down or FighterLocomotionState.Wakeup
+                    && map.IsSupported(previousS, state.Y))
+                {
+                    // 倒れたままの滑りでは足場から落ちず、端で止まる。攻撃の踏み込みでは、技を打ち切って落ちる。
+                    state.S = previousS;
+                    state.VelS = 0f;
+                    return;
+                }
+
                 state.Grounded = false;
+                if (state.Locomotion == FighterLocomotionState.Hitstun)
+                {
+                    SetLocomotion(ref state, FighterLocomotionState.Launch);
+                    events |= FighterEvents.LeftGround;
+                    return;
+                }
+
+                ClearAttack(ref state);
                 state.LandingTimer = 0;
                 state.CoyoteTimer = spec.CoyoteFrames;
                 SetLocomotion(ref state, FighterLocomotionState.Fall);
@@ -344,8 +369,8 @@ public static class FighterSim
             return;
         }
 
-        state.VelY = state.IsFastFalling
-            ? spec.FastFallVelocity
+        state.VelY = state.IsFastFalling ? spec.FastFallVelocity
+            : IsDiving(state, spec) ? spec.Moves[state.ActiveMove].DiveVelY
             : MathF.Max(state.VelY - (spec.Gravity * Dt), -spec.MaxFallSpeed);
 
         // 三角飛びは上昇の勢いが強い間だけで、下限速度を下回ったら権利を失う。
@@ -356,9 +381,9 @@ public static class FighterSim
         }
 
         var nextY = state.Y + (state.VelY * Dt);
+        float? ignoredY = state.DropThroughTimer > 0 ? state.DropThroughY : null;
         if (state.VelY <= 0f)
         {
-            float? ignoredY = state.DropThroughTimer > 0 ? state.DropThroughY : null;
             if (map.TryFindLanding(state.S, state.Y, nextY, ignoredY, out var landingY))
             {
                 Land(ref state, landingY, spec, ref events);
@@ -366,10 +391,19 @@ public static class FighterSim
             }
 
             // 空中ダッシュは下降中も着地か急降下まで続く。
-            if (!state.IsFastFalling && state.Locomotion != FighterLocomotionState.AirDash)
+            if (!state.IsFastFalling && state.Locomotion is not (FighterLocomotionState.AirDash
+                or FighterLocomotionState.Attack or FighterLocomotionState.Launch))
             {
                 SetLocomotion(ref state, FighterLocomotionState.Fall);
             }
+        }
+        else if (state.Locomotion == FighterLocomotionState.Attack
+            && spec.Moves[state.ActiveMove] is { IsAirMove: true, CancelOnLanding: true }
+            && map.TryFindStepUpLanding(state.S, state.Y, nextY, ignoredY, out var stepUpY))
+        {
+            // 空中攻撃中は、上昇中でも足が台の上面に届いた時点で乗る。攻撃していないジャンプは従来どおり下からすり抜ける。
+            Land(ref state, stepUpY, spec, ref events);
+            return;
         }
 
         state.Y = nextY;
@@ -384,10 +418,32 @@ public static class FighterSim
         state.CoyoteTimer = 0;
         state.DropThroughTimer = 0;
         state.DropThroughY = 0f;
-        events |= FighterEvents.Landed;
+        events |= state.IsFastFalling || IsDiving(state, spec)
+            ? FighterEvents.Landed | FighterEvents.FastFallLanded
+            : FighterEvents.Landed;
+        state.AttackFastFalling = false;
 
-        // 先行入力ジャンプとダッシュ継続は、着地したそのティックで硬直を飛ばして発動する。
-        if (state.JumpBufferTimer > 0)
+        if (state.Locomotion == FighterLocomotionState.Launch)
+        {
+            LandFromLaunch(ref state, spec);
+            return;
+        }
+
+        if (state.Locomotion == FighterLocomotionState.Attack)
+        {
+            if (!spec.Moves[state.ActiveMove].CancelOnLanding)
+            {
+                return;
+            }
+
+            // 方向キーを入れたままでもダッシュへ流れず、地上の始動技につながるようにする。
+            ClearAttack(ref state);
+            state.DashMomentum = false;
+        }
+
+        // ジャンプ（先行入力・押しっぱなし）とダッシュ継続は、着地したそのティックで硬直を飛ばして発動する。
+        // 押しっぱなしの連続ジャンプよりは、攻撃の先行入力（着地キャンセルからの Z1 など）を優先する。
+        if (state.JumpBufferTimer > 0 || (IsHeld(state, JumpButtons) && state.AttackBufferTimer <= 0))
         {
             StartJump(ref state, spec, ref events);
         }
@@ -431,6 +487,15 @@ public static class FighterSim
         state.Locomotion = FighterLocomotionState.AirDash;
         state.StateTicks = 0;
         events |= FighterEvents.DashStarted;
+    }
+
+    /// <summary>急降下へ移行する。落下速度は <see cref="Integrate"/> が与える。</summary>
+    private static void StartFastFall(ref FighterState state, ref FighterEvents events)
+    {
+        state.CoyoteTimer = 0;
+        state.CanReverseJump = false;
+        SetLocomotion(ref state, FighterLocomotionState.FastFall);
+        events |= FighterEvents.FastFallStarted;
     }
 
     private static void StartJump(ref FighterState state, FighterSpec spec, ref FighterEvents events)
@@ -481,6 +546,9 @@ public static class FighterSim
         state.CoyoteTimer = 0;
         state.JumpBufferTimer = 0;
     }
+
+    /// <summary>このティックで押されているか。<see cref="Step"/> の冒頭で今回の入力を <see cref="FighterState.PrevButtons"/> に記録済みの前提。</summary>
+    private static bool IsHeld(in FighterState state, InputButtons buttons) => (state.PrevButtons & buttons) != 0;
 
     private static void SetLocomotion(ref FighterState state, FighterLocomotionState next)
     {

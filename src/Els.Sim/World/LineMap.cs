@@ -70,6 +70,33 @@ public sealed class LineMap
         return found;
     }
 
+    /// <summary>
+    /// prevY → nextY の上昇で、足が下から上面へ届いた足場（＝条件を満たす中で最も低い足場）を探す。
+    /// すでに上面以上にいる足場は対象にならないので、足場から跳んだ直後に元の足場へ吸い戻されることはない。
+    /// </summary>
+    /// <param name="ignoredOneWayY">すり抜け中の足場の高さ。この高さのすり抜け足場だけを無視する。</param>
+    public bool TryFindStepUpLanding(float s, float prevY, float nextY, float? ignoredOneWayY, out float landingY)
+    {
+        var found = false;
+        landingY = 0f;
+
+        foreach (var p in _platforms)
+        {
+            if (!p.ContainsS(s) || prevY >= p.Y || nextY < p.Y || (p.IsOneWay && ignoredOneWayY == p.Y))
+            {
+                continue;
+            }
+
+            if (!found || p.Y < landingY)
+            {
+                found = true;
+                landingY = p.Y;
+            }
+        }
+
+        return found;
+    }
+
     /// <summary>足元（s, y）に立てる床があるか。接地中のYは床の高さへ厳密にスナップされている前提。</summary>
     public bool IsSupported(float s, float y)
     {

@@ -3,7 +3,7 @@ using Godot;
 
 namespace Els.Game.Data;
 
-/// <summary>インスペクターで調整する移動性能。Simへは不変の <see cref="FighterSpec"/> に変換して渡す。</summary>
+/// <summary>インスペクターで調整する移動・戦闘性能。Simへは不変の <see cref="FighterSpec"/> に変換して渡す。</summary>
 [GlobalClass]
 public partial class FighterSpecResource : Resource
 {
@@ -27,6 +27,7 @@ public partial class FighterSpecResource : Resource
     [Export] public float Gravity { get; set; } = FighterSpec.Default.Gravity;
     [Export] public float MaxFallSpeed { get; set; } = FighterSpec.Default.MaxFallSpeed;
     [Export] public float FastFallVelocity { get; set; } = FighterSpec.Default.FastFallVelocity;
+    [Export] public float FastFallMaxVelY { get; set; } = FighterSpec.Default.FastFallMaxVelY;
     [Export] public float AirSpeed { get; set; } = FighterSpec.Default.AirSpeed;
     [Export] public float AirDashSpeed { get; set; } = FighterSpec.Default.AirDashSpeed;
     [Export] public float AirAcceleration { get; set; } = FighterSpec.Default.AirAcceleration;
@@ -38,9 +39,22 @@ public partial class FighterSpecResource : Resource
     [Export] public int DropThroughFrames { get; set; } = FighterSpec.Default.DropThroughFrames;
     [Export] public float DropThroughVelocity { get; set; } = FighterSpec.Default.DropThroughVelocity;
 
-    [ExportGroup("Hurtbox")]
+    [ExportGroup("Body")]
     [Export] public float HurtboxWidth { get; set; } = FighterSpec.Default.HurtboxWidth;
     [Export] public float HurtboxHeight { get; set; } = FighterSpec.Default.HurtboxHeight;
+    [Export] public float PushboxWidth { get; set; } = FighterSpec.Default.PushboxWidth;
+
+    [ExportGroup("Combat")]
+    [Export] public int AttackBufferFrames { get; set; } = FighterSpec.Default.AttackBufferFrames;
+    [Export] public float AttackFriction { get; set; } = FighterSpec.Default.AttackFriction;
+    [Export] public float HitstunFriction { get; set; } = FighterSpec.Default.HitstunFriction;
+    [Export] public float KdMax { get; set; } = FighterSpec.Default.KdMax;
+    [Export] public int KdResetDelayFrames { get; set; } = FighterSpec.Default.KdResetDelayFrames;
+    [Export] public int DownFrames { get; set; } = FighterSpec.Default.DownFrames;
+    [Export] public int WakeupFrames { get; set; } = FighterSpec.Default.WakeupFrames;
+    [Export] public int WakeupInvincibleFrames { get; set; } = FighterSpec.Default.WakeupInvincibleFrames;
+    [Export] public float GroundBounceVelocity { get; set; } = FighterSpec.Default.GroundBounceVelocity;
+    [Export] public float MaxMp { get; set; } = FighterSpec.Default.MaxMp;
 
     public FighterSpec ToSpec() => new()
     {
@@ -59,6 +73,7 @@ public partial class FighterSpecResource : Resource
         Gravity = Gravity,
         MaxFallSpeed = MaxFallSpeed,
         FastFallVelocity = FastFallVelocity,
+        FastFallMaxVelY = FastFallMaxVelY,
         AirSpeed = AirSpeed,
         AirDashSpeed = AirDashSpeed,
         AirAcceleration = AirAcceleration,
@@ -69,5 +84,16 @@ public partial class FighterSpecResource : Resource
         DropThroughVelocity = DropThroughVelocity,
         HurtboxWidth = HurtboxWidth,
         HurtboxHeight = HurtboxHeight,
+        PushboxWidth = PushboxWidth,
+        AttackBufferFrames = AttackBufferFrames,
+        AttackFriction = AttackFriction,
+        HitstunFriction = HitstunFriction,
+        KdMax = KdMax,
+        KdResetDelayFrames = KdResetDelayFrames,
+        DownFrames = DownFrames,
+        WakeupFrames = WakeupFrames,
+        WakeupInvincibleFrames = WakeupInvincibleFrames,
+        GroundBounceVelocity = GroundBounceVelocity,
+        MaxMp = MaxMp,
     };
 }

@@ -64,6 +64,13 @@ public class FighterSimTests
 
         public int HoldUntilLanded(InputButtons buttons) => HoldUntil(buttons, r => r.Had(FighterEvents.Landed));
 
+        /// <summary>空中で下降に転じる（急降下を出せるようになる）まで入力を続ける。</summary>
+        public Runner ToApex(InputButtons buttons)
+        {
+            HoldUntil(buttons, r => !r.State.Grounded && r.State.VelY <= 0f);
+            return this;
+        }
+
         public bool Had(FighterEvents e) => (LastEvents & e) != 0;
 
         public Runner StartDash(InputButtons dir)
@@ -177,16 +184,50 @@ public class FighterSimTests
     [Theory]
     [InlineData(Jump)]
     [InlineData(Up)]
-    public void Jump_TriggersOnPressEdgeOnly(InputButtons button)
+    public void Jump_HeldButton_RepeatsOnEveryLandingTick_UntilReleased(InputButtons button)
     {
         var r = new Runner(FlatMap).Hold(button);
-        Assert.Equal(FighterLocomotionState.Jump, r.State.Locomotion);
-        Assert.True(r.Had(FighterEvents.Jumped));
+        AssertRepeatsJump(r, button, FighterLocomotionState.Jump, Spec.JumpVelocity);
 
-        // 押しっぱなしでは再ジャンプしない。
-        r.HoldUntilLanded(button);
-        r.Hold(button, 10);
-        Assert.Equal(FighterLocomotionState.Idle, r.State.Locomotion);
+        // 離せばそこで止まる。
+        r.HoldUntilLanded(None);
+        Assert.False(r.Had(FighterEvents.Jumped));
+        Assert.Equal(FighterLocomotionState.Landing, r.State.Locomotion);
+    }
+
+    [Fact]
+    public void DashJump_HeldButtons_RepeatDashJump()
+    {
+        var r = new Runner(FlatMap, 5f).StartDash(Right).Hold(Right | Jump);
+        AssertRepeatsJump(r, Right | Jump, FighterLocomotionState.DashJump, Spec.DashJumpVelocity);
+    }
+
+    /// <summary>押しっぱなしの間、着地したそのティックで同じジャンプが出続けること。</summary>
+    private static void AssertRepeatsJump(Runner r, InputButtons held, FighterLocomotionState expected, float velY)
+    {
+        for (var i = 0; i < 3; i++)
+        {
+            Assert.True(r.Had(FighterEvents.Jumped));
+            Assert.Equal(expected, r.State.Locomotion);
+            r.HoldUntilLanded(held);
+        }
+
+        Assert.True(r.Had(FighterEvents.Jumped));
+        Assert.Equal(expected, r.State.Locomotion);
+        Assert.Equal(velY, r.State.VelY);
+        Assert.False(r.State.Grounded);
+    }
+
+    [Fact]
+    public void Jump_WithDownHeldOnGround_IsSameHeightAsNormalJump()
+    {
+        // ↓を押していても、床の上では通常のジャンプ・ダッシュジャンプのまま変わらない。
+        Assert.Equal(NormalJumpApex(), Apex(new Runner(FlatMap).Hold(Down, 5).Hold(Down | Jump), Down));
+
+        var dash = new Runner(FlatMap).StartDash(Right).Hold(Right | Down | Jump);
+        Assert.Equal(FighterLocomotionState.DashJump, dash.State.Locomotion);
+        Assert.True(dash.State.CanReverseJump);
+        Assert.Equal(Apex(new Runner(FlatMap).StartDash(Right).Hold(Right | Jump), Right), Apex(dash, Right));
     }
 
     [Fact]
@@ -235,8 +276,7 @@ public class FighterSimTests
     /// <summary>直前のジャンプから下降に転じるまで入力を続け、最高到達高度を返す。</summary>
     private static float Apex(Runner r, InputButtons held)
     {
-        r.HoldUntil(held, x => x.State.VelY <= 0f);
-        return r.State.Y;
+        return r.ToApex(held).State.Y;
     }
 
     private static float NormalJumpApex() => Apex(new Runner(FlatMap).Hold(Jump), None);
@@ -568,7 +608,7 @@ public class FighterSimTests
     [Fact]
     public void DashFastFall_OppositeInput_CancelsDashButKeepsFastFall()
     {
-        var r = new Runner(FlatMap).StartDash(Right).Hold(Right | Jump).Hold(Right, 15).Hold(Right | Down);
+        var r = new Runner(FlatMap).StartDash(Right).Hold(Right | Jump).ToApex(Right).Hold(Right | Down);
         Assert.True(r.State.IsFastFalling);
 
         AssertReversesWithoutJump(r, Left);
@@ -612,7 +652,7 @@ public class FighterSimTests
         var r = new Runner(FlatMap).Hold(Jump).Hold(None, 5).Hold(Right).Hold(None).Hold(Right, 3);
         Assert.Equal(FighterLocomotionState.AirDash, r.State.Locomotion);
 
-        r.Hold(Right | Down);
+        r.ToApex(Right).Hold(Right | Down);
         Assert.Equal(FighterLocomotionState.FastFall, r.State.Locomotion);
         Assert.True(r.Had(FighterEvents.FastFallStarted));
         Assert.True(r.State.DashMomentum);
@@ -638,17 +678,86 @@ public class FighterSimTests
     [Fact]
     public void FastFall_ShortensTimeToLand()
     {
-        var normal = new Runner(FlatMap).Hold(Jump).Hold(None, 15);
+        var normal = new Runner(FlatMap).Hold(Jump).ToApex(None);
         var normalTicks = normal.HoldUntilLanded(None);
 
-        var fast = new Runner(FlatMap).Hold(Jump).Hold(None, 15).Hold(Down);
+        var fast = new Runner(FlatMap).Hold(Jump).ToApex(None).Hold(Down);
         Assert.Equal(FighterLocomotionState.FastFall, fast.State.Locomotion);
         Assert.True(fast.Had(FighterEvents.FastFallStarted));
         Assert.Equal(Spec.FastFallVelocity, fast.State.VelY);
         var fastTicks = 1 + fast.HoldUntilLanded(Down);
 
-        Assert.True(fastTicks * 3 <= normalTicks, $"fast={fastTicks}, normal={normalTicks}");
+        Assert.True(fastTicks * 2 <= normalTicks, $"fast={fastTicks}, normal={normalTicks}");
         Assert.Equal(0f, fast.State.Y);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FastFall_AvailableOnlyAfterRiseSlowsDown(bool dashJump)
+    {
+        var start = dashJump ? new Runner(FlatMap).StartDash(Right).Hold(Right | Jump) : new Runner(FlatMap).Hold(Jump);
+        var apex = Apex(new Runner(FlatMap, start.State), None);
+        var firstHeight = 0f;
+        var risingTicks = 0;
+        for (var r = start; r.State.VelY > 0f; r.Hold(None))
+        {
+            // 上昇中の各ティックから、それぞれ↓を押した場合を試す。
+            var tried = new Runner(FlatMap, r.State).Hold(Down);
+            var expected = r.State.VelY <= Spec.FastFallMaxVelY;
+            Assert.Equal(expected, tried.Had(FighterEvents.FastFallStarted));
+            Assert.Equal(expected, tried.State.IsFastFalling);
+            Assert.Equal(
+                expected ? Spec.FastFallVelocity : r.State.VelY - (Spec.Gravity * FighterSim.Dt), tried.State.VelY, 0.001f);
+            if (expected)
+            {
+                firstHeight = firstHeight == 0f ? r.State.Y : firstHeight;
+                risingTicks++;
+            }
+        }
+
+        Assert.InRange(risingTicks, 14, 16);
+        Assert.True(firstHeight > apex * 0.55f, $"first={firstHeight}, apex={apex}");
+    }
+
+    [Theory]
+    [InlineData(8.5f, true)]
+    [InlineData(8.51f, false)]
+    public void FastFall_MaxVelYBoundary(float velY, bool expected)
+    {
+        Assert.Equal(8.5f, Spec.FastFallMaxVelY);
+        var state = FighterState.CreateGrounded(FlatMap, 30f) with
+        {
+            Y = 2f, VelY = velY, Grounded = false, Locomotion = FighterLocomotionState.Jump,
+        };
+        var r = new Runner(FlatMap, state).Hold(Down);
+        Assert.Equal(expected, r.Had(FighterEvents.FastFallStarted));
+        Assert.Equal(expected, r.State.IsFastFalling);
+    }
+
+    [Fact]
+    public void FastFall_RequiresPressEdge()
+    {
+        // ジャンプ直後から押したままでは頂点を過ぎても出ず、押し直すと出る。
+        var r = new Runner(FlatMap).Hold(Jump).Hold(None, 5).ToApex(Down).Hold(Down, 3);
+        Assert.False((r.AllEvents & FighterEvents.FastFallStarted) != 0);
+        r.Hold(None).Hold(Down);
+        Assert.True(r.Had(FighterEvents.FastFallStarted));
+    }
+
+    [Theory]
+    [InlineData(None)]
+    [InlineData(Right)] // 着地と同時にダッシュへ続く場合。
+    [InlineData(Jump)] // 着地と同時に跳び直す場合。
+    public void FastFallLanded_FiresOnlyWhenLandingFromFastFall(InputButtons held)
+    {
+        var fast = new Runner(FlatMap).StartDash(Right).Hold(Right | Jump).ToApex(Right).Hold(Right | Down);
+        fast.HoldUntilLanded(held);
+        Assert.True(fast.Had(FighterEvents.FastFallLanded));
+
+        var normal = new Runner(FlatMap).StartDash(Right).Hold(Right | Jump).ToApex(Right);
+        normal.HoldUntilLanded(held);
+        Assert.False((normal.AllEvents & FighterEvents.FastFallLanded) != 0);
     }
 
     // ---- 5. すり抜け足場 ----
@@ -676,12 +785,13 @@ public class FighterSimTests
 
     [Theory]
     [InlineData(None, Down)]
+    [InlineData(None, Down | Jump)]
     [InlineData(Down, Down | Jump)]
+    [InlineData(Down, Down | Up)]
     public void OneWayPlatform_DropsThrough(InputButtons before, InputButtons trigger)
     {
         // before=Down は「押しっぱなし」の再現なので、押下履歴だけを与えて立ち上がりを発生させない。
-        var r = new Runner(PlatformMap, OnPlatform(PlatformY) with { PrevButtons = before });
-        r.Hold(before, 5);
+        var r = new Runner(PlatformMap, OnPlatform(PlatformY) with { PrevButtons = before }).Hold(before, 5);
         Assert.True(r.State.Grounded);
 
         r.Hold(trigger);
@@ -689,6 +799,15 @@ public class FighterSimTests
         Assert.False(r.Had(FighterEvents.Jumped));
         Assert.True(r.State.Y < PlatformY);
 
+        r.HoldUntilLanded(None);
+        Assert.Equal(0f, r.State.Y);
+    }
+
+    [Fact]
+    public void OneWayPlatform_JumpRightAfterDropping_DoesNotJumpBack()
+    {
+        var r = new Runner(PlatformMap, OnPlatform(PlatformY)).Hold(Down).Hold(Down | Jump);
+        Assert.False(r.Had(FighterEvents.Jumped));
         r.HoldUntilLanded(None);
         Assert.Equal(0f, r.State.Y);
     }
@@ -776,7 +895,7 @@ public class FighterSimTests
             r.Hold(Right | Jump);
             Assert.Equal(FighterLocomotionState.DashJump, r.State.Locomotion);
 
-            r.Hold(Right, 8).Hold(Right | Down);
+            r.ToApex(Right).Hold(Right | Down);
             Assert.Equal(FighterLocomotionState.FastFall, r.State.Locomotion);
 
             // 着地したそのティックで Landing を挟まずダッシュが続く。
@@ -789,7 +908,8 @@ public class FighterSimTests
     [Fact]
     public void VStep_BufferedJumpDuringFastFall_DashJumpsOnLandingTick()
     {
-        var r = new Runner(FlatMap).StartDash(Right).Hold(Right | Jump).Hold(Right, 8).Hold(Right | Down);
+        var r = new Runner(FlatMap).StartDash(Right).Hold(Right | Jump).ToApex(Right).Hold(Right | Down, 4);
+        Assert.True(r.State.IsFastFalling);
         r.Hold(Right | Down | Jump);
         r.HoldUntilLanded(Right);
         Assert.True(r.Had(FighterEvents.DashJumped));
@@ -799,7 +919,8 @@ public class FighterSimTests
     [Fact]
     public void VStep_NeutralLanding_CanRedashOrDashJumpFromLandingLag()
     {
-        var landed = new Runner(FlatMap).StartDash(Right).Hold(Right | Jump).Hold(None, 8).Hold(Down);
+        var landed = new Runner(FlatMap).StartDash(Right).Hold(Right | Jump).ToApex(None).Hold(Down);
+        Assert.True(landed.State.IsFastFalling);
         landed.HoldUntilLanded(None);
         Assert.Equal(FighterLocomotionState.Landing, landed.State.Locomotion);
 
@@ -818,9 +939,10 @@ public class FighterSimTests
     [Fact]
     public void VStep_OnOneWayPlatform_JumpWithDownHeldDoesNotDropDuringLanding()
     {
-        var landing = new Runner(PlatformMap, OnPlatform(PlatformY)).Hold(Jump).Hold(None, 5);
+        var landing = new Runner(PlatformMap, OnPlatform(PlatformY)).Hold(Jump).ToApex(None);
         landing.HoldUntilLanded(Down);
-        Assert.Equal(PlatformY, landing.State.Y);
+        Assert.True(landing.Had(FighterEvents.FastFallLanded));
+        Assert.Equal(UpperPlatformY, landing.State.Y);
 
         landing.Hold(Down | Jump);
         Assert.True(landing.Had(FighterEvents.Jumped));
@@ -853,8 +975,11 @@ public class FighterSimTests
         Assert.Equal(a, b);
         Assert.Equal(inputs.Length, a.Tick);
 
-        // 入力列が主要な動作を実際に通っていること。
-        Assert.Equal(Enum.GetValues<FighterEvents>().Aggregate((x, y) => x | y), seen);
+        // 入力列が主要な移動動作を実際に通っていること（戦闘イベントは CombatSimTests で検証する）。
+        Assert.Equal(
+            Enum.GetValues<FighterEvents>().Where(e => e is < FighterEvents.AttackStarted or FighterEvents.FastFallLanded)
+                .Aggregate((x, y) => x | y),
+            seen);
         Assert.True(airDashed);
     }
 
