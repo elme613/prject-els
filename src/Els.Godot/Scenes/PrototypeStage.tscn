@@ -1,0 +1,63 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://Scripts/Main/BattleRunner.cs" id="1_runner"]
+[ext_resource type="Script" path="res://Scripts/Data/FighterSpecResource.cs" id="2_spec"]
+[ext_resource type="Script" path="res://Scripts/View/Stage3D.cs" id="3_stage"]
+[ext_resource type="Script" path="res://Scripts/View/FighterView3D.cs" id="4_fighter"]
+[ext_resource type="Script" path="res://Scripts/View/LineCameraRig.cs" id="5_camera"]
+[ext_resource type="Script" path="res://Scripts/View/DebugHud.cs" id="6_hud"]
+
+[sub_resource type="Resource" id="FighterSpec"]
+script = ExtResource("2_spec")
+
+[sub_resource type="ProceduralSkyMaterial" id="SkyMaterial"]
+sky_top_color = Color(0.25, 0.45, 0.75, 1)
+sky_horizon_color = Color(0.72, 0.82, 0.92, 1)
+ground_bottom_color = Color(0.22, 0.28, 0.36, 1)
+ground_horizon_color = Color(0.72, 0.82, 0.92, 1)
+
+[sub_resource type="Sky" id="Sky"]
+sky_material = SubResource("SkyMaterial")
+
+[sub_resource type="Environment" id="Environment"]
+background_mode = 2
+sky = SubResource("Sky")
+ambient_light_source = 3
+tonemap_mode = 2
+
+[node name="PrototypeStage" type="Node3D" node_paths=PackedStringArray("Stage", "Fighter", "CameraRig", "Hud")]
+script = ExtResource("1_runner")
+Stage = NodePath("Stage3D")
+Fighter = NodePath("Stage3D/FighterView3D")
+CameraRig = NodePath("LineCameraRig")
+Hud = NodePath("DebugHud")
+Spec = SubResource("FighterSpec")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.866, -0.321, 0.383, 0, 0.766, 0.643, -0.5, -0.557, 0.663, 0, 12, 0)
+shadow_enabled = true
+directional_shadow_max_distance = 60.0
+
+[node name="Stage3D" type="Node3D" parent="." node_paths=PackedStringArray("Path")]
+script = ExtResource("3_stage")
+Path = NodePath("Path3D")
+
+[node name="Path3D" type="Path3D" parent="Stage3D"]
+
+[node name="FighterView3D" type="Node3D" parent="Stage3D"]
+script = ExtResource("4_fighter")
+
+[node name="LineCameraRig" type="Node3D" parent="." node_paths=PackedStringArray("Camera")]
+script = ExtResource("5_camera")
+Camera = NodePath("Camera3D")
+
+[node name="Camera3D" type="Camera3D" parent="LineCameraRig"]
+current = true
+fov = 45.0
+far = 200.0
+
+[node name="DebugHud" type="CanvasLayer" parent="."]
+script = ExtResource("6_hud")

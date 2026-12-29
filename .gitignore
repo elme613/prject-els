@@ -1,0 +1,19 @@
+# .NET
+[Bb]in/
+[Oo]bj/
+TestResults/
+*.user
+*.binlog
+
+# Godot（*.import と *.uid はコミット対象）
+.godot/
+.mono/
+export_presets.cfg
+*.translation
+
+# IDE / OS
+.vs/
+.idea/
+.vscode/
+Thumbs.db
+.DS_Store
