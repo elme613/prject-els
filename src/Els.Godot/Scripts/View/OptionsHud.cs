@@ -48,6 +48,7 @@ public partial class OptionsHud : CanvasLayer
     private CheckButton _zeroCooldowns = null!;
     private CheckButton _infiniteHpMp = null!;
     private CheckButton _enemyAi = null!;
+    private CheckButton _training = null!;
     private Label _keyHeading = null!;
     private Label _hint = null!;
 
@@ -73,6 +74,9 @@ public partial class OptionsHud : CanvasLayer
 
     /// <summary>敵AIのスイッチが操作された。</summary>
     public event Action<bool>? EnemyAiChanged;
+
+    /// <summary>トレーニングモードのスイッチが操作された。</summary>
+    public event Action<bool>? TrainingChanged;
 
     /// <summary>着せ替えが操作された。</summary>
     public event Action<ChibiAppearance>? AppearanceChanged;
@@ -161,11 +165,12 @@ public partial class OptionsHud : CanvasLayer
     public void SetWeapon(WeaponKind weapon) => _customizer.SetWeapon(weapon);
 
     /// <summary>キーなど、このウインドウの外でも切り替わるスイッチの状態を合わせる。</summary>
-    public void SetSwitches(bool zeroCooldowns, bool infiniteHpMp, bool enemyAi)
+    public void SetSwitches(bool zeroCooldowns, bool infiniteHpMp, bool enemyAi, bool training)
     {
         ShowSwitch(_zeroCooldowns, zeroCooldowns);
         ShowSwitch(_infiniteHpMp, infiniteHpMp);
         ShowSwitch(_enemyAi, enemyAi);
+        ShowSwitch(_training, training);
     }
 
     /// <summary>GUIや他の処理より先に受け取り、キー入力待ちの間はどのキーも割り当てにだけ使う。</summary>
@@ -309,6 +314,9 @@ public partial class OptionsHud : CanvasLayer
 
     private void BuildPracticeSection(Control parent)
     {
+        AddLabel(parent, "トレーニングモード", 17).Modulate = HeadingColor;
+        _training = AddSwitch(parent, "トレーニングモード ON / OFF", "ON : 敵が動かず倒しても復活する練習場（R キーでダンジョン開始）", on => TrainingChanged?.Invoke(on));
+        parent.AddChild(new HSeparator());
         AddLabel(parent, "敵AI", 17).Modulate = HeadingColor;
         _enemyAi = AddSwitch(parent, "敵AI ON / OFF", "ON : 実戦　　OFF : 動かない練習カカシ（B キーでも切替）", on => EnemyAiChanged?.Invoke(on));
         parent.AddChild(new HSeparator());

@@ -157,7 +157,7 @@ public partial class BattleRunner
         BattleHud.Setup(_spec);
         BattleHud.Dungeon.ResultPrompt = null;
         BattleHud.Match.Clear();
-        ResetAll();
+        ResetAll(training: true);
         HideExtraFighters();
     }
 

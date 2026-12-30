@@ -80,7 +80,7 @@ internal static class ViewParts
         Metallic = metallic,
     };
 
-    /// <summary>頂点カラーで色と透明度を付ける、加算合成の発光マテリアル。</summary>
+    /// <summary>頂点カラーで色と透明度を付ける、加算合成の発光マテリアル。明るさを1より大きくして、グローのしきい値を超えさせる。</summary>
     public static StandardMaterial3D CreateGlowMaterial() => new()
     {
         ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
@@ -88,6 +88,7 @@ internal static class ViewParts
         BlendMode = BaseMaterial3D.BlendModeEnum.Add,
         CullMode = BaseMaterial3D.CullModeEnum.Disabled,
         VertexColorUseAsAlbedo = true,
+        AlbedoColor = new Color(1.35f, 1.35f, 1.35f, 1f),
     };
 
     public static MeshInstance3D AddMesh(Node3D parent, string name, Mesh mesh, Material material, Vector3 position)

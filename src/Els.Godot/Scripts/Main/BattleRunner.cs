@@ -93,6 +93,9 @@ public partial class BattleRunner : Node3D
     private int _localPlayer;
     private bool _hasEnemies = true;
 
+    /// <summary>トレーニングモードか。敵は動かず、倒しても復活し、ダンジョンは進行しない。</summary>
+    private bool _training = true;
+
     /// <summary>カメラが追うプレイヤー。</summary>
     private int _focusPlayer;
 
@@ -108,6 +111,7 @@ public partial class BattleRunner : Node3D
     private readonly EnemyView3D[] _enemies = new EnemyView3D[EnemyCount];
     private AreaBarrier3D[] _barriers = [];
     private HitSparks3D _sparks = null!;
+    private EffectParticles3D _particles = null!;
     private Shockwaves3D _shockwaves = null!;
     private Projectiles3D _projectileView = null!;
 
@@ -184,6 +188,8 @@ public partial class BattleRunner : Node3D
 
         _sparks = new HitSparks3D { Name = "HitSparks" };
         Stage.AddChild(_sparks);
+        _particles = new EffectParticles3D { Name = "EffectParticles" };
+        Stage.AddChild(_particles);
         _shockwaves = new Shockwaves3D { Name = "Shockwaves" };
         Stage.AddChild(_shockwaves);
         _projectileView = new Projectiles3D { Name = "Projectiles" };
@@ -200,7 +206,7 @@ public partial class BattleRunner : Node3D
         AddSkillWindow();
         AddLobby();
         AddUpdate();
-        ResetAll();
+        ResetAll(training: true);
     }
 
     public override void _PhysicsProcess(double delta)
@@ -220,7 +226,8 @@ public partial class BattleRunner : Node3D
 
         if (Input.IsActionJustPressed(ResetAction))
         {
-            ResetAll();
+            // Rキーでダンジョンを開始（やり直し）する。
+            ResetAll(training: false);
         }
         else if (Input.IsActionJustPressed(RespawnDummyAction))
         {
@@ -242,7 +249,11 @@ public partial class BattleRunner : Node3D
 
         ApplyDebugSettings();
         HoldFrame();
-        DungeonSim.Step(_rules, ReadInput(), EnemyAiEnabled, _current, _ai, ref _bossAi, _events, ref _world, ref _dungeon, _projectiles);
+        DungeonSim.Step(_rules, ReadInput(), EnemyAiEnabled && !_training, _current, _ai, ref _bossAi, _events, ref _world, ref _dungeon, _projectiles);
+        if (_training)
+        {
+            ReviveTrainingDummies();
+        }
         PlayEvents();
         UpdateBgm();
     }
@@ -305,6 +316,7 @@ public partial class BattleRunner : Node3D
         _options.SetWeapon(_spec.Weapon);
         _options.AppearanceChanged += SetAppearance;
         _options.WeaponSelected += SetWeapon;
+        _options.TrainingChanged += on => ResetAll(training: on);
         _options.ZeroCooldownsChanged += on => { ZeroCooldowns = on; SaveOptions(); };
         _options.InfiniteHpMpChanged += on => { InfiniteHpMp = on; SaveOptions(); };
         _options.EnemyAiChanged += on =>
@@ -407,7 +419,7 @@ public partial class BattleRunner : Node3D
     }
 
     /// <summary>今のスイッチの状態を、オプションウインドウへ反映する。</summary>
-    private void ShowSwitches() => _options.SetSwitches(ZeroCooldowns, InfiniteHpMp, EnemyAiEnabled);
+    private void ShowSwitches() => _options.SetSwitches(ZeroCooldowns, InfiniteHpMp, EnemyAiEnabled, _training);
 
     private void ResetCooldowns()
     {
@@ -421,7 +433,7 @@ public partial class BattleRunner : Node3D
     private void ApplyDebugSettings()
     {
         _world.ZeroCooldowns = ZeroCooldowns;
-        _world.InfiniteHpMp = InfiniteHpMp;
+        _world.InfiniteHpMp = InfiniteHpMp || _training;
     }
 
     public override void _Process(double delta)
@@ -487,10 +499,17 @@ public partial class BattleRunner : Node3D
 
         foreach (var barrier in _barriers)
         {
-            barrier.Render(Stage, barrier.S == (barrier.Outward > 0 ? _dungeon.ActiveMaxS : _dungeon.ActiveMinS), dt);
+            barrier.Visible = !_training;
+            if (!_training)
+            {
+                barrier.Render(Stage, barrier.S == (barrier.Outward > 0 ? _dungeon.ActiveMaxS : _dungeon.ActiveMinS), dt);
+            }
         }
 
-        BattleHud.Dungeon.Render(_dungeon, _current[Boss], _specs[Boss], dt);
+        if (!_training)
+        {
+            BattleHud.Dungeon.Render(_dungeon, _current[Boss], _specs[Boss], dt);
+        }
     }
 
     /// <summary>自分が倒れた後の協力プレイでは、最も近い生存中の仲間へカメラを移す。それ以外は自分を追う。</summary>
@@ -632,6 +651,12 @@ public partial class BattleRunner : Node3D
 
             var contact = FindContact(i, out var hitstop);
             _sparks.Spawn(Stage, contact.CenterS, contact.CenterY, hitstop);
+            var heavy = Mathf.Clamp(hitstop / 16f, 0f, 1f);
+            _particles.SpawnBurst(
+                Stage, contact.CenterS, contact.CenterY,
+                new Color(1f, Mathf.Lerp(0.95f, 0.55f, heavy), Mathf.Lerp(0.8f, 0.2f, heavy)),
+                count: 32 + (int)(72f * heavy), speed: 3.5f + (4.5f * heavy),
+                size: 0.07f + (0.06f * heavy), life: 0.35f + (0.3f * heavy));
             Shake(contact.CenterS, hitstop);
         }
 
@@ -738,6 +763,8 @@ public partial class BattleRunner : Node3D
         var color = SwingPose.Get(MoveId.StaffSkillTeleport).Color;
         _shockwaves.SpawnTeleport(Stage, _previous[index].S, _previous[index].Y, color);
         _shockwaves.SpawnTeleport(Stage, _current[index].S, _current[index].Y, color);
+        _particles.SpawnBurst(Stage, _previous[index].S, _previous[index].Y + 0.8f, color, count: 64, speed: 3f, size: 0.085f, life: 0.5f, rise: 0.7f);
+        _particles.SpawnBurst(Stage, _current[index].S, _current[index].Y + 0.8f, color, count: 64, speed: 3f, size: 0.085f, life: 0.5f, rise: 0.7f);
     }
 
     /// <summary>プレイヤーのスキルの、カットインと各段の衝撃波を出す。</summary>
@@ -749,6 +776,7 @@ public partial class BattleRunner : Node3D
             // 本気モードの演出は、他のスキルと同じ衝撃波と画面の染めだけにする。
             var color = new Color("ff8a2a");
             _shockwaves.SpawnBuffRing(Stage, player.S, player.Y, color, 2.4f);
+            _particles.SpawnBurst(Stage, player.S, player.Y + 0.2f, color, count: 130, speed: 5f, size: 0.1f, life: 0.7f, rise: 0.85f);
             if (index == _localPlayer)
             {
                 BattleHud.Flash(color);
@@ -794,6 +822,9 @@ public partial class BattleRunner : Node3D
         if (MoveCue.Reached(_previous[index], player, MoveCue.GetBurstTick(move)))
         {
             _shockwaves.Spawn(Stage, player, move, move.SecondHitbox is null ? 0 : 1);
+            _particles.SpawnBurst(
+                Stage, player.S + (player.Facing * 1.2f), player.Y + 1f, SwingPose.Get(move.Id).Color,
+                count: 150, speed: 7f, size: 0.12f, life: 0.8f, rise: 0.45f);
             Shake(player.S, (move.SecondHitbox ?? move.Hitbox).EffectiveTargetHitstopTicks);
             BattleHud.Flash(SwingPose.Get(move.Id).Color);
         }
@@ -864,14 +895,41 @@ public partial class BattleRunner : Node3D
         return nearest;
     }
 
-    /// <summary>ソロのダンジョンを最初からやり直す。</summary>
-    private void ResetAll()
+    /// <summary>ソロを最初からやり直す。トレーニングでは敵を目の前に並べ、ダンジョンは進行しない。</summary>
+    private void ResetAll(bool training)
     {
+        _training = training;
         _rules = new DungeonRules(Stage.Map, _spec);
         SetUpBattle(_rules.Specs, playerCount: 1, localPlayer: 0, CombatWorld.MaxProjectiles);
         DungeonSim.Start(_rules, SpawnS, _current, _ai, out _bossAi, out _world, out _dungeon);
         ApplyDebugSettings();
+        if (_training)
+        {
+            PlaceEnemiesInFront();
+        }
+
         ResetViews();
+        BattleHud.ShowTraining(_training);
+        ShowSwitches();
+    }
+
+    /// <summary>トレーニングで倒した敵を、その場で全快させて復活させる。</summary>
+    private void ReviveTrainingDummies()
+    {
+        for (var i = FirstEnemy; i < _current.Length; i++)
+        {
+            if (!_current[i].IsDefeated)
+            {
+                continue;
+            }
+
+            var map = _rules.GetActiveMap(_dungeon);
+            var state = FighterState.CreateGrounded(map, _current[i].S, _specs[i], _current[i].Facing, FighterState.EnemyTeam);
+            state.Y = state.SpawnY = map.GetFloorBelow(state.S, _current[i].Y);
+            state.AttackInstanceId = _current[i].AttackInstanceId;
+            _current[i] = state;
+            SnapView(i);
+        }
     }
 
     /// <summary>これから始める戦闘の人数に合わせて、状態の入れ物を作り直す。</summary>
@@ -894,6 +952,7 @@ public partial class BattleRunner : Node3D
     {
         HoldFrame();
         _sparks.Clear();
+        _particles.Clear();
         _shockwaves.Clear();
         BattleHud.Clear();
         UpdateBgm();
@@ -903,7 +962,7 @@ public partial class BattleRunner : Node3D
         }
 
         // 敵のいる戦闘では、敵とバリアの表示は毎フレームの描画が決める。
-        BattleHud.Dungeon.Visible = _hasEnemies;
+        BattleHud.Dungeon.Visible = _hasEnemies && !_training;
         if (!_hasEnemies)
         {
             foreach (var node in (ReadOnlySpan<Node3D>)[.. _enemies, .. _barriers])

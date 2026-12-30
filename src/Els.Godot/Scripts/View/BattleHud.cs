@@ -42,6 +42,7 @@ public partial class BattleHud : CanvasLayer
     private Label _meditationBadge = null!;
     private Label _mpGainBadge = null!;
     private Label _seriousBadge = null!;
+    private Label _trainingBadge = null!;
     private Label _weaponLabel = null!;
     private HBoxContainer _slotRow = null!;
 
@@ -164,6 +165,9 @@ public partial class BattleHud : CanvasLayer
     }
 
     /// <summary>敵AIの状態の表示を切り替える。一時停止中のオプション画面からも呼ばれる。</summary>
+    /// <summary>トレーニングモードの表示を切り替える。</summary>
+    public void ShowTraining(bool training) => _trainingBadge.Visible = training;
+
     public void ShowEnemyAi(bool enabled)
     {
         if (_shownAi == enabled)
@@ -288,6 +292,8 @@ public partial class BattleHud : CanvasLayer
         _meditationBadge = AddBadge(badges, "集中モード", new Color("1c7fa6"));
         _mpGainBadge = AddBadge(badges, string.Empty, new Color("2b52c8"));
         _seriousBadge = AddBadge(badges, string.Empty, new Color("c83a1c"));
+        _trainingBadge = AddBadge(badges, "トレーニングモード（Rキーでダンジョン開始）", new Color("1c7fa6"));
+        _trainingBadge.Visible = false;
     }
 
     private static Label AddNote(Control parent, Color color)
