@@ -36,6 +36,8 @@ public partial class BattleRunner : Node3D
     private static readonly StringName ToggleAiAction = "toggle_ai";
     private static readonly StringName ToggleDebugHudAction = "toggle_debug_hud";
     private static readonly StringName ToggleCustomizerAction = "toggle_customizer";
+    private static readonly StringName ResetCooldownsAction = "reset_cooldowns";
+    private static readonly StringName ToggleInfiniteResourcesAction = "toggle_infinite_resources";
 
     /// <summary>プレイヤーの番号。1番以降はすべて敵。</summary>
     private const int Player = 0;
@@ -69,6 +71,9 @@ public partial class BattleRunner : Node3D
 
     /// <summary>敵が自分で動くか。false なら動かない練習用のカカシになる。</summary>
     [Export] public bool EnemyAiEnabled { get; set; } = true;
+
+    /// <summary>デバッグ用に、プレイヤーのHPとMPを毎ティック最大まで戻すか。</summary>
+    [Export] public bool InfiniteHpMp { get; set; } = false;
 
     /// <summary>敵の初期位置(s)。撃破後もここへ復帰する。打ち上げた相手が低い足場に乗らない場所に置く。</summary>
     [Export] public float[] DummySpawns { get; set; } = [15.5f, 17.5f];
@@ -107,6 +112,12 @@ public partial class BattleRunner : Node3D
         BattleHud.Setup(_spec);
         Customizer.Setup(Fighter.Appearance);
         Customizer.AppearanceChanged += Fighter.ApplyAppearance;
+        Hud.Setup(Audio.BgmVolume, Audio.SeVolume);
+        Hud.BgmVolumeChanged += volume => Audio.BgmVolume = volume;
+        Hud.SeVolumeChanged += volume => Audio.SeVolume = volume;
+        Hud.MuteToggled += ToggleMute;
+        Hud.CooldownResetRequested += ResetCooldowns;
+        Hud.InfiniteHpMpToggled += ToggleInfiniteHpMp;
         ResetAll();
     }
 
@@ -121,6 +132,14 @@ public partial class BattleRunner : Node3D
             RespawnDummiesInFront();
         }
 
+        if (Input.IsActionJustPressed(ResetCooldownsAction))
+        {
+            ResetCooldowns();
+        }
+
+        // 更新の前にも戻し、ONにしたティックからスキルを出せるようにする。
+        RefillPlayerIfInfinite();
+
         _current.CopyTo(_previous, 0);
         _inputs[Player] = ReadInput();
         for (var i = 0; i < _ai.Length; i++)
@@ -131,7 +150,22 @@ public partial class BattleRunner : Node3D
         }
 
         CombatWorld.Step(_current, _inputs, _specs, Stage.Map, _events, ref _world);
+        RefillPlayerIfInfinite();
         PlayEvents();
+    }
+
+    private void ToggleMute() => Audio.Muted = !Audio.Muted;
+
+    private void ToggleInfiniteHpMp() => InfiniteHpMp = !InfiniteHpMp;
+
+    private void ResetCooldowns() => _current[Player].ResetSkillCooldowns();
+
+    private void RefillPlayerIfInfinite()
+    {
+        if (InfiniteHpMp)
+        {
+            _current[Player].RefillResources(_spec);
+        }
     }
 
     public override void _Process(double delta)
@@ -147,12 +181,17 @@ public partial class BattleRunner : Node3D
 
         if (Input.IsActionJustPressed(ToggleMuteAction))
         {
-            Audio.Muted = !Audio.Muted;
+            ToggleMute();
         }
 
         if (Input.IsActionJustPressed(ToggleAiAction))
         {
             EnemyAiEnabled = !EnemyAiEnabled;
+        }
+
+        if (Input.IsActionJustPressed(ToggleInfiniteResourcesAction))
+        {
+            ToggleInfiniteHpMp();
         }
 
         if (Input.IsActionJustPressed(ToggleDebugHudAction))
@@ -184,7 +223,7 @@ public partial class BattleRunner : Node3D
             Mathf.Clamp(current.VelS / _spec.AirDashSpeed, -1f, 1f),
             _world.IsSkillFreezing,
             dt);
-        Hud.Render(current, _spec, FindNearestDummy(), _world, Audio.Muted);
+        Hud.Render(current, _spec, FindNearestDummy(), _world, Audio.Muted, InfiniteHpMp);
         BattleHud.Render(current, _spec, _world, EnemyAiEnabled, dt);
     }
 
@@ -269,11 +308,11 @@ public partial class BattleRunner : Node3D
             var hitbox = move.SecondHitbox ?? move.Hitbox;
             _shockwaves.Spawn(
                 Stage, player.S + (player.Facing * hitbox.OffsetS), player.Y, hitbox.Width * 0.75f, SwingPose.Get(move.Id).Color);
-            CameraRig.AddHitShake(hitbox.HitstopTicks);
+            CameraRig.AddHitShake(hitbox.EffectiveTargetHitstopTicks);
         }
     }
 
-    /// <summary>攻撃を受けたファイターの、当たった場所と重さを求める。重さはSAで短くなる前の、攻撃側の値を使う。</summary>
+    /// <summary>攻撃を受けたファイターの、当たった場所と重さを求める。重さはSAで短くなる前の、技の被弾側の値を使う。</summary>
     private CombatBox FindContact(int target, out int hitstop)
     {
         ref readonly var state = ref _current[target];
@@ -286,7 +325,7 @@ public partial class BattleRunner : Node3D
                 && CombatBox.TryGetHitbox(_current[i], _specs[i], out var hitbox, out var def, out _)
                 && hitbox.Overlaps(hurtbox))
             {
-                hitstop = Math.Max(hitstop, def.HitstopTicks);
+                hitstop = Math.Max(hitstop, def.EffectiveTargetHitstopTicks);
                 return hurtbox.Intersect(hitbox);
             }
         }

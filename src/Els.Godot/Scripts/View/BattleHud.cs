@@ -81,7 +81,7 @@ public partial class BattleHud : CanvasLayer
         if (_shownAi != aiEnabled)
         {
             _shownAi = aiEnabled;
-            _aiLabel.Text = $"敵AI : {(aiEnabled ? "ON（実戦）" : "OFF（練習カカシ）")}   [B] 切替   [F2] デバッグ・操作説明";
+            _aiLabel.Text = $"敵AI : {(aiEnabled ? "ON（実戦）" : "OFF（練習カカシ）")}   [B] 切替   [F2] デバッグ表示";
             _aiLabel.Modulate = aiEnabled ? new Color("ffb0a0") : new Color("b8e0b8");
         }
 

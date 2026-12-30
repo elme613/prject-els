@@ -45,6 +45,9 @@ public partial class LineCameraRig : Node3D
     [Export] public float ShakeScale { get; set; } = 1f;
     [Export] public float ShakeSharpness { get; set; } = 13f;
 
+    /// <summary>揺れの振幅の上限(m)。暗転スキルの長いヒットストップで揺れすぎ、画面を見失うのを防ぐ。</summary>
+    [Export] public float MaxShake { get; set; } = 0.45f;
+
     /// <summary>補間なしで追従対象の正面へ移動する。</summary>
     public void Snap(Stage3D stage, float s, float y)
     {
@@ -57,10 +60,10 @@ public partial class LineCameraRig : Node3D
         Apply(stage);
     }
 
-    /// <summary>当たりの重さに応じて揺らす。弱攻撃(3F)は約1.5cm、フィニッシュ(8F)は約13cm。</summary>
+    /// <summary>当たりの重さに応じて揺らす。弱攻撃(3F)は約1.5cm、フィニッシュ(8F)は約13cm、暗転スキル(15F以上)は上限の <see cref="MaxShake"/>。</summary>
     public void AddHitShake(int hitstopTicks)
     {
-        _shake = Mathf.Max(_shake, 0.0015f * Mathf.Pow(hitstopTicks, 2.15f) * ShakeScale);
+        _shake = Mathf.Max(_shake, Mathf.Min(0.0015f * Mathf.Pow(hitstopTicks, 2.15f), MaxShake) * ShakeScale);
         _shakeTime = 0f;
     }
 

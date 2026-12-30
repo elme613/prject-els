@@ -391,6 +391,7 @@ public sealed class MoveTable
         },
 
         // --- スキル（暗転中は当たりが出ないので、暗転のある技は判定の終わりを暗転明けより後に置く） ---
+        // 暗転のある技は、相手だけを長く止めてダウンもさせず、先に動き出して追撃できるようにする。
         new MoveDef
         {
             Id = MoveId.SkillRush,
@@ -414,9 +415,9 @@ public sealed class MoveTable
         {
             Id = MoveId.SkillRising,
             Name = "ライジングスラッシュ",
-            TotalTicks = 36,
+            TotalTicks = 32,
             IsSkill = true,
-            InvincibleTicks = 36,
+            InvincibleTicks = 32,
             SkillFreezeTicks = 18,
             StepSpeed = 4f,
             StepStartTick = 8,
@@ -426,16 +427,16 @@ public sealed class MoveTable
                 StartTick = 14, EndTick = 22,
                 OffsetS = 1.3f, OffsetY = 1.6f, Width = 3.4f, Height = 3.2f,
                 Damage = 75, KnockdownValue = 25f,
-                HitstunTicks = 46, HitstopTicks = 8, KnockbackS = 3f, LaunchY = 14.5f,
+                HitstunTicks = 46, HitstopTicks = 7, TargetHitstopTicks = 15, KnockbackS = 3f, LaunchY = 14.5f,
             },
         },
         new MoveDef
         {
             Id = MoveId.SkillMeteor,
             Name = "メテオブレイク",
-            TotalTicks = 46,
+            TotalTicks = 42,
             IsSkill = true,
-            InvincibleTicks = 46,
+            InvincibleTicks = 42,
             SkillFreezeTicks = 20,
 
             // 暗転中に跳び上がって構え、暗転明けに急降下する。判定は着地の衝撃波だけに付く。
@@ -450,39 +451,37 @@ public sealed class MoveTable
             {
                 StartTick = 26, EndTick = 34,
                 OffsetS = 0.4f, OffsetY = 1.2f, Width = 5.6f, Height = 2.6f,
-                Damage = 95, KnockdownValue = 45f,
-                HitstunTicks = 40, HitstopTicks = 9, KnockbackS = 9.5f, LaunchY = 8f,
+                Damage = 95, KnockdownValue = 30f,
+                HitstunTicks = 40, HitstopTicks = 8, TargetHitstopTicks = 16, KnockbackS = 4f, LaunchY = 12f,
                 KnockbackAwayFromAttacker = true,
-                ForceKnockdown = true,
             },
         },
         new MoveDef
         {
             Id = MoveId.SkillGrandCross,
             Name = "グランドクロス",
-            TotalTicks = 68,
+            TotalTicks = 60,
             IsSkill = true,
-            InvincibleTicks = 68,
+            InvincibleTicks = 60,
             SkillFreezeTicks = 26,
             StepSpeed = 3f,
             StepStartTick = 24,
             StepEndTick = 32,
 
-            // 1段目で手前へ軽く浮かせ、落ちてくる前に2段目で叩き割る。
+            // 1段目で手前へ軽く浮かせ、落ちてくる前に2段目の叩き割りで高く浮かせる。
             Hitbox = new HitboxDef
             {
                 StartTick = 30, EndTick = 34,
                 OffsetS = 1.4f, OffsetY = 1.1f, Width = 4f, Height = 2.2f,
-                Damage = 55, KnockdownValue = 20f,
+                Damage = 55, KnockdownValue = 15f,
                 HitstunTicks = 40, HitstopTicks = 6, KnockbackS = -1.5f, LaunchY = 5.5f,
             },
             SecondHitbox = new HitboxDef
             {
                 StartTick = 44, EndTick = 50,
                 OffsetS = 1.5f, OffsetY = 1.6f, Width = 4.2f, Height = 3.4f,
-                Damage = 105, KnockdownValue = 50f,
-                HitstunTicks = 40, HitstopTicks = 12, KnockbackS = 11.5f, LaunchY = 9f,
-                ForceKnockdown = true,
+                Damage = 105, KnockdownValue = 30f,
+                HitstunTicks = 40, HitstopTicks = 9, TargetHitstopTicks = 18, KnockbackS = 5f, LaunchY = 12.5f,
             },
         },
 

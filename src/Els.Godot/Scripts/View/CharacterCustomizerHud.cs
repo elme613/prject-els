@@ -13,8 +13,8 @@ public partial class CharacterCustomizerHud : CanvasLayer
 {
     private const float PanelWidth = 250f;
 
-    /// <summary>右上の操作ガイドを避ける、パネル上端の位置。</summary>
-    private const float PanelTop = 168f;
+    /// <summary>画面上端からパネルまでの余白。</summary>
+    private const float PanelTop = 12f;
     private const int FontSize = 12;
 
     private static readonly string[] HatNames = ["ウサ耳", "ネコ耳ニット", "ベレー", "クマ耳", "ポンポンニット", "キノコ", "なし"];
@@ -62,7 +62,12 @@ public partial class CharacterCustomizerHud : CanvasLayer
             "靴色",
             Array.ConvertAll(ChibiPresets.ShoeColors, pair => pair.Shoe),
             look => look.ShoeColor,
-            (look, i) => look with { ShoeColor = ChibiPresets.ShoeColors[i].Shoe, ShoeAccentColor = ChibiPresets.ShoeColors[i].Accent });
+            (look, i) => look with
+            {
+                ShoeColor = ChibiPresets.ShoeColors[i].Shoe,
+                ShoeAccentColor = ChibiPresets.ShoeColors[i].Accent,
+                LaceColor = ChibiPresets.ShoeColors[i].Lace,
+            });
         AddPalette("肌色", ChibiPresets.SkinColors, look => look.SkinColor, (look, i) => look with { SkinColor = ChibiPresets.SkinColors[i] });
         _refresh?.Invoke();
     }

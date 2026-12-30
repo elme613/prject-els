@@ -10,6 +10,7 @@ namespace Els.Game.Character;
 /// <param name="LeftHand">手首の位置。<paramref name="Gripping"/> のときは手のひらの中心。</param>
 /// <param name="LeftFoot">靴底の位置。</param>
 /// <param name="LeftFootPitch">つま先を上げる角度（ラジアン）。</param>
+/// <param name="ToeOut">つま先を外へ開く角度（ラジアン）。</param>
 /// <param name="HeadPitch">うなずきの角度（正で上を向く）。</param>
 /// <param name="HeadYaw">首を振る角度（正で体の左を向く）。</param>
 internal readonly record struct ChibiPose(
@@ -23,22 +24,23 @@ internal readonly record struct ChibiPose(
     Vector3 RightFoot,
     float LeftFootPitch,
     float RightFootPitch,
+    float ToeOut,
     float HeadPitch,
     float HeadYaw);
 
 /// <summary>
 /// 約3頭身の着せ替えキャラ。<see cref="ChibiAppearance"/> から全部品のメッシュを作り、関節の階層に組み立てる。
-/// 原点が足元、-Z が正面。帽子を除く頭頂は約1.31m、あごは約0.88m。
+/// 原点が足元、-Z が正面。帽子を除く頭頂は約1.37m、あごは約0.93m。
 /// </summary>
 public partial class ChibiRig3D : Node3D
 {
     /// <summary>立ち姿勢の腰の高さ。</summary>
-    public const float HipY = 0.565f;
+    public const float HipY = 0.675f;
 
-    private const float HipX = 0.05f;
-    private const float ShoulderX = 0.078f;
-    private const float ShoulderY = 0.258f;
-    private const float NeckY = 0.312f;
+    private const float HipX = 0.06f;
+    private const float ShoulderX = 0.07f;
+    private const float ShoulderY = 0.213f;
+    private const float NeckY = 0.257f;
 
     /// <summary>首の付け根から頭の中心まで。</summary>
     private const float HeadCenterY = 0.185f;
@@ -176,10 +178,11 @@ public partial class ChibiRig3D : Node3D
 
         var toTorso = (_hip.Transform * _torso.Transform).AffineInverse();
         var palm = pose.Gripping ? ChibiBodyMeshes.GetPalmDistance(Appearance.Glove) : 0f;
-        PlaceHand(_leftArm, _leftHand, toTorso * pose.LeftHand, palm, -1);
-        PlaceHand(_rightArm, _rightHand, toTorso * pose.RightHand, palm, 1);
-        PlaceFoot(_leftLeg, _leftShoe, pose.LeftFoot, pose.LeftFootPitch, -1);
-        PlaceFoot(_rightLeg, _rightShoe, pose.RightFoot, pose.RightFootPitch, 1);
+        var clearance = Vector3.Right * (pose.Gripping ? 0f : ChibiBodyMeshes.GetHandClearance(Appearance.Glove));
+        PlaceHand(_leftArm, _leftHand, toTorso * (pose.LeftHand - clearance), palm, -1);
+        PlaceHand(_rightArm, _rightHand, toTorso * (pose.RightHand + clearance), palm, 1);
+        PlaceFoot(_leftLeg, _leftShoe, pose.LeftFoot, pose.LeftFootPitch, pose.ToeOut, -1);
+        PlaceFoot(_rightLeg, _rightShoe, pose.RightFoot, pose.RightFootPitch, pose.ToeOut, 1);
         SwaySkirt();
 
         var weight = Appearance.Hair switch { HairStyle.TwinTails => 1f, HairStyle.TwinBraids => 0.9f, HairStyle.TwinBuns => 0.3f, HairStyle.Bob => 0.35f, _ => 0.3f };
@@ -233,10 +236,9 @@ public partial class ChibiRig3D : Node3D
         hand.Transform = arm.Reach(arm.RootPosition + offset, pole);
     }
 
-    private void PlaceFoot(TwoBoneLimb leg, MeshInstance3D shoe, Vector3 foot, float pitch, int side)
+    private void PlaceFoot(TwoBoneLimb leg, MeshInstance3D shoe, Vector3 foot, float pitch, float toeOut, int side)
     {
-        // つま先をわずかに外へ開く。
-        var basis = new Basis(Vector3.Up, Mathf.DegToRad(-9f * side)) * new Basis(Vector3.Right, pitch);
+        var basis = new Basis(Vector3.Up, -toeOut * side) * new Basis(Vector3.Right, pitch);
         var ankle = basis * new Vector3(0f, ChibiBodyMeshes.AnkleY, 0f);
         var reached = leg.Reach(foot + ankle - _hip.Position, new Vector3(side * 0.12f, 0.25f, -1f));
 
@@ -253,7 +255,7 @@ public partial class ChibiRig3D : Node3D
         var back = Mathf.Clamp(-Mathf.Min(left, right), 0f, 0.8f);
         var spread = Mathf.Clamp(front + back, 0f, 1.6f);
         _skirt.Basis = new Basis(Vector3.Right, (front * 0.3f) - (back * 0.12f))
-            * Basis.FromScale(new Vector3(1f + (spread * 0.05f), 1f - (spread * 0.14f), 1f + (spread * 0.14f)));
+            * Basis.FromScale(new Vector3(1f + (spread * 0.1f), 1f - (spread * 0.14f), 1f + (spread * 0.2f)));
     }
 
     /// <summary>太ももが真下から前へ上がった角度（ラジアン）。</summary>

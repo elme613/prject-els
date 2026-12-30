@@ -266,7 +266,7 @@ public static class CombatWorld
         target.Mp = MathF.Min(spec.MaxMp, target.Mp + spec.MpGainOnHitReceived);
         if (target.IsSuperArmor && !target.IsDefeated)
         {
-            target.HitstopTimer = Math.Max(target.HitstopTimer, Math.Min(hitbox.HitstopTicks, SuperArmorHitstopTicks));
+            target.HitstopTimer = Math.Max(target.HitstopTimer, Math.Min(hitbox.EffectiveTargetHitstopTicks, SuperArmorHitstopTicks));
             events |= FighterEvents.SuperArmorAbsorbed;
             return;
         }
@@ -277,7 +277,7 @@ public static class CombatWorld
             : attack.Facing;
         FighterSim.InterruptByHit(ref target);
 
-        target.HitstopTimer = Math.Max(target.HitstopTimer, hitbox.HitstopTicks);
+        target.HitstopTimer = Math.Max(target.HitstopTimer, hitbox.EffectiveTargetHitstopTicks);
         target.HitstunTimer = hitbox.HitstunTicks;
         target.Kd += hitbox.KnockdownValue;
         target.KdResetTimer = spec.KdResetDelayFrames;

@@ -9,6 +9,10 @@ namespace Els.Game.View;
 /// </summary>
 internal readonly record struct BodyPose
 {
+    public BodyPose()
+    {
+    }
+
     /// <summary>立ち姿勢からの腰のずれ。</summary>
     public Vector3 Hip { get; init; }
 
@@ -20,30 +24,34 @@ internal readonly record struct BodyPose
     public float LeftFootPitch { get; init; }
     public float RightFootPitch { get; init; }
 
+    /// <summary>つま先を外へ開く角度（ラジアン）。</summary>
+    public float ToeOut { get; init; } = 0.15f;
+
     /// <summary>足を床に残す度合い。1 なら体を傾けても足は動かず、0 なら体と一緒に傾く。</summary>
     public float Plant { get; init; }
 
     /// <summary>床に倒れている度合い。</summary>
     public float Lying { get; init; }
 
-    /// <summary>肘を軽く曲げて両手を前に構え、膝をやわらかく曲げた待機。</summary>
+    /// <summary>足を肩幅より広く開き、つま先をハの字にした待機。大きな靴を土台に、頭へ向けてすぼまる A の字に見せる。</summary>
     public static BodyPose Idle { get; } = new()
     {
-        Hip = new(0f, -0.024f, 0f),
-        LeftHand = new(-0.185f, 0.665f, -0.11f),
-        RightHand = new(0.185f, 0.665f, -0.11f),
-        LeftFoot = new(-0.112f, 0f, -0.025f),
-        RightFoot = new(0.112f, 0f, 0.025f),
+        Hip = new(0f, -0.034f, 0f),
+        LeftHand = new(-0.17f, 0.715f, -0.05f),
+        RightHand = new(0.17f, 0.715f, -0.05f),
+        LeftFoot = new(-0.158f, 0f, -0.015f),
+        RightFoot = new(0.158f, 0f, 0.015f),
+        ToeOut = 0.38f,
         Plant = 1f,
     };
 
     /// <summary>片膝を胸へ引きつけ、もう片方のかかとを後ろへ跳ね上げる。</summary>
     private static readonly BodyPose Jump = new()
     {
-        LeftHand = new(-0.25f, 0.8f, -0.09f),
-        RightHand = new(0.26f, 0.83f, 0f),
-        LeftFoot = new(-0.09f, 0.29f, -0.13f),
-        RightFoot = new(0.095f, 0.2f, 0.17f),
+        LeftHand = new(-0.25f, 0.865f, -0.09f),
+        RightHand = new(0.26f, 0.895f, 0f),
+        LeftFoot = new(-0.12f, 0.24f, -0.17f),
+        RightFoot = new(0.12f, 0.17f, 0.2f),
         LeftFootPitch = -0.25f,
         RightFootPitch = -1.05f,
     };
@@ -51,10 +59,10 @@ internal readonly record struct BodyPose
     /// <summary>落下では両膝を軽くたたみ、腕を羽のように広げる。</summary>
     private static readonly BodyPose Fall = new()
     {
-        LeftHand = new(-0.27f, 0.87f, -0.05f),
-        RightHand = new(0.27f, 0.87f, -0.02f),
-        LeftFoot = new(-0.1f, 0.2f, -0.08f),
-        RightFoot = new(0.1f, 0.17f, 0.12f),
+        LeftHand = new(-0.27f, 0.935f, -0.05f),
+        RightHand = new(0.27f, 0.935f, -0.02f),
+        LeftFoot = new(-0.125f, 0.17f, -0.1f),
+        RightFoot = new(0.125f, 0.14f, 0.15f),
         LeftFootPitch = -0.2f,
         RightFootPitch = -0.7f,
     };
@@ -63,10 +71,10 @@ internal readonly record struct BodyPose
     private static readonly BodyPose AirDash = new()
     {
         TorsoPitch = 0.1f,
-        LeftHand = new(-0.24f, 0.72f, 0.11f),
-        RightHand = new(0.14f, 0.82f, -0.2f),
-        LeftFoot = new(-0.085f, 0.27f, 0.17f),
-        RightFoot = new(0.09f, 0.3f, -0.08f),
+        LeftHand = new(-0.24f, 0.785f, 0.11f),
+        RightHand = new(0.14f, 0.885f, -0.2f),
+        LeftFoot = new(-0.115f, 0.25f, 0.2f),
+        RightFoot = new(0.12f, 0.27f, -0.11f),
         LeftFootPitch = -1.2f,
         RightFootPitch = -0.6f,
     };
@@ -74,10 +82,10 @@ internal readonly record struct BodyPose
     /// <summary>片足で踏みつける姿勢。</summary>
     private static readonly BodyPose FastFall = new()
     {
-        LeftHand = new(-0.25f, 0.92f, 0.02f),
-        RightHand = new(0.25f, 0.92f, 0.02f),
-        LeftFoot = new(-0.075f, 0.07f, -0.04f),
-        RightFoot = new(0.095f, 0.28f, 0f),
+        LeftHand = new(-0.25f, 0.985f, 0.02f),
+        RightHand = new(0.25f, 0.985f, 0.02f),
+        LeftFoot = new(-0.11f, 0.06f, -0.04f),
+        RightFoot = new(0.125f, 0.25f, 0f),
         LeftFootPitch = 0.05f,
         RightFootPitch = -0.45f,
     };
@@ -86,43 +94,43 @@ internal readonly record struct BodyPose
     private static readonly BodyPose GroundAttack = Idle with
     {
         Hip = new(0f, -0.085f, 0f),
-        LeftFoot = new(-0.12f, 0f, -0.2f),
-        RightFoot = new(0.13f, 0f, 0.19f),
+        LeftFoot = new(-0.14f, 0f, -0.2f),
+        RightFoot = new(0.15f, 0f, 0.19f),
         RightFootPitch = -0.35f,
     };
 
     private static readonly BodyPose AirAttack = Jump with
     {
-        LeftFoot = new(-0.1f, 0.25f, -0.13f),
-        RightFoot = new(0.1f, 0.2f, 0.16f),
+        LeftFoot = new(-0.125f, 0.22f, -0.16f),
+        RightFoot = new(0.125f, 0.17f, 0.19f),
     };
 
     private static readonly BodyPose Hitstun = Idle with
     {
         Hip = new(0f, -0.06f, 0f),
-        LeftHand = new(-0.21f, 0.78f, -0.15f),
-        RightHand = new(0.23f, 0.74f, -0.14f),
-        LeftFoot = new(-0.12f, 0f, -0.13f),
-        RightFoot = new(0.12f, 0f, 0.12f),
+        LeftHand = new(-0.21f, 0.845f, -0.15f),
+        RightHand = new(0.23f, 0.805f, -0.14f),
+        LeftFoot = new(-0.14f, 0f, -0.13f),
+        RightFoot = new(0.14f, 0f, 0.12f),
         LeftFootPitch = 0.25f,
     };
 
     private static readonly BodyPose Launch = new()
     {
-        LeftHand = new(-0.22f, 0.86f, -0.14f),
-        RightHand = new(0.24f, 0.8f, -0.12f),
-        LeftFoot = new(-0.1f, 0.2f, -0.16f),
-        RightFoot = new(0.1f, 0.12f, -0.02f),
+        LeftHand = new(-0.22f, 0.925f, -0.14f),
+        RightHand = new(0.24f, 0.865f, -0.12f),
+        LeftFoot = new(-0.12f, 0.18f, -0.18f),
+        RightFoot = new(0.125f, 0.1f, -0.02f),
         LeftFootPitch = -0.2f,
         RightFootPitch = -0.5f,
     };
 
     private static readonly BodyPose Down = new()
     {
-        LeftHand = new(-0.26f, 0.74f, 0.03f),
-        RightHand = new(0.25f, 0.86f, 0.02f),
-        LeftFoot = new(-0.1f, 0.13f, -0.12f),
-        RightFoot = new(0.11f, 0.01f, 0.02f),
+        LeftHand = new(-0.26f, 0.805f, 0.03f),
+        RightHand = new(0.25f, 0.925f, 0.02f),
+        LeftFoot = new(-0.125f, 0.13f, -0.12f),
+        RightFoot = new(0.135f, 0.01f, 0.02f),
         LeftFootPitch = -0.35f,
         RightFootPitch = -0.2f,
         Lying = 1f,
@@ -133,8 +141,8 @@ internal readonly record struct BodyPose
     {
         Hip = new(0f, -0.2f, 0.03f),
         TorsoPitch = -0.2f,
-        LeftFoot = new(-0.13f, 0f, -0.1f),
-        RightFoot = new(0.13f, 0f, 0.07f),
+        LeftFoot = new(-0.15f, 0f, -0.1f),
+        RightFoot = new(0.15f, 0f, 0.07f),
         RightFootPitch = -0.4f,
     };
 
@@ -162,6 +170,7 @@ internal readonly record struct BodyPose
         RightFoot = from.RightFoot.Lerp(to.RightFoot, weight),
         LeftFootPitch = Mathf.Lerp(from.LeftFootPitch, to.LeftFootPitch, weight),
         RightFootPitch = Mathf.Lerp(from.RightFootPitch, to.RightFootPitch, weight),
+        ToeOut = Mathf.Lerp(from.ToeOut, to.ToeOut, weight),
         Plant = Mathf.Lerp(from.Plant, to.Plant, weight),
         Lying = Mathf.Lerp(from.Lying, to.Lying, weight),
     };

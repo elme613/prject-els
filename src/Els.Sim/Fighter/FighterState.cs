@@ -174,6 +174,16 @@ public record struct FighterState
         }
     }
 
+    /// <summary>全スキルの再使用待ちをなくす（デバッグ用）。</summary>
+    public void ResetSkillCooldowns() => SkillCd0 = SkillCd1 = SkillCd2 = SkillCd3 = 0;
+
+    /// <summary>HPとMPを最大まで戻す（デバッグ用）。</summary>
+    public void RefillResources(FighterSpec spec)
+    {
+        Hp = spec.MaxHp;
+        Mp = spec.MaxMp;
+    }
+
     /// <summary>本床の上に立った初期状態を作る。</summary>
     /// <param name="hp">null なら <see cref="FighterSpec.Default"/> の最大HP。</param>
     public static FighterState CreateGrounded(LineMap map, float s, int facing = 1, byte team = PlayerTeam, int? hp = null) => new()

@@ -17,7 +17,15 @@ public readonly record struct HitboxDef
     public float MpGain { get; init; }
     public float KnockdownValue { get; init; }
     public int HitstunTicks { get; init; }
+
+    /// <summary>当てた側のヒットストップ。<see cref="TargetHitstopTicks"/> が 0 なら、当てられた側にも同じ長さがかかる。</summary>
     public int HitstopTicks { get; init; }
+
+    /// <summary>当てられた側だけのヒットストップ。<see cref="HitstopTicks"/> より長くすると、当てた側が先に動き出せる。0 なら同じ長さ。</summary>
+    public int TargetHitstopTicks { get; init; }
+
+    /// <summary>当てられた側に実際にかかるヒットストップ。当たりの重さとして演出にも使う。</summary>
+    public int EffectiveTargetHitstopTicks => TargetHitstopTicks > 0 ? TargetHitstopTicks : HitstopTicks;
 
     /// <summary>攻撃者の向きへ押し出す水平速度。負なら手前へ引き寄せる。</summary>
     public float KnockbackS { get; init; }

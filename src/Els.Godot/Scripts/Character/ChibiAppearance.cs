@@ -75,6 +75,9 @@ public sealed record ChibiAppearance
     /// <summary>靴底と、足首のくしゅくしゅソックスの色。</summary>
     public Color ShoeAccentColor { get; init; }
 
+    /// <summary>靴紐・靴底のライン・ベルトに使う差し色。</summary>
+    public Color LaceColor { get; init; }
+
     public Color GloveColor { get; init; }
 
     /// <summary>
@@ -129,6 +132,7 @@ public sealed record ChibiAppearance
             BottomColor = bottom,
             ShoeColor = shoe,
             ShoeAccentColor = rng.Next(3) == 0 ? cream : Tone(shoe.H + 0.4f, 0.2f, 0.42f, 0.55f, 0.85f),
+            LaceColor = Tone(shoe.H + (rng.Next(2) == 0 ? 0.08f : -0.08f), 0.62f, 0.8f, 0.86f, 0.96f),
             GloveColor = Tone(rng.Next(2) == 0 ? hat.H : shoe.H + 0.45f, 0.35f, 0.55f, 0.45f, 0.7f),
         };
 

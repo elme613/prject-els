@@ -20,7 +20,7 @@ public partial class FighterView3D : Node3D
     private const float FlipDuration = 0.28f;
 
     /// <summary>宙返りの回転中心の高さ（体の中心）。</summary>
-    private const float FlipPivotY = 0.7f;
+    private const float FlipPivotY = 0.75f;
 
     /// <summary>真横では顔が隠れるため、常にこの角度だけカメラ側へ向ける。</summary>
     private const float TowardCameraDegrees = 28f;
@@ -29,17 +29,17 @@ public partial class FighterView3D : Node3D
     private const float HeadTurnRatio = 0.36f;
 
     /// <summary>地上で体を傾けるときの回転中心の高さ。腰の近くで傾け、足は床に残して膝で踏ん張らせる。</summary>
-    private const float LeanPivotY = 0.42f;
+    private const float LeanPivotY = 0.47f;
 
     /// <summary>倒れている間、頭や背中が床に埋まらないよう体を持ち上げる高さ。</summary>
     private const float LyingLift = 0.17f;
 
     /// <summary>靴の原点からつま先・かかとまでの長さ。足を傾けるときの支点になる。</summary>
-    private const float ToeLength = 0.15f;
+    private const float ToeLength = 0.19f;
     private const float HeelLength = 0.09f;
 
     /// <summary>大剣を振る円の中心（胸元）の高さと、そこから手までの距離。肘が曲がる余裕を残す。</summary>
-    private const float SwingCenterY = 0.7f;
+    private const float SwingCenterY = 0.76f;
     private const float SwingHandRadius = 0.24f;
 
     /// <summary>大剣を大きく描く技でも、柄はこの倍率までに抑え、握る腕と手を隠さない。</summary>
@@ -65,10 +65,10 @@ public partial class FighterView3D : Node3D
 
     /// <summary>背負っているときの姿勢。大きな帽子に当たらないよう、刃の面を真横へ向けて柄を後ろへ倒す。左右どちらを向いても同じシルエットで見える。</summary>
     private static readonly Transform3D SheathedSword = new(
-        Basis.FromEuler(new Vector3(0f, Mathf.Pi * 0.5f, Mathf.DegToRad(24f))).Scaled(Vector3.One * 1.1f), new Vector3(0f, 0.66f, 0.48f));
+        Basis.FromEuler(new Vector3(0f, Mathf.Pi * 0.5f, Mathf.DegToRad(24f))).Scaled(Vector3.One * 1.1f), new Vector3(0f, 0.72f, 0.48f));
 
     /// <summary>倒れている間は、背中の下に平たく敷く。</summary>
-    private static readonly Transform3D LyingSword = new(Basis.FromScale(Vector3.One * 1.1f), new Vector3(0f, 0.55f, 0.13f));
+    private static readonly Transform3D LyingSword = new(Basis.FromScale(Vector3.One * 1.1f), new Vector3(0f, 0.61f, 0.13f));
 
     private Node3D _pose = null!;
     private ChibiRig3D _rig = null!;
@@ -437,6 +437,7 @@ public partial class FighterView3D : Node3D
             RightFoot: ToRig(body.RightFoot + (Vector3.Right * spread), body.RightFootPitch, body.Plant),
             LeftFootPitch: body.LeftFootPitch - (_lean * body.Plant),
             RightFootPitch: body.RightFootPitch - (_lean * body.Plant),
+            ToeOut: body.ToeOut,
 
             // 体が前傾しても顔は進行方向を向かせ、さらに首を振ってカメラへ顔を見せる。
             HeadPitch: -_lean * 0.75f,
@@ -483,10 +484,10 @@ public partial class FighterView3D : Node3D
     private (Vector3 Foot, float Pitch) GetRunFoot(int side, float cycle)
     {
         var dash = _dashWeight;
-        var front = Mathf.Lerp(-0.14f, -0.2f, dash);
-        var back = Mathf.Lerp(0.15f, 0.23f, dash);
+        var front = Mathf.Lerp(-0.15f, -0.26f, dash);
+        var back = Mathf.Lerp(0.16f, 0.27f, dash);
         var stance = Mathf.Lerp(0.52f, 0.38f, dash);
-        var x = side * Mathf.Lerp(0.1f, 0.094f, dash);
+        var x = side * Mathf.Lerp(0.138f, 0.132f, dash);
         if (cycle < stance)
         {
             var t = cycle / stance;
@@ -494,7 +495,7 @@ public partial class FighterView3D : Node3D
         }
 
         var u = (cycle - stance) / (1f - stance);
-        var height = Mathf.Lerp(0.08f, 0.25f, dash) * Mathf.Sin(Mathf.Pi * Mathf.Pow(u, 0.72f));
+        var height = Mathf.Lerp(0.07f, 0.165f, dash) * Mathf.Sin(Mathf.Pi * Mathf.Pow(u, 0.72f));
         var z = Mathf.Lerp(back, front, Mathf.SmoothStep(0f, 1f, u)) + (Mathf.Sin(u * Mathf.Pi) * (1f - u) * 0.08f * dash);
         var kick = Mathf.Lerp(-0.6f, -1.15f, dash);
         var pitch = u < 0.25f
@@ -508,8 +509,8 @@ public partial class FighterView3D : Node3D
     private Vector3 GetRunHand(int side, float swing)
     {
         var t = (swing + 1f) * 0.5f;
-        var back = new Vector3(0.18f, 0.61f, 0.06f).Lerp(new Vector3(0.18f, 0.66f, 0.13f), _dashWeight);
-        var front = new Vector3(0.15f, 0.67f, -0.17f).Lerp(new Vector3(0.13f, 0.75f, -0.2f), _dashWeight);
+        var back = new Vector3(0.18f, 0.675f, 0.06f).Lerp(new Vector3(0.18f, 0.725f, 0.13f), _dashWeight);
+        var front = new Vector3(0.15f, 0.735f, -0.17f).Lerp(new Vector3(0.13f, 0.815f, -0.2f), _dashWeight);
         var hand = back.Lerp(front, t) + new Vector3(Mathf.Sin(t * Mathf.Pi) * 0.02f, Mathf.Sin(t * Mathf.Pi) * -0.02f, 0f);
         return hand with { X = hand.X * side };
     }

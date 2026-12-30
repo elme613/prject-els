@@ -11,14 +11,14 @@ internal static class ChibiBodyMeshes
     public const float LowerArmLength = 0.13f;
 
     /// <summary>股関節から膝、膝から足首までの長さ。</summary>
-    public const float UpperLegLength = 0.2f;
-    public const float LowerLegLength = 0.205f;
+    public const float UpperLegLength = 0.215f;
+    public const float LowerLegLength = 0.26f;
 
     /// <summary>靴の原点（靴底）から足首までの高さ。</summary>
-    public const float AnkleY = 0.16f;
+    public const float AnkleY = 0.18f;
 
-    /// <summary>胴体と服を、3頭身の体格に合わせて伸ばす拡大率。縦に伸ばし、幅は華奢なままにする。</summary>
-    public static readonly Vector3 TorsoScale = new(1.07f, 1.17f, 1.07f);
+    /// <summary>胴体と服に掛ける拡大率。前後を薄くして、大きな頭と靴に対して華奢に見せる。</summary>
+    public static readonly Vector3 TorsoScale = new(1f, 0.99f, 0.92f);
 
     /// <summary>スカートが揺れる支点（ウエスト）の高さ。</summary>
     public const float WaistY = 0.1f;
@@ -34,14 +34,14 @@ internal static class ChibiBodyMeshes
 
     private static Color Lighter(Color color, float amount) => color.Lerp(new Color("fff8ec"), amount);
 
-    /// <summary>胴体と上着。原点は股関節の中央、首の付け根は y≒0.31。</summary>
+    /// <summary>胴体と上着。原点は股関節の中央、首の付け根は y≒0.26。</summary>
     public static ArrayMesh BuildTorso(ChibiAppearance look)
     {
         var b = new LowPolyMeshBuilder(11) { OutputScale = TorsoScale };
         b.Loft(8, look.SkinColor,
         [
-            new(0f, 0.062f, 0.048f), new(0.08f, 0.052f, 0.042f), new(0.15f, 0.06f, 0.046f), new(0.215f, 0.066f, 0.042f),
-            new(0.242f, 0.036f, 0.032f), new(0.32f, 0.032f, 0.03f),
+            new(0f, 0.062f, 0.05f), new(0.08f, 0.051f, 0.043f), new(0.13f, 0.052f, 0.044f), new(0.18f, 0.06f, 0.048f), new(0.222f, 0.064f, 0.042f),
+            new(0.246f, 0.034f, 0.032f), new(0.32f, 0.03f, 0.03f),
         ]);
         switch (look.Outfit)
         {
@@ -65,22 +65,19 @@ internal static class ChibiBodyMeshes
     private static void BuildFlareDress(LowPolyMeshBuilder b, ChibiAppearance look)
     {
         BuildSpats(b, look);
-        b.Loft(10, look.TopColor,
-        [
-            new(0.07f, 0.064f, 0.054f), new(0.1f, 0.067f, 0.057f), new(0.16f, 0.068f, 0.055f), new(0.215f, 0.075f, 0.05f), new(0.242f, 0.042f, 0.038f),
-        ], capped: false);
+        b.Loft(8, look.TopColor,
+            [new(0.09f, 0.062f, 0.054f), new(0.15f, 0.061f, 0.053f), new(0.215f, 0.07f, 0.05f), new(0.245f, 0.042f, 0.039f)], capped: false);
 
-        // 丸襟は左右2枚。胸元で少し開く。
+        // 小さな白い丸襟は左右2枚。胸元で少し開く。
         foreach (var side in (ReadOnlySpan<int>)[-1, 1])
         {
-            b.At(new Vector3(side * 0.012f, 0.236f, -0.042f), new Vector3(38f, side * -24f, side * 10f));
-            b.Plate([new(side * 0.002f, 0.018f), new(side * 0.052f, 0.018f), new(side * 0.056f, -0.012f), new(side * 0.03f, -0.028f), new(side * 0.004f, -0.018f)],
-                0.01f, Buckle);
+            b.At(new Vector3(side * 0.006f, 0.24f, -0.041f), new Vector3(34f, side * -26f, side * 8f));
+            b.Plate(
+                [new(side * 0.001f, 0.014f), new(side * 0.044f, 0.016f), new(side * 0.051f, -0.008f), new(side * 0.036f, -0.026f), new(side * 0.014f, -0.026f), new(side * 0.002f, -0.01f)],
+                0.011f, Buckle);
         }
 
         b.AtOrigin();
-        b.Icosphere(new Vector3(0f, 0.185f, -0.058f), Vector3.One * 0.009f, Buckle, 0);
-        b.Icosphere(new Vector3(0f, 0.15f, -0.058f), Vector3.One * 0.009f, Buckle, 0);
     }
 
     private static void BuildHoodie(LowPolyMeshBuilder b, ChibiAppearance look)
@@ -88,24 +85,26 @@ internal static class ChibiBodyMeshes
         BuildShortsPelvis(b, look);
         var top = look.TopColor;
         var shade = Darker(top, 0.1f);
-        b.Loft(10, top,
+
+        // 裾のリブですぼまり、その上がふんわりふくらむクロップド丈。
+        b.Loft(8, top,
         [
-            new(0.022f, 0.08f, 0.066f, Color: shade), new(0.05f, 0.082f, 0.068f), new(0.058f, 0.094f, 0.078f), new(0.12f, 0.09f, 0.074f),
-            new(0.19f, 0.082f, 0.062f), new(0.222f, 0.068f, 0.05f), new(0.248f, 0.044f, 0.042f),
+            new(0.03f, 0.083f, 0.072f, Color: shade), new(0.054f, 0.086f, 0.075f, Color: shade), new(0.058f, 0.097f, 0.083f), new(0.11f, 0.091f, 0.078f),
+            new(0.18f, 0.076f, 0.064f), new(0.222f, 0.064f, 0.05f), new(0.25f, 0.043f, 0.042f),
         ]);
 
         // 首の後ろに垂れたフードと、前をぐるりと囲む襟ぐり。
-        b.Loft(10, shade, [new(0.212f, 0.07f, 0.064f, Z: 0.012f), new(0.238f, 0.086f, 0.08f, Z: 0.018f), new(0.264f, 0.062f, 0.056f, Z: 0.012f)], capped: false);
-        b.At(new Vector3(0f, 0.2f, 0.078f), new Vector3(24f, 0f, 0f));
-        b.Ellipsoid(Vector3.Zero, new Vector3(0.066f, 0.062f, 0.032f), top, 8, 4);
+        b.Loft(8, shade, [new(0.214f, 0.064f, 0.062f, Z: 0.01f), new(0.238f, 0.078f, 0.076f, Z: 0.014f), new(0.264f, 0.056f, 0.054f, Z: 0.01f)], capped: false);
+        b.At(new Vector3(0f, 0.2f, 0.07f), new Vector3(24f, 0f, 0f));
+        b.Ellipsoid(Vector3.Zero, new Vector3(0.06f, 0.06f, 0.034f), top, 8, 4);
 
-        // カンガルーポケットと紐。
-        b.At(new Vector3(0f, 0.09f, -0.07f), new Vector3(4f, 0f, 0f));
-        b.Plate([new(-0.05f, -0.026f), new(0.05f, -0.026f), new(0.05f, -0.004f), new(0.032f, 0.026f), new(-0.032f, 0.026f), new(-0.05f, -0.004f)], 0.014f, shade);
+        // 大きめのカンガルーポケットと、白い紐。
+        b.At(new Vector3(0f, 0.094f, -0.068f), new Vector3(6f, 0f, 0f));
+        b.Plate([new(-0.054f, -0.03f), new(0.054f, -0.03f), new(0.054f, -0.004f), new(0.032f, 0.03f), new(-0.032f, 0.03f), new(-0.054f, -0.004f)], 0.017f, shade);
         foreach (var side in (ReadOnlySpan<int>)[-1, 1])
         {
-            b.At(new Vector3(side * 0.018f, 0.192f, -0.072f), new Vector3(-14f, 0f, side * 5f));
-            b.Box(Vector3.Zero, new Vector3(0.007f, 0.06f, 0.007f), Buckle);
+            b.At(new Vector3(side * 0.017f, 0.198f, -0.07f), new Vector3(-16f, 0f, side * 5f));
+            b.Box(Vector3.Zero, new Vector3(0.008f, 0.062f, 0.008f), Buckle);
         }
 
         b.AtOrigin();
@@ -113,27 +112,28 @@ internal static class ChibiBodyMeshes
 
     private static void BuildPleatedSkirt(LowPolyMeshBuilder b, ChibiAppearance look)
     {
-        // おへその見える短い丈のトップス。
-        b.Loft(8, look.TopColor,
+        BuildCropTop(b, look.TopColor);
+        BuildTag(b, look.BottomColor.Lerp(new Color("f0b429"), 0.6f));
+        BuildSpats(b, look);
+        BuildBelt(b, 0.082f, 0.066f, 0.058f, look.BottomColor.Lerp(new Color("c07f1c"), 0.62f));
+    }
+
+    /// <summary>おへその見える短い丈のトップス。肩を出し、首の後ろで吊る。</summary>
+    private static void BuildCropTop(LowPolyMeshBuilder b, Color color) =>
+        b.Loft(8, color,
         [
-            new(0.122f, 0.066f, 0.053f, Color: Darker(look.TopColor)), new(0.138f, 0.066f, 0.053f), new(0.18f, 0.071f, 0.054f),
-            new(0.218f, 0.072f, 0.048f), new(0.262f, 0.039f, 0.037f),
+            new(0.142f, 0.059f, 0.05f, Color: Darker(color)), new(0.155f, 0.062f, 0.052f), new(0.196f, 0.067f, 0.054f),
+            new(0.222f, 0.056f, 0.047f), new(0.252f, 0.036f, 0.035f),
         ], capped: false);
 
-        // 胸のリボンタイ。
-        var ribbon = look.BottomColor;
-        b.At(new Vector3(0f, 0.2f, -0.056f));
-        foreach (var side in (ReadOnlySpan<int>)[-1, 1])
-        {
-            b.Plate([new(0f, -0.006f), new(side * 0.034f, -0.02f), new(side * 0.034f, 0.02f), new(0f, 0.008f)], 0.012f, ribbon);
-            b.Plate([new(0f, 0f), new(side * 0.022f, -0.05f), new(side * 0.004f, -0.044f)], 0.008f, Darker(ribbon, 0.08f));
-        }
-
-        b.Box(new Vector3(0f, 0f, -0.008f), new Vector3(0.016f, 0.02f, 0.014f), Darker(ribbon));
+    /// <summary>胸元に下げた、差し色のタグ。</summary>
+    private static void BuildTag(LowPolyMeshBuilder b, Color color)
+    {
+        b.At(new Vector3(0.006f, 0.182f, -0.052f), new Vector3(-6f, 0f, -5f));
+        b.Box(Vector3.Zero, new Vector3(0.03f, 0.046f, 0.014f), color, 0.003f);
+        b.Box(new Vector3(0.008f, 0.022f, 0f), new Vector3(0.036f, 0.014f, 0.017f), Darker(color, 0.1f));
+        b.Box(new Vector3(0f, 0.002f, -0.006f), new Vector3(0.013f, 0.013f, 0.006f), Darker(color, 0.5f));
         b.AtOrigin();
-
-        BuildSpats(b, look);
-        BuildBelt(b, 0.07f, 0.059f, 0.051f, Darker(look.BottomColor, 0.42f));
     }
 
     /// <summary>脚の動きに合わせて揺れるスカート。原点は胴体と同じ。スカートのない服では空のメッシュを返す。</summary>
@@ -143,10 +143,10 @@ internal static class ChibiBodyMeshes
         switch (look.Outfit)
         {
             case OutfitStyle.FlareDress:
-                b.Loft(10, look.TopColor,
-                [
-                    new(-0.078f, 0.142f, 0.124f, Color: look.BottomColor), new(-0.054f, 0.135f, 0.117f), new(0.025f, 0.1f, 0.086f), new(0.1f, 0.066f, 0.056f),
-                ], capped: false);
+                // 胸下から裾まで、折れ目なくまっすぐ広がる台形。
+                b.Loft(9, look.TopColor,
+                    [new(-0.062f, 0.141f, 0.132f, Color: look.BottomColor), new(-0.044f, 0.133f, 0.124f), new(0.03f, 0.1f, 0.09f), new(0.112f, 0.0625f, 0.0545f)],
+                    capped: false);
                 break;
             case OutfitStyle.PleatedSkirt:
                 BuildPleats(b, look);
@@ -158,37 +158,35 @@ internal static class ChibiBodyMeshes
 
     private static void BuildPleats(LowPolyMeshBuilder b, ChibiAppearance look)
     {
-        // 山と谷を交互に並べたひだ。山の面と谷の面で明るさが変わる。
-        const int Points = 28;
-        ReadOnlySpan<Ring> profile = [new(0.068f, 0.06f, 0.052f), new(0.02f, 0.094f, 0.082f), new(-0.056f, 0.134f, 0.12f), new(-0.074f, 0.141f, 0.127f)];
+        // 山と谷を交互に並べた、幅の広いひだ。
+        const int Points = 22;
+        ReadOnlySpan<Ring> profile = [new(0.072f, 0.068f, 0.06f), new(0.03f, 0.102f, 0.094f), new(-0.048f, 0.146f, 0.138f), new(-0.062f, 0.151f, 0.143f)];
         var rings = new Vector3[profile.Length][];
         for (var i = 0; i < profile.Length; i++)
         {
             rings[i] = LowPolyMeshBuilder.CreateRing(Points, profile[i]);
             for (var p = 0; p < Points; p += 2)
             {
-                var valley = 1f - (0.14f * Mathf.Min(i, 2) / 2f);
+                var valley = 1f - (0.11f * Mathf.Min(i, 2) / 2f);
                 rings[i][p] = new Vector3(rings[i][p].X * valley, rings[i][p].Y, rings[i][p].Z * valley);
             }
         }
 
-        var hem = Darker(look.BottomColor, 0.12f);
+        var hem = Darker(look.BottomColor, 0.1f);
         b.Loft(rings, band => band == 2 ? hem : look.BottomColor);
     }
 
     private static void BuildCardigan(LowPolyMeshBuilder b, ChibiAppearance look)
     {
         BuildShortsPelvis(b, look);
-        BuildBelt(b, 0.052f, 0.07f, 0.058f, look.ShoeColor);
+        BuildBelt(b, 0.068f, 0.066f, 0.058f, look.LaceColor);
+        BuildCropTop(b, Darker(look.TopColor, 0.22f));
+        BuildTag(b, look.LaceColor);
 
-        // 生成りのインナー。
-        b.Loft(8, Lighter(look.HatAccentColor, 0.65f),
-            [new(0.105f, 0.062f, 0.05f), new(0.17f, 0.068f, 0.052f), new(0.214f, 0.068f, 0.045f), new(0.246f, 0.04f, 0.036f)], capped: false);
-
-        // 前を開けたカーディガン。正面に隙間を残した断面をつなぐ。
-        const int Points = 11;
+        // 前を大きく開けた、おへその上までの短いカーディガン。正面に隙間を残した断面をつなぐ。
+        const int Points = 9;
         ReadOnlySpan<(float Y, float Rx, float Rz, float Gap)> profile =
-            [(0.046f, 0.09f, 0.078f, 46f), (0.07f, 0.092f, 0.079f, 42f), (0.14f, 0.081f, 0.066f, 32f), (0.205f, 0.08f, 0.057f, 26f), (0.25f, 0.046f, 0.043f, 40f)];
+            [(0.118f, 0.078f, 0.07f, 58f), (0.136f, 0.08f, 0.071f, 54f), (0.19f, 0.074f, 0.063f, 46f), (0.222f, 0.068f, 0.053f, 44f), (0.252f, 0.042f, 0.041f, 52f)];
         var rings = new Vector3[profile.Length][];
         for (var i = 0; i < profile.Length; i++)
         {
@@ -201,41 +199,45 @@ internal static class ChibiBodyMeshes
             }
         }
 
-        var trim = Darker(look.TopColor);
+        var trim = Lighter(look.TopColor, 0.16f);
         b.Loft(rings, band => band == 0 ? trim : look.TopColor, closed: false);
 
-        // 前立てと、大きめのボタン。
+        // 前立て。
         foreach (var side in (ReadOnlySpan<int>)[1, -1])
         {
+            var edge = side > 0 ? 0 : Points - 1;
             for (var i = 0; i + 1 < profile.Length; i++)
             {
-                var edge = side > 0 ? 0 : Points - 1;
                 var from = rings[i][edge];
                 var to = rings[i + 1][edge];
-                var outward = new Vector3(side * 0.004f, 0f, -0.009f);
-                var across = new Vector3(side * 0.02f, 0f, 0.002f);
+                var outward = new Vector3(side * 0.004f, 0f, -0.007f);
+                var across = new Vector3(side * 0.013f, 0f, 0.004f);
                 b.Quad(from + outward - (across * 0.4f), to + outward - (across * 0.4f), to + outward + across, from + outward + across, trim);
             }
-
-            var button = rings[2][side > 0 ? 0 : Points - 1];
-            b.Icosphere(button + new Vector3(side * 0.008f, -0.02f, -0.012f), new Vector3(0.011f, 0.011f, 0.006f), look.ShoeColor, 0);
-            b.Icosphere(button + new Vector3(side * 0.008f, 0.024f, -0.008f), new Vector3(0.011f, 0.011f, 0.006f), look.ShoeColor, 0);
         }
     }
 
     private static void BuildShortsPelvis(LowPolyMeshBuilder b, ChibiAppearance look) =>
-        b.Loft(10, look.BottomColor, [new(-0.045f, 0.05f, 0.048f), new(-0.012f, 0.084f, 0.066f), new(0.03f, 0.078f, 0.063f), new(0.066f, 0.066f, 0.055f)]);
+        b.Loft(8, look.BottomColor, [new(-0.072f, 0.018f, 0.038f), new(-0.046f, 0.052f, 0.054f), new(-0.014f, 0.08f, 0.07f), new(0.03f, 0.074f, 0.066f), new(0.076f, 0.062f, 0.056f)]);
 
     /// <summary>脚を高く上げても安心な、スカートの下の短いスパッツ。</summary>
     private static void BuildSpats(LowPolyMeshBuilder b, ChibiAppearance look) =>
-        b.Loft(10, SpatsColor(look), [new(-0.045f, 0.046f, 0.044f), new(-0.012f, 0.074f, 0.058f), new(0.03f, 0.068f, 0.055f), new(0.066f, 0.056f, 0.048f)]);
+        b.Loft(8, SpatsColor(look), [new(-0.04f, 0.044f, 0.046f), new(-0.012f, 0.072f, 0.06f), new(0.03f, 0.064f, 0.056f), new(0.076f, 0.053f, 0.048f)]);
 
     private static Color SpatsColor(ChibiAppearance look) => Darker(look.BottomColor, 0.45f);
 
+    /// <summary>太めのベルトと、白い四角のバックル。両脇にベルト通しを付ける。</summary>
     private static void BuildBelt(LowPolyMeshBuilder b, float y, float rx, float rz, Color color)
     {
-        b.Loft(10, color, [new(y - 0.012f, rx + 0.005f, rz + 0.005f), new(y + 0.012f, rx + 0.004f, rz + 0.004f)]);
-        BuildBuckleFrame(b, new Vector3(0f, y, -rz - 0.007f), 0.04f, 0.034f, 0.009f, 0.01f);
+        b.Loft(8, color, [new(y - 0.016f, rx + 0.006f, rz + 0.006f), new(y + 0.016f, rx + 0.003f, rz + 0.003f)]);
+        BuildBuckleFrame(b, new Vector3(0f, y, -rz - 0.007f), 0.05f, 0.042f, 0.011f, 0.012f);
+        foreach (var side in (ReadOnlySpan<int>)[-1, 1])
+        {
+            b.At(new Vector3(side * (rx * 0.68f), y, -rz * 0.8f), new Vector3(0f, side * -36f, 0f));
+            b.Box(Vector3.Zero, new Vector3(0.011f, 0.04f, 0.012f), Darker(color, 0.25f));
+        }
+
+        b.AtOrigin();
     }
 
     /// <summary>参考キャラの目印になっている、白い四角のバックル。</summary>
@@ -253,40 +255,45 @@ internal static class ChibiBodyMeshes
     public static ArrayMesh BuildUpperArm(ChibiAppearance look, int side)
     {
         var b = new LowPolyMeshBuilder(side < 0 ? 21 : 22);
-        b.Loft(6, look.SkinColor, [new(0.01f, 0.022f, 0.022f), new(-0.02f, 0.028f, 0.028f), new(-UpperArmLength, 0.0235f, 0.0235f)]);
+        b.Loft(6, look.SkinColor, [new(0.014f, 0.016f, 0.018f), new(-0.012f, 0.026f, 0.026f), new(-UpperArmLength, ElbowRadius, ElbowRadius)]);
         var top = look.TopColor;
         switch (look.Outfit)
         {
             case OutfitStyle.FlareDress:
-                b.Loft(7, top, [new(0.026f, 0.014f, 0.016f), new(0.014f, 0.039f, 0.041f), new(-0.028f, 0.051f, 0.051f), new(-0.066f, 0.038f, 0.038f)]);
+                // ちょうちん袖。
+                b.Loft(7, top, [new(0.026f, 0.014f, 0.016f), new(0.014f, 0.036f, 0.038f), new(-0.026f, 0.047f, 0.047f), new(-0.056f, 0.034f, 0.034f)]);
                 break;
-            case OutfitStyle.PleatedSkirt:
-                b.Loft(7, top, [new(0.022f, 0.014f, 0.016f), new(0.012f, 0.034f, 0.036f), new(-0.048f, 0.038f, 0.038f), new(-0.062f, 0.038f, 0.038f)]);
+            case OutfitStyle.CardiganShorts:
+                b.Loft(7, top,
+                [
+                    new(0.024f, 0.014f, 0.016f), new(0.012f, 0.032f, 0.034f), new(-0.05f, 0.037f, 0.037f, Color: Lighter(top, 0.16f)),
+                    new(-0.053f, 0.041f, 0.041f, Color: Lighter(top, 0.16f)), new(-0.072f, 0.04f, 0.04f),
+                ]);
                 break;
-            default:
-                b.Loft(7, top, [new(0.024f, 0.014f, 0.016f), new(0.012f, 0.036f, 0.038f), new(-0.07f, 0.038f, 0.038f), new(-UpperArmLength, SleeveElbow, SleeveElbow)]);
+            case OutfitStyle.HoodieShorts:
+                b.Loft(6, top, [new(0.024f, 0.014f, 0.016f), new(0.01f, 0.033f, 0.035f), new(-0.07f, 0.034f, 0.034f), new(-UpperArmLength, SleeveElbow, SleeveElbow)]);
                 break;
         }
 
         return b.Build();
     }
 
-    /// <summary>肘を通る長袖の太さ。</summary>
-    private const float SleeveElbow = 0.037f;
+    private const float ElbowRadius = 0.021f;
 
-    private static bool HasLongSleeve(ChibiAppearance look) => look.Outfit is OutfitStyle.HoodieShorts or OutfitStyle.CardiganShorts;
+    /// <summary>肘を通る長袖の太さ。</summary>
+    private const float SleeveElbow = 0.034f;
 
     /// <summary>曲げたときに二の腕と前腕の隙間を埋める、丸い肘。</summary>
     public static ArrayMesh BuildElbow(ChibiAppearance look, int side)
     {
         var b = new LowPolyMeshBuilder(side < 0 ? 23 : 24);
-        if (HasLongSleeve(look))
+        if (look.Outfit == OutfitStyle.HoodieShorts)
         {
-            b.Icosphere(Vector3.Zero, Vector3.One * (SleeveElbow * 1.05f), look.TopColor);
+            b.Icosphere(Vector3.Zero, Vector3.One * (SleeveElbow * 1.04f), look.TopColor);
         }
         else
         {
-            b.Icosphere(Vector3.Zero, Vector3.One * 0.0255f, look.SkinColor);
+            b.Icosphere(Vector3.Zero, Vector3.One * (ElbowRadius * 1.06f), look.SkinColor);
         }
 
         return b.Build();
@@ -296,19 +303,15 @@ internal static class ChibiBodyMeshes
     public static ArrayMesh BuildLowerArm(ChibiAppearance look, int side)
     {
         var b = new LowPolyMeshBuilder(side < 0 ? 25 : 26);
-        b.Loft(6, look.SkinColor, [new(0f, 0.0235f, 0.0235f), new(-0.05f, 0.025f, 0.025f), new(-LowerArmLength, 0.02f, 0.02f)]);
-        var top = look.TopColor;
+        b.Loft(6, look.SkinColor, [new(0f, ElbowRadius, ElbowRadius), new(-0.045f, 0.0225f, 0.0225f), new(-LowerArmLength, 0.0175f, 0.0175f)]);
         if (look.Outfit == OutfitStyle.HoodieShorts)
         {
-            b.Loft(7, top,
+            // 手首へ向けてゆったり広がり、リブですぼまる袖。
+            var top = look.TopColor;
+            b.Loft(6, top,
             [
-                new(0f, SleeveElbow, SleeveElbow), new(-0.06f, 0.047f, 0.047f), new(-0.092f, 0.043f, 0.043f, Color: Darker(top, 0.1f)), new(-0.115f, 0.032f, 0.032f),
+                new(0f, SleeveElbow, SleeveElbow), new(-0.07f, 0.042f, 0.042f), new(-0.1f, 0.04f, 0.04f, Color: Darker(top, 0.1f)), new(-0.122f, 0.03f, 0.03f),
             ]);
-        }
-        else if (look.Outfit == OutfitStyle.CardiganShorts)
-        {
-            b.Loft(7, top,
-                [new(0f, SleeveElbow, SleeveElbow), new(-0.042f, 0.043f, 0.043f, Color: Darker(top)), new(-0.045f, 0.047f, 0.047f, Color: Darker(top)), new(-0.072f, 0.046f, 0.046f)]);
         }
 
         return b.Build();
@@ -317,150 +320,224 @@ internal static class ChibiBodyMeshes
     /// <summary>手首から、物を握る手のひらの中心までの距離。</summary>
     public static float GetPalmDistance(GloveStyle glove) => glove switch
     {
-        GloveStyle.BigMittens => 0.08f,
-        GloveStyle.CompactGloves => 0.048f,
-        _ => 0.034f,
+        GloveStyle.BigMittens => 0.095f,
+        GloveStyle.CompactGloves => 0.072f,
+        _ => 0.04f,
     };
 
-    /// <summary>手首を原点に -Y へ伸びる手・手袋。親指は正面(-Z)側に付く。</summary>
+    /// <summary>手を下ろしたとき、手袋が体に重ならないよう外へ離す距離。</summary>
+    public static float GetHandClearance(GloveStyle glove) => glove switch
+    {
+        GloveStyle.BigMittens => 0.045f,
+        GloveStyle.CompactGloves => 0.018f,
+        _ => 0f,
+    };
+
+    /// <summary>手首を原点に -Y へ伸びる手・手袋。手のひらが正面(-Z)、親指が体の内側を向く。</summary>
     public static ArrayMesh BuildHand(ChibiAppearance look, int side)
     {
         var b = new LowPolyMeshBuilder(side < 0 ? 31 : 32);
-        var glove = look.GloveColor;
         switch (look.Glove)
         {
             case GloveStyle.BigMittens:
-                b.ValueJitter = 0.11f;
-                b.Wobble = 0.006f;
-                b.Loft(8, Lighter(glove, 0.3f), [new(0.034f, 0.042f, 0.042f), new(0.018f, 0.055f, 0.055f), new(-0.006f, 0.05f, 0.05f)]);
-                b.Icosphere(new Vector3(0f, -0.078f, 0f), new Vector3(0.08f, 0.092f, 0.092f), glove);
-                b.Icosphere(new Vector3(-side * 0.014f, -0.056f, -0.09f), new Vector3(0.036f, 0.05f, 0.038f), glove);
-
-                // 指の丸みが並んだ先端。
-                b.Icosphere(new Vector3(0f, -0.142f, -0.042f), Vector3.One * 0.045f, glove);
-                b.Icosphere(new Vector3(0f, -0.146f, 0.038f), Vector3.One * 0.045f, glove);
+                BuildBigMitten(b, look, side);
                 break;
             case GloveStyle.CompactGloves:
-                b.Loft(8, Lighter(look.HatAccentColor, 0.5f), [new(0.018f, 0.03f, 0.03f), new(0.012f, 0.036f, 0.036f), new(-0.008f, 0.036f, 0.036f), new(-0.014f, 0.03f, 0.03f)]);
-                b.Loft(7, glove, [new(-0.006f, 0.022f, 0.026f), new(-0.035f, 0.032f, 0.04f), new(-0.065f, 0.03f, 0.038f), new(-0.09f, 0.014f, 0.02f)]);
-                b.Icosphere(new Vector3(0f, -0.036f, -0.038f), new Vector3(0.014f, 0.022f, 0.015f), glove, 0);
+                BuildPawGlove(b, look, side);
                 break;
             default:
-                b.Loft(6, look.SkinColor, [new(0.012f, 0.018f, 0.018f), new(-0.02f, 0.02f, 0.027f), new(-0.05f, 0.018f, 0.025f), new(-0.068f, 0.009f, 0.013f)]);
-                b.Icosphere(new Vector3(0f, -0.022f, -0.028f), new Vector3(0.008f, 0.017f, 0.009f), look.SkinColor, 0);
+                BuildBareHand(b, look, side);
                 break;
         }
 
         return b.Build();
+    }
+
+    /// <summary>粘土をこねたような、角ばった特大のミトン。</summary>
+    private static void BuildBigMitten(LowPolyMeshBuilder b, ChibiAppearance look, int side)
+    {
+        var glove = look.GloveColor;
+        b.ValueJitter = 0.13f;
+        b.Loft(7, Lighter(glove, 0.34f), [new(0.03f, 0.034f, 0.034f), new(0.022f, 0.046f, 0.046f), new(-0.004f, 0.05f, 0.05f), new(-0.012f, 0.04f, 0.04f)]);
+        b.Loft(7, glove, [new(-0.008f, 0.044f, 0.044f), new(-0.02f, 0.066f, 0.062f), new(-0.05f, 0.066f, 0.062f), new(-0.062f, 0.05f, 0.05f)]);
+        b.Wobble = 0.006f;
+        b.Icosphere(new Vector3(side * 0.004f, -0.13f, 0f), new Vector3(0.106f, 0.106f, 0.094f), glove);
+
+        // 親指と、指先のふくらみ。
+        b.Icosphere(new Vector3(-side * 0.086f, -0.098f, -0.026f), new Vector3(0.043f, 0.054f, 0.045f), glove);
+        b.Icosphere(new Vector3(side * 0.058f, -0.2f, -0.004f), new Vector3(0.058f, 0.048f, 0.062f), glove);
+    }
+
+    /// <summary>白い折り返しカフと、ピンクの肉球が付いた、もこもこの手袋。</summary>
+    private static void BuildPawGlove(LowPolyMeshBuilder b, ChibiAppearance look, int side)
+    {
+        var glove = look.GloveColor;
+        var pad = new Color("f7b3ae");
+        b.Loft(8, Lighter(look.HatAccentColor, 0.55f), [new(0.03f, 0.038f, 0.038f), new(0.026f, 0.048f, 0.048f), new(-0.01f, 0.053f, 0.052f), new(-0.014f, 0.042f, 0.042f)]);
+        b.Loft(8, glove,
+        [
+            new(-0.008f, 0.044f, 0.04f), new(-0.036f, 0.072f, 0.054f), new(-0.086f, 0.078f, 0.057f), new(-0.12f, 0.068f, 0.048f), new(-0.136f, 0.042f, 0.03f),
+        ]);
+        b.Icosphere(new Vector3(-side * 0.072f, -0.06f, -0.012f), new Vector3(0.026f, 0.038f, 0.029f), glove);
+        b.Icosphere(new Vector3(0f, -0.064f, -0.052f), new Vector3(0.036f, 0.028f, 0.013f), pad);
+        for (var i = 0; i < 4; i++)
+        {
+            var x = (i - 1.5f) * 0.037f;
+            var y = -0.13f - (i is 1 or 2 ? 0.008f : 0f);
+            b.Icosphere(new Vector3(x, y, -0.014f), new Vector3(0.0235f, 0.026f, 0.036f), glove);
+            b.Icosphere(new Vector3(x, y + 0.004f, -0.047f), new Vector3(0.0135f, 0.015f, 0.008f), pad, 0);
+        }
+    }
+
+    /// <summary>細い指をそろえた素手。</summary>
+    private static void BuildBareHand(LowPolyMeshBuilder b, ChibiAppearance look, int side)
+    {
+        var skin = look.SkinColor;
+        b.Loft(6, skin, [new(0.012f, 0.0175f, 0.0165f), new(-0.014f, 0.022f, 0.015f), new(-0.044f, 0.028f, 0.014f), new(-0.052f, 0.026f, 0.012f)]);
+        for (var i = 0; i < 4; i++)
+        {
+            var x = (i - 1.5f) * 0.0135f;
+            var length = i is 1 or 2 ? 0.04f : 0.033f;
+            b.At(new Vector3(x, -0.047f, 0f), new Vector3(10f, 0f, x * 300f));
+            b.Loft(4, skin, [new(0f, 0.0085f, 0.0095f), new(-length * 0.6f, 0.008f, 0.0085f), new(-length, 0.005f, 0.0055f)]);
+        }
+
+        b.At(new Vector3(-side * 0.02f, -0.014f, -0.004f), new Vector3(14f, 0f, -side * 38f));
+        b.Loft(4, skin, [new(0f, 0.0095f, 0.0095f), new(-0.024f, 0.009f, 0.009f), new(-0.038f, 0.005f, 0.005f)]);
+        b.AtOrigin();
     }
 
     /// <summary>股関節を原点に -Y へ伸びる太ももと、ショートパンツの裾。左の太ももにはハートのワンポイントを付ける。</summary>
     public static ArrayMesh BuildUpperLeg(ChibiAppearance look, int side)
     {
         var b = new LowPolyMeshBuilder(side < 0 ? 41 : 42);
-        b.Loft(7, look.SkinColor, [new(0.02f, 0.034f, 0.036f), new(-0.035f, 0.047f, 0.049f), new(-0.12f, 0.042f, 0.044f), new(-UpperLegLength, KneeRadius, KneeRadius)]);
+        b.Loft(6, look.SkinColor, [new(0.02f, 0.029f, 0.033f), new(-0.03f, 0.0425f, 0.044f), new(-0.11f, 0.04f, 0.04f), new(-UpperLegLength, KneeRadius, KneeRadius)]);
         if (side < 0)
         {
-            b.At(new Vector3(-0.004f, -0.142f, -0.0385f), new Vector3(-5f, 0f, 0f));
-            b.Plate([new(0f, -0.018f), new(0.017f, 0.002f), new(0.015f, 0.012f), new(0.007f, 0.014f), new(0f, 0.007f), new(-0.007f, 0.014f), new(-0.015f, 0.012f), new(-0.017f, 0.002f)],
-                0.005f, new Color("ff9fa6"));
+            b.At(new Vector3(-0.002f, -0.134f, -0.0335f), new Vector3(-3f, 0f, 6f));
+            b.Plate([new(0f, -0.033f), new(0.031f, 0.003f), new(0.029f, 0.019f), new(0.014f, 0.027f), new(0f, 0.013f), new(-0.014f, 0.027f), new(-0.029f, 0.019f), new(-0.031f, 0.003f)],
+                0.009f, new Color("ffbdc3"));
             b.AtOrigin();
         }
 
         if (look.Outfit is OutfitStyle.HoodieShorts or OutfitStyle.CardiganShorts)
         {
+            // 太い折り返しのカフ。脚との間に隙間を残して、細い脚を引き立てる。
             var cuff = Lighter(look.BottomColor, 0.3f);
             b.Loft(8, look.BottomColor,
             [
-                new(0.026f, 0.036f, 0.046f), new(-0.01f, 0.056f, 0.062f), new(-0.062f, 0.061f, 0.065f, Color: cuff),
-                new(-0.064f, 0.067f, 0.071f, Color: cuff), new(-0.094f, 0.068f, 0.072f, Color: cuff), new(-0.092f, 0.05f, 0.052f),
+                new(0.036f, 0.008f, 0.012f), new(0.026f, 0.034f, 0.046f), new(-0.008f, 0.054f, 0.062f), new(-0.042f, 0.06f, 0.066f, Color: cuff),
+                new(-0.043f, 0.068f, 0.073f, Color: cuff), new(-0.079f, 0.07f, 0.075f, Color: Darker(cuff, 0.2f)), new(-0.076f, 0.05f, 0.054f),
             ], capped: false);
         }
         else
         {
-            b.Loft(8, SpatsColor(look), [new(0.024f, 0.036f, 0.044f), new(-0.02f, 0.052f, 0.054f), new(-0.062f, 0.05f, 0.052f), new(-0.06f, 0.042f, 0.044f)], capped: false);
+            b.Loft(8, SpatsColor(look), [new(0.03f, 0.008f, 0.01f), new(0.02f, 0.03f, 0.036f), new(-0.02f, 0.0445f, 0.0465f), new(-0.052f, 0.0455f, 0.0465f), new(-0.05f, 0.04f, 0.041f)], capped: false);
         }
 
         return b.Build();
     }
 
-    private const float KneeRadius = 0.0355f;
+    private const float KneeRadius = 0.034f;
 
     /// <summary>丸い膝。正面にほんのり色づいた膝小僧を付ける。</summary>
     public static ArrayMesh BuildKnee(ChibiAppearance look, int side)
     {
         var b = new LowPolyMeshBuilder(side < 0 ? 43 : 44);
-        b.Icosphere(Vector3.Zero, Vector3.One * (KneeRadius * 1.05f), look.SkinColor);
-        b.Icosphere(new Vector3(0f, -0.002f, -0.0215f), new Vector3(0.024f, 0.024f, 0.019f), look.SkinColor.Lerp(new Color("f2787a"), 0.34f));
+        b.Icosphere(Vector3.Zero, Vector3.One * (KneeRadius * 1.03f), look.SkinColor);
+        b.At(new Vector3(0f, 0.006f, -0.031f));
+        b.Plate([new(0f, -0.021f), new(0.018f, -0.011f), new(0.018f, 0.011f), new(0f, 0.021f), new(-0.018f, 0.011f), new(-0.018f, -0.011f)], 0.0055f,
+            look.SkinColor.Lerp(new Color("f2787a"), 0.24f));
         return b.Build();
     }
 
-    /// <summary>膝を原点に -Y へ伸びるすねと、足首のくしゅくしゅソックス。</summary>
+    /// <summary>膝を原点に -Y へ伸びるすねと、膝下までを覆う特大のくしゅくしゅソックス。</summary>
     public static ArrayMesh BuildLowerLeg(ChibiAppearance look, int side)
     {
         var b = new LowPolyMeshBuilder(side < 0 ? 51 : 52);
-        b.Loft(7, look.SkinColor, [new(0f, KneeRadius, KneeRadius), new(-0.05f, 0.037f, 0.039f), new(-LowerLegLength, 0.03f, 0.031f)]);
+        b.Loft(6, look.SkinColor, [new(0f, KneeRadius, KneeRadius), new(-0.09f, 0.034f, 0.035f)]);
 
-        // 蛇腹のように太さを交互に変え、上端を大きく折り返す。
-        const float Ankle = -LowerLegLength;
-        var accent = look.ShoeAccentColor;
-        b.Loft(8, accent,
+        // たるんで重なった、ぶ厚い段。前はベロに当たらないよう控えめにし、後ろと左右へふくらませる。
+        var sock = look.ShoeAccentColor;
+        b.ValueJitter = 0.1f;
+        b.Loft(8, sock,
         [
-            new(Ankle - 0.012f, 0.046f, 0.05f), new(Ankle + 0.012f, 0.052f, 0.054f), new(Ankle + 0.03f, 0.065f, 0.067f),
-            new(Ankle + 0.05f, 0.049f, 0.051f), new(Ankle + 0.066f, 0.06f, 0.062f), new(Ankle + 0.082f, 0.048f, 0.05f),
+            new(-0.066f, 0.056f, 0.058f, Z: 0.006f), new(-0.082f, 0.09f, 0.086f, Z: 0.01f), new(-0.118f, 0.097f, 0.09f, Z: 0.014f), new(-0.134f, 0.074f, 0.072f, Z: 0.012f),
+            new(-0.15f, 0.088f, 0.082f, X: side * 0.004f, Z: 0.018f), new(-0.178f, 0.092f, 0.084f, X: side * 0.004f, Z: 0.02f), new(-0.194f, 0.071f, 0.068f, Z: 0.014f),
+            new(-0.21f, 0.086f, 0.08f, X: side * -0.003f, Z: 0.018f), new(-0.238f, 0.086f, 0.08f, X: side * -0.003f, Z: 0.016f), new(-0.26f, 0.06f, 0.062f),
         ]);
-        var cuff = Lighter(accent, 0.42f);
+
+        // ラッパ状に大きく開いた折り返し。中は暗く落として、細い脚との隙間を見せる。後ろを低くして、膝を深く曲げる余裕を取る。
+        b.ValueJitter = 0.068f;
+        var cuff = GetSockCuffColor(look);
+        var inside = Darker(cuff, 0.42f);
+        b.At(new Vector3(0f, -0.048f, 0f), new Vector3(5f, 0f, 0f));
         b.Loft(8, cuff,
         [
-            new(Ankle + 0.076f, 0.052f, 0.054f), new(Ankle + 0.074f, 0.061f, 0.063f), new(Ankle + 0.118f, 0.071f, 0.073f),
-            new(Ankle + 0.122f, 0.062f, 0.064f, Color: Darker(cuff, 0.25f)), new(Ankle + 0.09f, 0.034f, 0.036f),
+            new(-0.032f, 0.064f, 0.066f), new(-0.028f, 0.075f, 0.077f), new(0.028f, 0.1f, 0.102f), new(0.035f, 0.097f, 0.099f),
+            new(0.033f, 0.086f, 0.088f, Color: inside), new(-0.024f, 0.04f, 0.042f),
         ], capped: false);
+        b.AtOrigin();
         return b.Build();
     }
 
-    /// <summary>靴底を原点とする、厚底の大きな靴。足首は y=<see cref="AnkleY"/>。</summary>
+    /// <summary>折り返しの色。短パンの服ではその布の色とそろえ、それ以外は生成りに寄せる。</summary>
+    private static Color GetSockCuffColor(ChibiAppearance look) => look.Outfit is OutfitStyle.HoodieShorts or OutfitStyle.CardiganShorts
+        ? Lighter(look.BottomColor, 0.22f)
+        : Lighter(look.ShoeAccentColor, 0.6f);
+
+    /// <summary>靴底を原点とする、頭に負けない大きさの厚底靴。足首は y=<see cref="AnkleY"/>。</summary>
     public static ArrayMesh BuildShoe(ChibiAppearance look, int side)
     {
         var b = new LowPolyMeshBuilder(side < 0 ? 61 : 62);
         var shoe = look.ShoeColor;
-        var accent = look.ShoeAccentColor;
+        var sock = look.ShoeAccentColor;
+        var lace = look.LaceColor;
 
-        // 靴底との境のラインと靴紐は、本体から少し色相をずらした濃い色。
-        shoe.ToHsv(out var h, out var s, out var v);
-        var stripe = Color.FromHsv(Mathf.PosMod(h - 0.045f, 1f), Mathf.Min(s * 1.2f, 1f), v * 0.88f);
+        // 足首を曲げても、すねのソックスとの間に隙間を見せない、かかとまで続くたるみ。
+        b.Loft(8, sock,
+        [
+            new(0.09f, 0.056f, 0.06f), new(0.148f, 0.074f, 0.07f, Z: 0.006f), new(0.164f, 0.09f, 0.086f, Z: 0.016f), new(0.184f, 0.09f, 0.086f, Z: 0.016f),
+            new(0.205f, 0.066f, 0.066f, Z: 0.006f),
+        ]);
 
-        // 足首を曲げても、すねのソックスとの間に隙間を見せない丸い芯。
-        b.Icosphere(new Vector3(0f, AnkleY + 0.006f, 0.004f), new Vector3(0.052f, 0.05f, 0.055f), accent);
-
-        // 厚い靴底 → 境のライン → 丸いつま先の甲。-Z がつま先。
-        b.Loft(12, accent, [new(0f, 0.088f, 0.126f, Z: -0.036f), new(0.012f, 0.097f, 0.136f, Z: -0.036f), new(0.05f, 0.097f, 0.136f, Z: -0.036f)], 0.82f);
-        b.Loft(12, stripe, [new(0.048f, 0.091f, 0.13f, Z: -0.036f), new(0.066f, 0.091f, 0.13f, Z: -0.036f)], 0.82f);
+        // 接地面の広い厚底 → 差し色のライン → 丸くふくらんだつま先。-Z がつま先。後ろは開けてソックスを見せる。
+        b.ValueJitter = 0.1f;
+        b.Loft(12, Lighter(sock, 0.26f), [new(0f, 0.126f, 0.164f, Z: SoleZ), new(0.014f, 0.137f, 0.175f, Z: SoleZ), new(0.082f, 0.136f, 0.174f, Z: SoleZ)], 0.84f);
+        b.ValueJitter = 0.068f;
+        b.Loft(12, lace, [new(0.08f, 0.129f, 0.167f, Z: SoleZ), new(0.109f, 0.128f, 0.166f, Z: SoleZ)], 0.84f);
         b.Loft(12, shoe,
         [
-            new(0.064f, 0.087f, 0.125f, Z: -0.035f), new(0.1f, 0.089f, 0.122f, Z: -0.033f), new(0.134f, 0.079f, 0.1f, Z: -0.018f),
-            new(0.16f, 0.068f, 0.078f, Z: 0f), new(0.182f, 0.06f, 0.064f, Z: 0.01f),
-        ], 0.86f);
+            new(0.107f, 0.124f, 0.161f, Z: SoleZ), new(0.15f, 0.123f, 0.153f, Z: -0.066f), new(0.192f, 0.112f, 0.128f, Z: -0.064f),
+            new(0.23f, 0.096f, 0.092f, Z: -0.06f), new(0.258f, 0.078f, 0.062f, Z: -0.058f),
+        ], 0.88f);
 
         // かかとの当て布。
-        b.Box(new Vector3(0f, 0.115f, 0.084f), new Vector3(0.05f, 0.075f, 0.014f), stripe, 0.004f);
+        b.At(new Vector3(0f, 0.138f, 0.087f), new Vector3(-10f, 0f, 0f));
+        b.Box(Vector3.Zero, new Vector3(0.056f, 0.064f, 0.018f), Darker(shoe), 0.004f);
 
-        // 大きなベロと白いバックル。
-        b.At(new Vector3(0f, 0.176f, -0.076f), new Vector3(26f, 0f, 0f));
-        b.Plate([new(-0.046f, -0.05f), new(0.046f, -0.05f), new(0.05f, 0.036f), new(0.034f, 0.056f), new(-0.034f, 0.056f), new(-0.05f, 0.036f)], 0.02f, Lighter(shoe, 0.18f));
-        b.Plate([new(-0.034f, -0.042f), new(0.034f, -0.042f), new(0.037f, 0.031f), new(0.025f, 0.044f), new(-0.025f, 0.044f), new(-0.037f, 0.031f)], 0.024f, Darker(shoe, 0.12f));
-        BuildBuckleFrame(b, new Vector3(0f, 0.002f, -0.028f), 0.06f, 0.052f, 0.013f, 0.014f);
+        // 明るい縁取りの大きなベロが立ち上がり、その根元に白いバックルが載る。
+        b.At(new Vector3(0f, 0.276f, -0.118f), new Vector3(20f, 0f, 0f));
+        b.Plate([new(-0.06f, -0.08f), new(0.06f, -0.08f), new(0.069f, 0.052f), new(0.05f, 0.08f), new(-0.05f, 0.08f), new(-0.069f, 0.052f)], 0.024f, Lighter(shoe, 0.16f));
+        b.Plate([new(-0.046f, -0.07f), new(0.046f, -0.07f), new(0.054f, 0.044f), new(0.039f, 0.065f), new(-0.039f, 0.065f), new(-0.054f, 0.044f)], 0.027f, Darker(shoe, 0.24f));
+        BuildBuckleFrame(b, new Vector3(0f, -0.022f, -0.036f), 0.096f, 0.08f, 0.018f, 0.018f);
 
-        // 交差した靴紐と、白い玉。
+        // 甲で交差した太い靴紐と、白い玉。
         foreach (var x in (ReadOnlySpan<int>)[-1, 1])
         {
-            b.At(new Vector3(0f, 0.126f, -0.134f), new Vector3(48f, 0f, x * 16f));
-            b.Box(Vector3.Zero, new Vector3(0.1f, 0.012f, 0.014f), stripe);
+            b.At(new Vector3(0f, 0.198f, -0.19f), new Vector3(38f, 0f, x * 11f));
+            b.Box(Vector3.Zero, new Vector3(0.134f, 0.018f, 0.02f), lace, 0.003f);
+            b.At(new Vector3(x * 0.031f, 0.213f, -0.184f), new Vector3(38f, 0f, x * -16f));
+            b.Box(Vector3.Zero, new Vector3(0.064f, 0.015f, 0.016f), Darker(lace, 0.1f), 0.003f);
             b.AtOrigin();
-            b.Icosphere(new Vector3(x * 0.054f, 0.112f, -0.132f), Vector3.One * 0.011f, Buckle, 0);
+            b.Icosphere(new Vector3(x * 0.071f, 0.18f, -0.19f), Vector3.One * 0.0155f, Buckle);
         }
 
         return b.Build();
     }
+
+    /// <summary>靴底の前後の中心。つま先側へ長く張り出す。</summary>
+    private const float SoleZ = -0.064f;
 
     /// <summary>大剣のモデル座標での、握りの中心・鍔・切っ先の高さ。刃は -Y、柄は +Y へ伸びる。</summary>
     public const float SwordGripY = 0.46f;

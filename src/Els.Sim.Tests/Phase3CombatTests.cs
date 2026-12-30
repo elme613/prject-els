@@ -177,6 +177,26 @@ public class Phase3CombatTests
         Assert.Throws<ArgumentOutOfRangeException>(() => state.GetSkillCooldown(4));
     }
 
+    [Fact]
+    public void DebugHelpers_ResetCooldowns_AndRefillResources()
+    {
+        var b = new Battle().Hold(Skill1).Until(x => x.Player.Locomotion == Loco.Idle);
+        Assert.True(b.Player.GetSkillCooldown(0) > 0);
+        for (var slot = 1; slot < SkillTable.SlotCount; slot++)
+        {
+            b.Player.SetSkillCooldown(slot, 100);
+        }
+
+        (b.Player.Hp, b.Player.Mp) = (1, 0f);
+        b.Player.ResetSkillCooldowns();
+        b.Player.RefillResources(Spec);
+        Assert.All(Enumerable.Range(0, SkillTable.SlotCount), slot => Assert.Equal(0, b.Player.GetSkillCooldown(slot)));
+        Assert.Equal((Spec.MaxHp, Spec.MaxMp), (b.Player.Hp, b.Player.Mp));
+
+        b.Hold(Skill1);
+        Assert.Equal(MoveId.SkillRush, b.Player.ActiveMove);
+    }
+
     // ---- 2. スキルキャンセル ----
 
     [Theory]
@@ -262,7 +282,7 @@ public class Phase3CombatTests
     [InlineData(false, 31.5f)]
     [InlineData(false, 28.9f)]
     [InlineData(true, 31.5f)]
-    public void Meteor_DivesAndBlowsAwayWithShockwaveOnLanding(bool fromAir, float enemyS)
+    public void Meteor_DivesAndLaunchesWithShockwaveOnLanding(bool fromAir, float enemyS)
     {
         var b = new Battle(enemyS);
         if (fromAir)
@@ -285,10 +305,10 @@ public class Phase3CombatTests
         Assert.True(peak > start + (fromAir ? 0.3f : 2.5f));
         Assert.True((b.Events[0] & FighterEvents.FastFallLanded) != 0);
         Assert.Equal(EnemySpec.MaxHp - 95, b.Enemy.Hp);
-        Assert.True(b.Enemy.WillKnockdown);
+        Assert.Equal((Loco.Launch, false, 12f), (b.Enemy.Locomotion, b.Enemy.WillKnockdown, b.Enemy.VelY));
 
         // 衝撃波は攻撃者から離れる向きへ飛ばす。
-        Assert.Equal(MathF.Sign(b.Enemy.S - b.Player.S) * 9.5f, b.Enemy.VelS);
+        Assert.Equal(MathF.Sign(b.Enemy.S - b.Player.S) * 4f, b.Enemy.VelS);
         b.Until(x => x.Player.Locomotion == Loco.Idle);
         Assert.False(b.Player.IsInvincible);
     }
@@ -361,16 +381,104 @@ public class Phase3CombatTests
     [InlineData(30.7f)]
     [InlineData(31.5f)]
     [InlineData(33f)]
-    public void GrandCross_HitsTwice_AndKnocksDown(float enemyS)
+    public void GrandCross_HitsTwice_AndLaunchesWithoutKnockdown(float enemyS)
     {
         var b = new Battle(enemyS).Hold(Skill4);
         b.UntilEvent(0, FighterEvents.HitLanded);
         Assert.Equal((EnemySpec.MaxHp - 55, false), (b.Enemy.Hp, b.Enemy.WillKnockdown));
         b.Hold(None).UntilEvent(0, FighterEvents.HitLanded);
-        Assert.Equal((EnemySpec.MaxHp - 160, true), (b.Enemy.Hp, b.Enemy.WillKnockdown));
+        Assert.Equal((EnemySpec.MaxHp - 160, false), (b.Enemy.Hp, b.Enemy.WillKnockdown));
+        Assert.Equal((Loco.Launch, 12.5f, 45f), (b.Enemy.Locomotion, b.Enemy.VelY, b.Enemy.Kd));
         b.Until(x => x.Player.Locomotion == Loco.Idle);
         Assert.Equal((2, EnemySpec.MaxHp - 160), (b.Player.ComboCount, b.Enemy.Hp));
-        b.Until(x => x.Enemy.Locomotion == Loco.Down);
+
+        // 追撃しなければ、ダウンせずに着地して立ち直る。
+        b.Until(x =>
+        {
+            Assert.NotEqual(Loco.Down, x.Enemy.Locomotion);
+            return x.Enemy.Locomotion == Loco.Idle;
+        });
+    }
+
+    // ---- 暗転スキルの非対称ヒットストップと追撃 ----
+
+    /// <summary>暗転スキルを出し、最後の一撃が当たった瞬間まで進める。</summary>
+    private static Battle LandFreezeSkill(int slot, float enemyS)
+    {
+        var b = new Battle(enemyS).Hold(SkillButton(slot)).UntilEvent(0, FighterEvents.HitLanded);
+        return Moves[Skills[slot]!.MoveId].SecondHitbox is null ? b : b.Hold(None).UntilEvent(0, FighterEvents.HitLanded);
+    }
+
+    [Theory]
+    [InlineData(1, 7, 15)]
+    [InlineData(2, 8, 16)]
+    [InlineData(3, 9, 18)]
+    public void FreezeSkill_HoldsTargetLonger_SoAttackerMovesFirst(int slot, int attackerHitstop, int targetHitstop)
+    {
+        var b = LandFreezeSkill(slot, 31.5f);
+        Assert.Equal((attackerHitstop, targetHitstop), (b.Player.HitstopTimer, b.Enemy.HitstopTimer));
+
+        // 攻撃側の技が再び進み始めても、相手はまだ当たった位置で止まっている。
+        var (moveTick, enemyS, enemyY) = (b.Player.MoveTick, b.Enemy.S, b.Enemy.Y);
+        b.Hold(None, attackerHitstop);
+        Assert.Equal(moveTick, b.Player.MoveTick);
+        b.Hold(None, targetHitstop - attackerHitstop);
+        Assert.Equal(moveTick + targetHitstop - attackerHitstop, b.Player.MoveTick);
+        Assert.Equal((0, enemyS, enemyY), (b.Enemy.HitstopTimer, b.Enemy.S, b.Enemy.Y));
+        b.Hold(None);
+        Assert.True(b.Enemy.Y > enemyY);
+    }
+
+    [Theory]
+    [InlineData(1, 30.7f)]
+    [InlineData(1, 32f)]
+    [InlineData(2, 28.9f)]
+    [InlineData(2, 31.5f)]
+    [InlineData(2, 33f)]
+    [InlineData(3, 30.7f)]
+    [InlineData(3, 33f)]
+    public void FreezeSkill_CanBeFollowedUp_BeforeTargetLands(int slot, float enemyS)
+    {
+        var b = LandFreezeSkill(slot, enemyS).Until(x => x.Player.Locomotion == Loco.Idle);
+        Assert.Equal((Loco.Launch, false), (b.Enemy.Locomotion, b.Enemy.WillKnockdown));
+        var combo = b.Player.ComboCount;
+        var toward = b.Enemy.S > b.Player.S ? Right : Left;
+
+        // 動けるようになった時点で、相手が落ちてくるまでに30F以上の余裕がある。
+        var airborne = b.Save();
+        b.Hold(None, 30);
+        Assert.Equal(Loco.Launch, b.Enemy.Locomotion);
+        b.Load(airborne);
+
+        // 近ければジャンプ、遠ければダッシュジャンプで追いかけ、空中Zを当てる。
+        if (MathF.Abs(b.Enemy.S - b.Player.S) > 2f)
+        {
+            b.Hold(toward).Hold(None).Hold(toward);
+        }
+
+        b.Hold(toward | Jump).Hold(toward, 8).Hold(toward | AttackZ);
+        b.Until(x =>
+        {
+            Assert.Equal(Loco.Launch, x.Enemy.Locomotion);
+            return (x.Events[0] & FighterEvents.HitLanded) != 0;
+        }, toward);
+        Assert.Equal(combo + 1, b.Player.ComboCount);
+        Assert.False(b.Enemy.WillKnockdown);
+    }
+
+    [Fact]
+    public void TargetHitstop_DefaultsToAttackerHitstop_AndSuperArmorStillShortensIt()
+    {
+        Assert.Equal(6, new HitboxDef { HitstopTicks = 6 }.EffectiveTargetHitstopTicks);
+        Assert.Equal(14, new HitboxDef { HitstopTicks = 6, TargetHitstopTicks = 14 }.EffectiveTargetHitstopTicks);
+
+        var normal = new Battle(31.2f).Hold(AttackZ).UntilEvent(0, FighterEvents.HitLanded);
+        Assert.Equal((4, 4), (normal.Player.HitstopTimer, normal.Enemy.HitstopTimer));
+
+        var armored = new Battle(31.5f);
+        armored.Enemy.SuperArmorTimer = 200;
+        armored.Hold(Skill2).UntilEvent(1, FighterEvents.SuperArmorAbsorbed);
+        Assert.Equal((7, 3), (armored.Player.HitstopTimer, armored.Enemy.HitstopTimer));
     }
 
     // ---- 5. スーパーアーマー ----

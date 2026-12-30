@@ -23,6 +23,9 @@ public partial class BattleAudio : Node
     private const int MediumHitstopTicks = 5;
     private const int HeavyHitstopTicks = 7;
 
+    /// <summary>これ以下の音量は無音とみなす。</summary>
+    private const float SilentVolume = 0.001f;
+
     private const string BgmPath = "res://Audio/stage_bgm.mp3";
 
     private static readonly StringName BusName = "SE";
@@ -33,15 +36,17 @@ public partial class BattleAudio : Node
     private SoundBank _bank = null!;
     private int _nextVoice;
     private uint _playedThisTick;
-    private int _bus;
-    private int _bgmBus;
+    private int _bus = -1;
+    private int _bgmBus = -1;
     private AudioStreamPlayer? _bgm;
     private bool _muted;
+    private float _bgmVolume = 1f;
+    private float _seVolume = 1f;
 
-    /// <summary>効果音全体の音量。</summary>
+    /// <summary>効果音全体の基準音量。<see cref="SeVolume"/> が1のときの大きさ。</summary>
     [Export] public float MasterVolumeDb { get; set; } = -6f;
 
-    /// <summary>BGMの音量。</summary>
+    /// <summary>BGMの基準音量。<see cref="BgmVolume"/> が1のときの大きさ。</summary>
     [Export] public float BgmVolumeDb { get; set; } = -12f;
 
     /// <summary>効果音とBGMをまとめて消す。</summary>
@@ -51,14 +56,37 @@ public partial class BattleAudio : Node
         set
         {
             _muted = value;
-            AudioServer.SetBusMute(_bus, value);
-            AudioServer.SetBusMute(_bgmBus, value);
+            ApplyBgmVolume();
+            ApplySeVolume();
+        }
+    }
+
+    /// <summary>BGMの音量（0〜1）。基準音量に掛け合わせ、変えるとすぐ反映する。</summary>
+    public float BgmVolume
+    {
+        get => _bgmVolume;
+        set
+        {
+            _bgmVolume = Mathf.Clamp(value, 0f, 1f);
+            ApplyBgmVolume();
+        }
+    }
+
+    /// <summary>効果音の音量（0〜1）。基準音量に掛け合わせ、変えるとすぐ反映する。</summary>
+    public float SeVolume
+    {
+        get => _seVolume;
+        set
+        {
+            _seVolume = Mathf.Clamp(value, 0f, 1f);
+            ApplySeVolume();
         }
     }
 
     public override void _Ready()
     {
         _bus = PrepareBus();
+        ApplySeVolume();
         _bank = new SoundBank();
         for (var i = 0; i < VoiceCount; i++)
         {
@@ -185,6 +213,26 @@ public partial class BattleAudio : Node
         return oldest;
     }
 
+    private void ApplyBgmVolume() => ApplyBusVolume(_bgmBus, BgmVolumeDb, _bgmVolume);
+
+    private void ApplySeVolume() => ApplyBusVolume(_bus, MasterVolumeDb, _seVolume);
+
+    private void ApplyBusVolume(int bus, float baseDb, float volume)
+    {
+        // バスの用意ができる前に設定された値は、_Ready で反映する。
+        if (bus < 0)
+        {
+            return;
+        }
+
+        var silent = volume <= SilentVolume;
+        AudioServer.SetBusMute(bus, _muted || silent);
+        if (!silent)
+        {
+            AudioServer.SetBusVolumeDb(bus, baseDb + Mathf.LinearToDb(volume));
+        }
+    }
+
     private void StartBgm()
     {
         _bgmBus = AudioServer.GetBusIndex(BgmBusName);
@@ -195,7 +243,7 @@ public partial class BattleAudio : Node
             AudioServer.SetBusName(_bgmBus, BgmBusName);
         }
 
-        AudioServer.SetBusMute(_bgmBus, _muted);
+        ApplyBgmVolume();
 
         if (!ResourceLoader.Exists(BgmPath))
         {
@@ -204,13 +252,13 @@ public partial class BattleAudio : Node
 
         var stream = ResourceLoader.Load<AudioStreamMP3>(BgmPath);
         stream.Loop = true;
-        _bgm = new AudioStreamPlayer { Name = "BgmPlayer", Stream = stream, Bus = BgmBusName, VolumeDb = BgmVolumeDb };
+        _bgm = new AudioStreamPlayer { Name = "BgmPlayer", Stream = stream, Bus = BgmBusName };
         AddChild(_bgm);
         _bgm.Play();
     }
 
     /// <summary>効果音専用のバスを用意する。同時に多く鳴っても割れないよう、最後にリミッターを通す。</summary>
-    private int PrepareBus()
+    private static int PrepareBus()
     {
         var bus = AudioServer.GetBusIndex(BusName);
         if (bus < 0)
@@ -221,8 +269,6 @@ public partial class BattleAudio : Node
             AudioServer.AddBusEffect(bus, new AudioEffectHardLimiter { CeilingDb = -1f });
         }
 
-        AudioServer.SetBusVolumeDb(bus, MasterVolumeDb);
-        AudioServer.SetBusMute(bus, _muted);
         return bus;
     }
 }
