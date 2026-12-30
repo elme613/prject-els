@@ -6,7 +6,17 @@ namespace Els.Sim;
 /// </summary>
 public record struct FighterState
 {
+    public const byte PlayerTeam = 0;
+    public const byte EnemyTeam = 1;
+
     public int Tick;
+
+    /// <summary>陣営（<see cref="PlayerTeam"/> / <see cref="EnemyTeam"/>）。同じ陣営の攻撃は当たらない。</summary>
+    public byte Team;
+
+    /// <summary>撃破後に復帰する位置。</summary>
+    public float SpawnS;
+    public float SpawnY;
 
     // --- 運動 ---
     public float S;
@@ -69,7 +79,26 @@ public record struct FighterState
     /// <summary>空中攻撃の動作と判定を保ったまま急降下しているか。次段への派生・着地・被弾で解ける。</summary>
     public bool AttackFastFalling;
 
+    /// <summary>今の技を出した高さ。着地の衝撃を持つ技は、これより高い足場をすり抜けて落ちる。</summary>
+    public float AttackStartY;
+
+    /// <summary>今の技のスーパーアーマー区間（<see cref="MoveDef.HasSuperArmorAt"/>）にいるか。</summary>
+    public bool MoveSuperArmor;
+
+    /// <summary>技によらず付いたスーパーアーマーの残りティック。</summary>
+    public int SuperArmorTimer;
+
+    // --- スキルの再使用待ち（残りティック） ---
+    public int SkillCd0;
+    public int SkillCd1;
+    public int SkillCd2;
+    public int SkillCd3;
+
     // --- 戦闘の先行入力 ---
+    /// <summary>先行入力されたスキルのボタン（<see cref="SkillBufferTimer"/> &gt; 0 の間だけ有効）。</summary>
+    public InputButtons SkillBufferButton;
+    public int SkillBufferTimer;
+
     public InputButtons AttackBufferButton;
     public int AttackBufferTimer;
 
@@ -78,7 +107,9 @@ public record struct FighterState
     public int DashBufferTimer;
 
     // --- 被弾 ---
-    /// <summary>残りヒットストップ。この間は入力の記録だけを行い、他は一切進まない。</summary>
+    public int Hp;
+
+    /// <summary>残りヒットストップ。この間は入力の記録と、スキルの再使用待ち・MPの自然回復だけが進む。</summary>
     public int HitstopTimer;
     public int HitstunTimer;
     public int DownTimer;
@@ -95,8 +126,8 @@ public record struct FighterState
     /// <summary>次に着地したとき一度跳ね返るか（叩き落とし）。</summary>
     public bool BounceOnLanding;
 
-    /// <summary>最後に受けた攻撃の <see cref="AttackInstanceId"/>。</summary>
-    public int LastHitAttackId;
+    /// <summary>最近受けた攻撃。同じ攻撃が重ねて当たるのを防ぐ。</summary>
+    public HitHistory RecentHits;
 
     // --- コンボ・MP ---
     public int ComboCount;
@@ -106,20 +137,59 @@ public record struct FighterState
     /// <summary>急降下中か。空中攻撃を出しながらの急降下も含む。</summary>
     public readonly bool IsFastFalling => Locomotion == FighterLocomotionState.FastFall || AttackFastFalling;
 
+    /// <summary>最後に受けた攻撃の <see cref="AttackInstanceId"/>。</summary>
+    public readonly int LastHitAttackId => RecentHits.Slot0.AttackInstanceId;
+
+    /// <summary>撃破されたか。復帰するまで行動できず、攻撃も当たらない。</summary>
+    public readonly bool IsDefeated => Hp <= 0;
+
+    /// <summary>被弾してものけぞらず、行動を続けられるか。</summary>
+    public readonly bool IsSuperArmor => MoveSuperArmor || SuperArmorTimer > 0;
+
     public readonly bool IsInvincible =>
-        InvincibleTimer > 0 || Locomotion is FighterLocomotionState.Down or FighterLocomotionState.Wakeup;
+        InvincibleTimer > 0 || IsDefeated || Locomotion is FighterLocomotionState.Down or FighterLocomotionState.Wakeup;
 
     /// <summary>のけぞり〜起き上がりの、操作を受け付けない状態か。</summary>
     public readonly bool IsReacting => Locomotion is FighterLocomotionState.Hitstun or FighterLocomotionState.Launch
         or FighterLocomotionState.Down or FighterLocomotionState.Wakeup;
 
-    /// <summary>本床の上に立った初期状態を作る。</summary>
-    public static FighterState CreateGrounded(LineMap map, float s, int facing = 1) => new()
+    public readonly int GetSkillCooldown(int slot) => slot switch
     {
+        0 => SkillCd0,
+        1 => SkillCd1,
+        2 => SkillCd2,
+        3 => SkillCd3,
+        _ => throw new ArgumentOutOfRangeException(nameof(slot), slot, null),
+    };
+
+    public void SetSkillCooldown(int slot, int ticks)
+    {
+        switch (slot)
+        {
+            case 0: SkillCd0 = ticks; break;
+            case 1: SkillCd1 = ticks; break;
+            case 2: SkillCd2 = ticks; break;
+            case 3: SkillCd3 = ticks; break;
+            default: throw new ArgumentOutOfRangeException(nameof(slot), slot, null);
+        }
+    }
+
+    /// <summary>本床の上に立った初期状態を作る。</summary>
+    /// <param name="hp">null なら <see cref="FighterSpec.Default"/> の最大HP。</param>
+    public static FighterState CreateGrounded(LineMap map, float s, int facing = 1, byte team = PlayerTeam, int? hp = null) => new()
+    {
+        Team = team,
+        Hp = hp ?? FighterSpec.Default.MaxHp,
         S = map.ClampS(s),
         Y = map.GroundY,
+        SpawnS = map.ClampS(s),
+        SpawnY = map.GroundY,
         Facing = facing < 0 ? -1 : 1,
         Grounded = true,
         Locomotion = FighterLocomotionState.Idle,
     };
+
+    /// <summary>性能に応じたHPと初期MPで、本床の上に立った初期状態を作る。</summary>
+    public static FighterState CreateGrounded(LineMap map, float s, FighterSpec spec, int facing = 1, byte team = PlayerTeam) =>
+        CreateGrounded(map, s, facing, team, spec.MaxHp) with { Mp = spec.StartingMp };
 }

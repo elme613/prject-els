@@ -15,6 +15,9 @@ public partial class LineCameraRig : Node3D
     private float _lookAhead;
     private Vector3 _lateral = Vector3.Back;
 
+    /// <summary>スキル暗転のズームの進み具合（0〜1）。</summary>
+    private float _skillZoom;
+
     /// <summary>揺れの残り振幅(m)と経過秒数。</summary>
     private float _shake;
     private float _shakeTime;
@@ -33,6 +36,11 @@ public partial class LineCameraRig : Node3D
     [Export] public float VerticalSharpness { get; set; } = 7f;
     [Export] public float TurnSharpness { get; set; } = 6f;
 
+    /// <summary>スキル暗転中に寄る距離の倍率と、寄る速さ・戻る速さ。</summary>
+    [Export] public float SkillZoomScale { get; set; } = 0.72f;
+    [Export] public float SkillZoomInSharpness { get; set; } = 13f;
+    [Export] public float SkillZoomOutSharpness { get; set; } = 5f;
+
     /// <summary>ヒット時の揺れの倍率。0 で無効。</summary>
     [Export] public float ShakeScale { get; set; } = 1f;
     [Export] public float ShakeSharpness { get; set; } = 13f;
@@ -44,6 +52,7 @@ public partial class LineCameraRig : Node3D
         _y = y;
         _lookAhead = 0f;
         _shake = 0f;
+        _skillZoom = 0f;
         _lateral = stage.SampleFrame(s).Lateral;
         Apply(stage);
     }
@@ -56,8 +65,11 @@ public partial class LineCameraRig : Node3D
     }
 
     /// <param name="speedRatio">進行方向の符号付き速度比（最高速 = ±1）。</param>
-    public void Follow(Stage3D stage, float s, float y, float speedRatio, float delta)
+    /// <param name="skillFocus">スキル暗転中か。追従対象へ寄り、明けると滑らかに戻る。</param>
+    public void Follow(Stage3D stage, float s, float y, float speedRatio, bool skillFocus, float delta)
     {
+        _skillZoom = Mathf.Lerp(
+            _skillZoom, skillFocus ? 1f : 0f, Damp(skillFocus ? SkillZoomInSharpness : SkillZoomOutSharpness, delta));
         var targetLookAhead = speedRatio * LookAheadDistance;
         _lookAhead = Mathf.Lerp(_lookAhead, targetLookAhead, Damp(LookAheadSharpness, delta));
         _s = Mathf.Lerp(_s, s, Damp(FollowSharpness, delta));
@@ -87,6 +99,6 @@ public partial class LineCameraRig : Node3D
 
         // 注視点・法線は Stage3D 基準なので、ワールド座標へ直してから置く。
         var toWorld = stage.GlobalTransform;
-        Camera.LookAtFromPosition(toWorld * (focus + (back * Distance)), toWorld * focus, Vector3.Up);
+        Camera.LookAtFromPosition(toWorld * (focus + (back * (Distance * Mathf.Lerp(1f, SkillZoomScale, _skillZoom)))), toWorld * focus, Vector3.Up);
     }
 }

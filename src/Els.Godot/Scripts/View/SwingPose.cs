@@ -15,7 +15,15 @@ internal readonly record struct SwingPose(float From, float To, float RollDegree
     private static readonly Color Finish = new("b49bff");
     private static readonly Color Launcher = new("ffd24a");
     private static readonly Color Heavy = new("ff8a3c");
+    private static readonly Color Rush = new("35f0ff");
+    private static readonly Color Rising = new("ffd940");
+    private static readonly Color Meteor = new("ff6a1f");
+    private static readonly Color Cross = new("ff3f9f");
+    private static readonly Color EnemySwing = new("e8c9a0");
     private static readonly Color HeavyFinish = new("ff4f3a");
+
+    /// <summary>振り切った後、斬撃の弧が消えるまでのティック数。</summary>
+    private const float SlashFadeTicks = 5f;
 
     /// <summary>振り上げ技の <see cref="WindupPull"/>。刃を下（床の中）へ通さず、頭上から背中側へ担いで溜める。</summary>
     private const float Shoulder = -0.25f;
@@ -47,7 +55,8 @@ internal readonly record struct SwingPose(float From, float To, float RollDegree
     /// <summary>振り抜きの緩急。大きいほど出だしが速く、振り切りで重く止まる。</summary>
     public float Snap { get; init; } = 2.2f;
 
-    public static SwingPose Get(MoveId id) => id switch
+    /// <param name="hitIndex">何段目の振りか（0始まり）。</param>
+    public static SwingPose Get(MoveId id, int hitIndex = 0) => id switch
     {
         MoveId.Z1 => new(125f, -20f, 15f, -12f, Light),
         MoveId.Z2 => new(-35f, 130f, -20f, -4f, Light),
@@ -73,6 +82,23 @@ internal readonly record struct SwingPose(float From, float To, float RollDegree
         // かち上げで構え、刃を斜め下へ突き出したまま落ちる。
         MoveId.DashJumpX1 => Big(new(-200f, 14f, 14f, 18f, Heavy), 1.25f, 0.24f) with { WindupPull = Shoulder, SwingTicks = 5 },
         MoveId.DashJumpX2 => Big(new(205f, 8f, 0f, -46f, HeavyFinish), 1.22f, 0.16f) with { HeldArc = 1f },
+
+        // スキルは弧を特大に描く。暗転のある技は、当たりが出る暗転明けに振り切りを合わせる。
+        MoveId.SkillRush => Big(new(200f, -4f, 36f, -34f, Rush), 1.4f, 0.1f) with { SwingLead = 4f, SwingTicks = 3, HeldArc = 0.8f },
+        MoveId.SkillRising => Big(new(-150f, 165f, 0f, 24f, Rising), 1.7f, 0.08f) with
+        {
+            WindupPull = Shoulder, SwingLead = -1f, SwingTicks = 8, HeldArc = 0.9f,
+        },
+
+        // 刃を振りかぶったまま落ち、着地の瞬間に叩きつける。
+        MoveId.SkillMeteor => Big(new(200f, 8f, 0f, -40f, Meteor), 1.7f, 0.1f) with { SwingLead = 2.5f, SwingTicks = 3, HeldArc = 0.8f },
+
+        // 横薙ぎ → 縦の叩き割りで十字を描く。
+        MoveId.SkillGrandCross when hitIndex == 0 => Big(new(200f, -30f, 64f, -20f, Cross), 1.6f, 0.1f) with { HeldArc = 0.9f },
+        MoveId.SkillGrandCross => Big(new(215f, 12f, -6f, -38f, Cross), 1.8f, 0.06f) with { HeldArc = 0.9f },
+
+        MoveId.EnemySlash => new(140f, -10f, 24f, -16f, EnemySwing) { SwingTicks = 4 },
+        MoveId.EnemyHeavySa => Big(new(142f, 0f, 10f, -34f, HeavyFinish), 1.35f, 0.14f) with { WindupPull = 0.7f },
         _ => new(90f, 0f, 0f, 0f, Light),
     };
 
@@ -89,20 +115,43 @@ internal readonly record struct SwingPose(float From, float To, float RollDegree
     };
 
     /// <summary>振り切るティック。</summary>
-    public float GetSwingEnd(MoveDef move) => Mathf.Min(move.Hitbox.EndTick, move.Hitbox.StartTick + SwingTicks);
+    public float GetSwingEnd(in HitboxDef hitbox) => Mathf.Min(hitbox.EndTick, hitbox.StartTick + SwingTicks);
 
     /// <summary>振りの進み具合。0 で振りかぶり切り、<see cref="GetSwingEnd"/> で 1（振り切り）になり、以降は 1 のまま。負は構え中。</summary>
-    public float GetProgress(MoveDef move, float moveTime)
+    /// <param name="windupStart">構え始めるティック。2段目の振りでは、1段目が終わったティックを渡す。</param>
+    public float GetProgress(in HitboxDef hitbox, float moveTime, float windupStart = 0f)
     {
-        var swingStart = GetSwingStart(move);
-        var swingEnd = GetSwingEnd(move);
+        var swingStart = GetSwingStart(hitbox);
+        var swingEnd = GetSwingEnd(hitbox);
         return moveTime < swingStart
-            ? (moveTime / swingStart) - 1f
+            ? ((moveTime - windupStart) / (swingStart - windupStart)) - 1f
             : Mathf.Min((moveTime - swingStart) / (swingEnd - swingStart), 1f);
     }
 
     /// <summary>判定が出るティックには刃が相手に届いて見えるよう、少し前から振り始める。</summary>
-    private float GetSwingStart(MoveDef move) => move.Hitbox.StartTick - SwingLead;
+    private float GetSwingStart(in HitboxDef hitbox) => hitbox.StartTick - SwingLead;
+
+    /// <summary>刃の届く距離。攻撃判定の先端に合わせる。</summary>
+    public static float GetReach(in HitboxDef hitbox) => hitbox.OffsetS + (hitbox.Width * 0.5f);
+
+    /// <summary>振りの進み具合に応じた斬撃の弧を描く。</summary>
+    /// <param name="hitActive">まだ判定が出ているか。</param>
+    public void DrawArc(SlashArc3D slash, in HitboxDef hitbox, float moveTime, float progress, bool hitActive)
+    {
+        // 振り切った後の弧は消えていくが、判定が続いている間は刃に沿って残し、まだ当たることを示す。
+        var fade = 1f - Mathf.Clamp((moveTime - GetSwingEnd(hitbox)) / SlashFadeTicks, 0f, 1f);
+        if (hitActive)
+        {
+            fade = Mathf.Max(fade, HeldArc);
+        }
+
+        var angle = GetAngle(progress);
+        var from = Mathf.DegToRad(From);
+        var span = Mathf.Min(Mathf.Abs(angle - from), ArcSpan) * fade;
+        var reach = GetReach(hitbox);
+        slash.Basis = new Basis(Vector3.Forward, Mathf.DegToRad(RollDegrees));
+        slash.Draw(angle, angle + (Mathf.Sign(from - angle) * span), reach * ArcInner, reach, Color, progress >= 0f ? fade : 0f);
+    }
 
     /// <summary>進み具合に応じた刃の角度（ラジアン）。</summary>
     public float GetAngle(float progress)

@@ -33,4 +33,16 @@ public enum FighterEvents : uint
 
     /// <summary>急降下、または急降下攻撃のまま着地した。<see cref="Landed"/> と同時に立つ。</summary>
     FastFallLanded = 1u << 14,
+
+    /// <summary>攻撃を受けたが、スーパーアーマーで耐えて行動を続けた。このとき <see cref="HitReceived"/> は立たない。</summary>
+    SuperArmorAbsorbed = 1u << 15,
+
+    /// <summary>スキルを出した。<see cref="AttackStarted"/> と同時に立つ。</summary>
+    SkillActivated = 1u << 16,
+
+    /// <summary>HPが尽きた。</summary>
+    Defeated = 1u << 17,
+
+    /// <summary>撃破から復帰し、初期位置へ移った。</summary>
+    Respawned = 1u << 18,
 }

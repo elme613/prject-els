@@ -1,10 +1,11 @@
+using Els.Game.View;
 using Els.Sim;
 using Godot;
 
 namespace Els.Game.Audio;
 
 /// <summary>
-/// Simの出来事を効果音にする。Simへは一切書き戻さないので、鳴っても鳴らなくても対戦の結果は変わらない。
+/// BGMを流し、Simの出来事を効果音にする。Simへは一切書き戻さないので、鳴っても鳴らなくても対戦の結果は変わらない。
 /// </summary>
 [GlobalClass]
 public partial class BattleAudio : Node
@@ -22,7 +23,10 @@ public partial class BattleAudio : Node
     private const int MediumHitstopTicks = 5;
     private const int HeavyHitstopTicks = 7;
 
+    private const string BgmPath = "res://Audio/stage_bgm.mp3";
+
     private static readonly StringName BusName = "SE";
+    private static readonly StringName BgmBusName = "BGM";
 
     private readonly AudioStreamPlayer[] _voices = new AudioStreamPlayer[VoiceCount];
     private readonly RandomNumberGenerator _random = new();
@@ -30,11 +34,17 @@ public partial class BattleAudio : Node
     private int _nextVoice;
     private uint _playedThisTick;
     private int _bus;
+    private int _bgmBus;
+    private AudioStreamPlayer? _bgm;
     private bool _muted;
 
     /// <summary>効果音全体の音量。</summary>
     [Export] public float MasterVolumeDb { get; set; } = -6f;
 
+    /// <summary>BGMの音量。</summary>
+    [Export] public float BgmVolumeDb { get; set; } = -12f;
+
+    /// <summary>効果音とBGMをまとめて消す。</summary>
     public bool Muted
     {
         get => _muted;
@@ -42,6 +52,7 @@ public partial class BattleAudio : Node
         {
             _muted = value;
             AudioServer.SetBusMute(_bus, value);
+            AudioServer.SetBusMute(_bgmBus, value);
         }
     }
 
@@ -54,6 +65,21 @@ public partial class BattleAudio : Node
             _voices[i] = new AudioStreamPlayer { Name = $"Voice{i}", Bus = BusName };
             AddChild(_voices[i]);
         }
+
+        StartBgm();
+    }
+
+    /// <summary>鳴っている音を止めてから終わる。再生中のまま終了すると、リソースの解放漏れが報告される。</summary>
+    public override void _ExitTree()
+    {
+        _bgm?.Stop();
+        foreach (var voice in _voices)
+        {
+            voice.Stop();
+        }
+
+        // 再生の解放は音声スレッドで行われるので、少しだけ待つ。
+        OS.DelayMsec(100);
     }
 
     /// <summary>1ティック分の通知を始める。全ファイターの <see cref="OnFighterTick"/> より前に呼ぶ。</summary>
@@ -63,7 +89,12 @@ public partial class BattleAudio : Node
     public void OnFighterTick(in FighterState previous, in FighterState current, FighterEvents events, FighterSpec spec)
     {
         PlayMovement(events);
-        PlaySwing(previous, current, spec);
+        PlaySwing(previous, current, events, spec);
+        if ((events & FighterEvents.SuperArmorAbsorbed) != 0)
+        {
+            Play(SoundId.SuperArmorHit);
+        }
+
         if ((events & FighterEvents.HitReceived) != 0)
         {
             // 蓄積でダウンしたときは、軽い技でも決め手として重い音にする。
@@ -88,17 +119,34 @@ public partial class BattleAudio : Node
         }
     }
 
-    private void PlaySwing(in FighterState previous, in FighterState current, FighterSpec spec)
+    private void PlaySwing(in FighterState previous, in FighterState current, FighterEvents events, FighterSpec spec)
     {
         if (current.ActiveMove == MoveId.None)
         {
             return;
         }
 
-        // ヒットストップ中は同じティックに留まるため、技が進んだときだけ鳴らす。
         var move = spec.Moves[current.ActiveMove];
-        var advanced = current.MoveTick != previous.MoveTick || current.AttackInstanceId != previous.AttackInstanceId;
-        if (advanced && current.MoveTick == Mathf.Max(move.Hitbox.StartTick - SwingLeadTicks, 1))
+        if (move.SkillFreezeTicks > 0)
+        {
+            if ((events & FighterEvents.SkillActivated) != 0)
+            {
+                Play(SoundId.SkillFreeze);
+            }
+
+            if (MoveCue.Reached(previous, current, MoveCue.GetBurstTick(move)))
+            {
+                Play(SoundId.SkillBurst);
+            }
+
+            // 1段だけの技は、振りの音を炸裂音に任せる。
+            if (move.SecondHitbox is null)
+            {
+                return;
+            }
+        }
+
+        if (MoveCue.Reached(previous, current, Mathf.Max(move.Hitbox.StartTick - SwingLeadTicks, 1)))
         {
             Play(move.DiveStartTick > 0 ? SoundId.SwingDive
                 : move.Hitbox.HitstopTicks >= MediumHitstopTicks ? SoundId.SwingHeavy
@@ -114,7 +162,7 @@ public partial class BattleAudio : Node
 
         var voice = TakeVoice();
         voice.Stream = _bank[id];
-        voice.VolumeDb = SoundBank.GetVolumeDb(id) + (stacked ? StackedVolumeDb : 0f);
+        voice.VolumeDb = _bank.GetVolumeDb(id) + (stacked ? StackedVolumeDb : 0f);
         voice.PitchScale = _random.RandfRange(1f - PitchJitter, 1f + PitchJitter);
         voice.Play();
     }
@@ -135,6 +183,30 @@ public partial class BattleAudio : Node
         var oldest = _voices[_nextVoice];
         _nextVoice = (_nextVoice + 1) % VoiceCount;
         return oldest;
+    }
+
+    private void StartBgm()
+    {
+        _bgmBus = AudioServer.GetBusIndex(BgmBusName);
+        if (_bgmBus < 0)
+        {
+            _bgmBus = AudioServer.BusCount;
+            AudioServer.AddBus();
+            AudioServer.SetBusName(_bgmBus, BgmBusName);
+        }
+
+        AudioServer.SetBusMute(_bgmBus, _muted);
+
+        if (!ResourceLoader.Exists(BgmPath))
+        {
+            return;
+        }
+
+        var stream = ResourceLoader.Load<AudioStreamMP3>(BgmPath);
+        stream.Loop = true;
+        _bgm = new AudioStreamPlayer { Name = "BgmPlayer", Stream = stream, Bus = BgmBusName, VolumeDb = BgmVolumeDb };
+        AddChild(_bgm);
+        _bgm.Play();
     }
 
     /// <summary>効果音専用のバスを用意する。同時に多く鳴っても割れないよう、最後にリミッターを通す。</summary>

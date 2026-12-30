@@ -54,7 +54,13 @@ public partial class FighterSpecResource : Resource
     [Export] public int WakeupFrames { get; set; } = FighterSpec.Default.WakeupFrames;
     [Export] public int WakeupInvincibleFrames { get; set; } = FighterSpec.Default.WakeupInvincibleFrames;
     [Export] public float GroundBounceVelocity { get; set; } = FighterSpec.Default.GroundBounceVelocity;
+    [Export] public int MaxHp { get; set; } = FighterSpec.Default.MaxHp;
     [Export] public float MaxMp { get; set; } = FighterSpec.Default.MaxMp;
+    [Export] public float StartingMp { get; set; } = FighterSpec.Default.StartingMp;
+    [Export] public float MpRegenPerSecond { get; set; } = FighterSpec.Default.MpRegenPerSecond;
+    [Export] public float MpGainOnHitReceived { get; set; } = FighterSpec.Default.MpGainOnHitReceived;
+    [Export] public int RespawnFrames { get; set; } = FighterSpec.Default.RespawnFrames;
+    [Export] public int RespawnInvincibleFrames { get; set; } = FighterSpec.Default.RespawnInvincibleFrames;
 
     public FighterSpec ToSpec() => new()
     {
@@ -94,6 +100,12 @@ public partial class FighterSpecResource : Resource
         WakeupFrames = WakeupFrames,
         WakeupInvincibleFrames = WakeupInvincibleFrames,
         GroundBounceVelocity = GroundBounceVelocity,
+        MaxHp = MaxHp,
         MaxMp = MaxMp,
+        StartingMp = StartingMp,
+        MpRegenPerSecond = MpRegenPerSecond,
+        MpGainOnHitReceived = MpGainOnHitReceived,
+        RespawnFrames = RespawnFrames,
+        RespawnInvincibleFrames = RespawnInvincibleFrames,
     };
 }

@@ -1,0 +1,52 @@
+namespace Els.Sim;
+
+/// <summary>スキル枠の番号から定義を引く不変の表。</summary>
+public sealed class SkillTable
+{
+    public const int SlotCount = 4;
+
+    public static readonly SkillTable Empty = new([]);
+
+    public static readonly SkillTable Default = new(
+    [
+        new SkillDef { Slot = 0, MoveId = MoveId.SkillRush, DisplayName = "SONIC RUSH", MpCost = 35f, CooldownTicks = 240 },
+        new SkillDef { Slot = 1, MoveId = MoveId.SkillRising, DisplayName = "RISING SLASH", MpCost = 100f, CooldownTicks = 420 },
+        new SkillDef
+        {
+            Slot = 2, MoveId = MoveId.SkillMeteor, DisplayName = "METEOR BREAK", MpCost = 120f, CooldownTicks = 480, AllowAir = true,
+        },
+        new SkillDef { Slot = 3, MoveId = MoveId.SkillGrandCross, DisplayName = "GRAND CROSS", MpCost = 200f, CooldownTicks = 720 },
+    ]);
+
+    private readonly SkillDef?[] _skills = new SkillDef?[SlotCount];
+
+    public SkillTable(IEnumerable<SkillDef> skills)
+    {
+        foreach (var skill in skills)
+        {
+            if (skill.Slot is < 0 or >= SlotCount || _skills[skill.Slot] is not null)
+            {
+                throw new ArgumentException($"スキル枠が不正、または重複しています: {skill.Slot}");
+            }
+
+            _skills[skill.Slot] = skill;
+        }
+    }
+
+    /// <summary>枠のスキル。空き枠なら null。</summary>
+    public SkillDef? this[int slot] => _skills[slot];
+
+    /// <summary>技IDからスキルを探す。スキルでなければ null。</summary>
+    public SkillDef? Find(MoveId id)
+    {
+        foreach (var skill in _skills)
+        {
+            if (skill?.MoveId == id)
+            {
+                return skill;
+            }
+        }
+
+        return null;
+    }
+}

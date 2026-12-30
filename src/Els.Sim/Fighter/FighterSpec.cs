@@ -1,9 +1,22 @@
 namespace Els.Sim;
 
-/// <summary>キャラクターの移動性能（不変）。単位は m, m/s, m/s², ティック(1/60秒)。</summary>
+/// <summary>キャラクターの移動・戦闘性能（不変）。単位は m, m/s, m/s², ティック(1/60秒)。</summary>
 public sealed record FighterSpec
 {
     public static readonly FighterSpec Default = new();
+
+    /// <summary>敵AIが操作する、プレイヤーより遅くて脆い雑魚。スキルは持たない。</summary>
+    public static readonly FighterSpec EnemyDefault = new()
+    {
+        IsEnemy = true,
+        Skills = SkillTable.Empty,
+        WalkSpeed = 3.2f,
+        DashSpeed = 6.2f,
+        MaxHp = 220,
+    };
+
+    /// <summary>敵か。攻撃ボタンが <see cref="MoveId.EnemySlash"/> / <see cref="MoveId.EnemyHeavySa"/> になる。</summary>
+    public bool IsEnemy { get; init; }
 
     // --- 地上 ---
     public float WalkSpeed { get; init; } = 4.5f;
@@ -106,5 +119,18 @@ public sealed record FighterSpec
     /// <summary>叩き落とされて地面に当たったときに跳ね返る初速。</summary>
     public float GroundBounceVelocity { get; init; } = 7f;
 
+    public SkillTable Skills { get; init; } = SkillTable.Default;
+
     public float MaxMp { get; init; } = 300f;
+
+    /// <summary>出現・復帰した時点のMP。</summary>
+    public float StartingMp { get; init; } = 100f;
+    public float MpRegenPerSecond { get; init; } = 5f;
+    public float MpGainOnHitReceived { get; init; } = 4f;
+
+    public int MaxHp { get; init; } = 300;
+
+    /// <summary>撃破されて倒れてから復帰するまでのティック数と、復帰直後の無敵。</summary>
+    public int RespawnFrames { get; init; } = 120;
+    public int RespawnInvincibleFrames { get; init; } = 60;
 }

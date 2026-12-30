@@ -22,6 +22,36 @@ internal static class ViewParts
         ? Vector3.Forward * (Mathf.Sin(Time.GetTicksMsec() * 0.11f) * amplitude * Mathf.Min(0.6f + (state.HitstopTimer * 0.1f), 1.4f))
         : Vector3.Zero;
 
+    /// <summary>縦の円に沿って振る武器の姿勢。武器のモデルは刃が -Y、柄が +Y。</summary>
+    /// <param name="angle">正面を0、真上を90°とする刃の角度（ラジアン）。</param>
+    /// <param name="center">振る円の中心（肩）。</param>
+    /// <param name="handRadius">肩から手までの距離。</param>
+    /// <param name="gripY">モデルの原点から握り位置までの高さ。</param>
+    public static Transform3D GetSwungWeapon(
+        float angle, float rollDegrees, Vector3 center, float handRadius, float gripY, float scale, out Vector3 hand, out Vector3 blade)
+    {
+        var plane = new Basis(Vector3.Forward, Mathf.DegToRad(rollDegrees));
+        blade = plane * new Vector3(0f, Mathf.Sin(angle), -Mathf.Cos(angle));
+        var edge = plane * new Vector3(0f, Mathf.Cos(angle), Mathf.Sin(angle));
+        hand = center + (blade * handRadius);
+        var basis = new Basis(edge, -blade, edge.Cross(-blade));
+        return new Transform3D(basis.Scaled(Vector3.One * scale), hand + (blade * (gripY * scale)));
+    }
+
+    /// <summary>HUDのパネルに共通の、半透明の角丸背景。</summary>
+    public static StyleBoxFlat CreatePanelStyle() => new()
+    {
+        BgColor = new Color(0.05f, 0.07f, 0.1f, 0.6f),
+        ContentMarginLeft = 12f,
+        ContentMarginRight = 12f,
+        ContentMarginTop = 8f,
+        ContentMarginBottom = 8f,
+        CornerRadiusTopLeft = 6,
+        CornerRadiusTopRight = 6,
+        CornerRadiusBottomLeft = 6,
+        CornerRadiusBottomRight = 6,
+    };
+
     public static StandardMaterial3D CreateMaterial(string color, float metallic = 0f) => new()
     {
         AlbedoColor = new Color(color),

@@ -11,4 +11,13 @@ public enum SoundId
     HitHeavy,
     Land,
     Wakeup,
+
+    /// <summary>スキルの暗転発動。</summary>
+    SkillFreeze,
+
+    /// <summary>暗転付きスキルの最後の一撃が炸裂する音。</summary>
+    SkillBurst,
+
+    /// <summary>スーパーアーマー中の相手に当てた、硬い打撃音。</summary>
+    SuperArmorHit,
 }

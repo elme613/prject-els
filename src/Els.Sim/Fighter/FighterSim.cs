@@ -31,6 +31,7 @@ public static partial class FighterSim
         var dashDir = UpdateDoubleTap(ref state, held, pressed, spec, frozen);
         var jumpPressed = (pressed & JumpButtons) != 0;
         UpdateBuffers(ref state, pressed, jumpPressed, dashDir, spec, frozen);
+        UpdateSkillCooldowns(ref state);
         state.PrevButtons = held;
 
         if (frozen)
@@ -51,7 +52,7 @@ public static partial class FighterSim
         {
             UpdateReaction(ref state, spec, ref events);
         }
-        else if (!UpdateAttack(ref state, ref dashDir, spec, ref events))
+        else if (!TryStartSkill(ref state, spec, ref events) && !UpdateAttack(ref state, ref dashDir, spec, ref events))
         {
             if (state.Grounded)
             {
@@ -342,10 +343,11 @@ public static partial class FighterSim
             if (!map.IsSupported(state.S, state.Y))
             {
                 // 体の押し出しですでに足場の外へ出ているときは、戻しても宙に浮くだけなのでそのまま落とす。
-                if (state.Locomotion is FighterLocomotionState.Down or FighterLocomotionState.Wakeup
-                    && map.IsSupported(previousS, state.Y))
+                var stopsAtEdge = state.Locomotion is FighterLocomotionState.Down or FighterLocomotionState.Wakeup
+                    || (state.ActiveMove != MoveId.None && spec.Moves[state.ActiveMove].IsSkill);
+                if (stopsAtEdge && map.IsSupported(previousS, state.Y))
                 {
-                    // 倒れたままの滑りでは足場から落ちず、端で止まる。攻撃の踏み込みでは、技を打ち切って落ちる。
+                    // 倒れたままの滑りと、MPを払ったスキルでは足場から落ちず、端で止まる。通常攻撃の踏み込みでは、技を打ち切って落ちる。
                     state.S = previousS;
                     state.VelS = 0f;
                     return;
@@ -384,7 +386,11 @@ public static partial class FighterSim
         float? ignoredY = state.DropThroughTimer > 0 ? state.DropThroughY : null;
         if (state.VelY <= 0f)
         {
-            if (map.TryFindLanding(state.S, state.Y, nextY, ignoredY, out var landingY))
+            // 足場の下から跳んだ着地技が頭上の足場に乗ってしまわないよう、出した高さより上の足場は無視する。
+            var landsFromY = state.ActiveMove != MoveId.None && spec.Moves[state.ActiveMove].LandingImpactTick > 0
+                ? MathF.Min(state.Y, state.AttackStartY)
+                : state.Y;
+            if (map.TryFindLanding(state.S, landsFromY, nextY, ignoredY, out var landingY))
             {
                 Land(ref state, landingY, spec, ref events);
                 return;
@@ -431,7 +437,17 @@ public static partial class FighterSim
 
         if (state.Locomotion == FighterLocomotionState.Attack)
         {
-            if (!spec.Moves[state.ActiveMove].CancelOnLanding)
+            var move = spec.Moves[state.ActiveMove];
+            if (state.MoveTick < move.LandingImpactTick)
+            {
+                // 飛ばしたティックの分だけ無敵も縮め、技が終わった後に残さない。
+                state.VelS = 0f;
+                state.InvincibleTimer -= move.LandingImpactTick - state.MoveTick;
+                SetMoveTick(ref state, move, move.LandingImpactTick);
+                return;
+            }
+
+            if (!move.CancelOnLanding)
             {
                 return;
             }

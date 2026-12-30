@@ -38,6 +38,12 @@ public sealed record MoveDef
     public float DiveVelS { get; init; }
     public float DiveVelY { get; init; }
 
+    /// <summary>地上で出したときに跳び上がる初速。0 なら跳ばない。</summary>
+    public float GroundLeapVelY { get; init; }
+
+    /// <summary>着地の衝撃へ移るティック。空中ではその直前で止まって落ち続け、着地した瞬間にこのティックへ飛ぶ。0 なら通常の進行。</summary>
+    public int LandingImpactTick { get; init; }
+
     /// <summary>踏み込みの速度と区間。</summary>
     public float StepSpeed { get; init; }
     public int StepStartTick { get; init; }
@@ -48,5 +54,34 @@ public sealed record MoveDef
 
     public required HitboxDef Hitbox { get; init; }
 
-    public bool IsDivingAt(int moveTick) => DiveStartTick > 0 && moveTick >= DiveStartTick;
+    /// <summary>2段目の判定。<see cref="Hitbox"/> が消えた後に出て、同じ相手へもう一度当たる。</summary>
+    public HitboxDef? SecondHitbox { get; init; }
+
+    /// <summary>スキルか。通常攻撃からキャンセルして出せ、スキル自身は別のスキルでキャンセルできない。</summary>
+    public bool IsSkill { get; init; }
+
+    /// <summary>スーパーアーマーが付く最初と最後のティック（両端を含む）。0 なら付かない。</summary>
+    public int SuperArmorStartTick { get; init; }
+    public int SuperArmorEndTick { get; init; }
+
+    /// <summary>発動から何ティック目まで完全無敵か。0 なら無敵にならない。</summary>
+    public int InvincibleTicks { get; init; }
+
+    /// <summary>発動時に、自分以外の時間を止める暗転のティック数。</summary>
+    public int SkillFreezeTicks { get; init; }
+
+    public bool IsDivingAt(int moveTick) =>
+        DiveStartTick > 0 && moveTick >= DiveStartTick && (LandingImpactTick == 0 || moveTick < LandingImpactTick);
+
+    public bool HasSuperArmorAt(int moveTick) =>
+        SuperArmorStartTick > 0 && moveTick >= SuperArmorStartTick && moveTick <= SuperArmorEndTick;
+
+    /// <summary>そのティックに出ている判定を返す。</summary>
+    /// <param name="hitIndex">何段目の判定か（0始まり）。</param>
+    public bool TryGetHitboxAt(int moveTick, out HitboxDef hitbox, out int hitIndex)
+    {
+        hitIndex = SecondHitbox is { } second && second.IsActiveAt(moveTick) ? 1 : 0;
+        hitbox = hitIndex == 1 ? SecondHitbox!.Value : Hitbox;
+        return hitbox.IsActiveAt(moveTick);
+    }
 }

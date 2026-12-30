@@ -19,8 +19,11 @@ public readonly record struct HitboxDef
     public int HitstunTicks { get; init; }
     public int HitstopTicks { get; init; }
 
-    /// <summary>攻撃者の向きへ押し出す水平速度。</summary>
+    /// <summary>攻撃者の向きへ押し出す水平速度。負なら手前へ引き寄せる。</summary>
     public float KnockbackS { get; init; }
+
+    /// <summary>攻撃者の向きではなく、攻撃者から離れる向きへ押し出すか（全方位の衝撃波）。</summary>
+    public bool KnockbackAwayFromAttacker { get; init; }
 
     /// <summary>正なら浮かせの初速、0 なら地上のけぞり、負なら空中の相手を叩き落とす速度。</summary>
     public float LaunchY { get; init; }

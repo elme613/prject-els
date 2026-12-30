@@ -3,12 +3,15 @@ namespace Els.Sim;
 public static partial class FighterSim
 {
     private const InputButtons AttackButtons = InputButtons.AttackZ | InputButtons.AttackX;
+    private const InputButtons SkillButtons =
+        InputButtons.Skill1 | InputButtons.Skill2 | InputButtons.Skill3 | InputButtons.Skill4;
 
     /// <summary>被弾により、技・移動の勢い・先行入力をすべて打ち切る。</summary>
     internal static void InterruptByHit(ref FighterState state)
     {
         ClearAttack(ref state);
         ClearAttackBuffer(ref state);
+        ClearSkillBuffer(ref state);
         state.DashBufferTimer = 0;
         state.DashBufferDir = 0;
         state.JumpBufferTimer = 0;
@@ -46,6 +49,16 @@ public static partial class FighterSim
             ClearAttackBuffer(ref state);
         }
 
+        if ((pressed & SkillButtons) != 0)
+        {
+            state.SkillBufferButton = pressed & SkillButtons;
+            state.SkillBufferTimer = spec.AttackBufferFrames;
+        }
+        else if (!frozen && state.SkillBufferTimer > 0 && --state.SkillBufferTimer == 0)
+        {
+            ClearSkillBuffer(ref state);
+        }
+
         // 通常時のダブルタップは成立した瞬間に使われるので、すぐ使えないときだけ残す。
         if (dashDir != 0 && (attacking || frozen))
         {
@@ -58,8 +71,22 @@ public static partial class FighterSim
         }
     }
 
+    /// <summary>再使用待ちはヒットストップ中も進め、画面の残り秒数を実時間に合わせる。</summary>
+    private static void UpdateSkillCooldowns(ref FighterState state)
+    {
+        state.SkillCd0 = Math.Max(state.SkillCd0 - 1, 0);
+        state.SkillCd1 = Math.Max(state.SkillCd1 - 1, 0);
+        state.SkillCd2 = Math.Max(state.SkillCd2 - 1, 0);
+        state.SkillCd3 = Math.Max(state.SkillCd3 - 1, 0);
+    }
+
     private static void UpdateCombatTimers(ref FighterState state)
     {
+        if (state.SuperArmorTimer > 0)
+        {
+            state.SuperArmorTimer--;
+        }
+
         if (state.InvincibleTimer > 0)
         {
             state.InvincibleTimer--;
@@ -77,6 +104,45 @@ public static partial class FighterSim
         }
     }
 
+    /// <summary>先行入力されたスキルを、出せる状態なら出す。移動中のほか、通常攻撃のどのティックからでもキャンセルできる。</summary>
+    /// <returns>スキルを出し、このティックの行動が決まったら true。</returns>
+    private static bool TryStartSkill(ref FighterState state, FighterSpec spec, ref FighterEvents events)
+    {
+        if (state.SkillBufferTimer <= 0
+            || (state.Locomotion == FighterLocomotionState.Attack && spec.Moves[state.ActiveMove].IsSkill))
+        {
+            return false;
+        }
+
+        for (var slot = 0; slot < SkillTable.SlotCount; slot++)
+        {
+            var button = (InputButtons)((uint)InputButtons.Skill1 << slot);
+            if ((state.SkillBufferButton & button) == 0
+                || spec.Skills[slot] is not { } skill
+                || state.GetSkillCooldown(slot) > 0
+                || state.Mp < skill.MpCost
+                || (!state.Grounded && !skill.AllowAir))
+            {
+                continue;
+            }
+
+            state.Mp -= skill.MpCost;
+            state.SetSkillCooldown(slot, skill.CooldownTicks);
+            ClearSkillBuffer(ref state);
+            if (state.MoveDir == -state.Facing)
+            {
+                state.Facing = state.MoveDir;
+                state.DashMomentum = false;
+            }
+
+            StartAttack(ref state, skill.MoveId, spec, ref events);
+            events |= FighterEvents.SkillActivated;
+            return true;
+        }
+
+        return false;
+    }
+
     /// <summary>技の進行・派生・キャンセル・新規発動を処理する。</summary>
     /// <param name="dashDir">このティックで成立したダッシュ方向。残っていたダッシュの先行入力もここに合流させる。</param>
     /// <returns>このティックの行動が決まり、通常の移動処理が不要なら true。</returns>
@@ -86,11 +152,10 @@ public static partial class FighterSim
         {
             var move = spec.Moves[state.ActiveMove];
 
-            // 空中技は最後のティックで止め、着地するまで最後のポーズと判定を保つ。
-            if (!move.IsAirMove || state.Grounded || state.MoveTick < move.TotalTicks)
-            {
-                state.MoveTick++;
-            }
+            // 空中技は最後のティックで止め、着地するまで最後のポーズと判定を保つ。着地の衝撃を持つ技は、その直前で止める。
+            var holdsPose = !state.Grounded
+                && ((move.IsAirMove && state.MoveTick >= move.TotalTicks) || state.MoveTick == move.LandingImpactTick - 1);
+            SetMoveTick(ref state, move, holdsPose ? state.MoveTick : state.MoveTick + 1);
 
             if (CanTurnCancel(state, move))
             {
@@ -208,6 +273,11 @@ public static partial class FighterSim
             return false;
         }
 
+        if (spec.IsEnemy)
+        {
+            return TryStartEnemyAttack(ref state, spec, ref events);
+        }
+
         // ダッシュやジャンプと同時に押したときはそちらを先に出し、残った先行入力で次のティックに派生技を出す。
         if (dashDir != 0 || (state.JumpBufferTimer > 0 && (state.Grounded || state.CoyoteTimer > 0)))
         {
@@ -233,6 +303,24 @@ public static partial class FighterSim
         return true;
     }
 
+    /// <summary>敵の攻撃。地上でだけ出し、ダッシュ中や派生による違いはない。</summary>
+    private static bool TryStartEnemyAttack(ref FighterState state, FighterSpec spec, ref FighterEvents events)
+    {
+        if (!state.Grounded)
+        {
+            return false;
+        }
+
+        if (state.MoveDir != 0)
+        {
+            state.Facing = state.MoveDir;
+        }
+
+        var move = state.AttackBufferButton == InputButtons.AttackZ ? MoveId.EnemySlash : MoveId.EnemyHeavySa;
+        StartAttack(ref state, move, spec, ref events);
+        return true;
+    }
+
     /// <summary>
     /// ダッシュ系の技を出せる状態か。ダッシュジャンプは頂点を過ぎると <see cref="FighterLocomotionState.Fall"/> になるため、
     /// 勢いが残っている落下も含める（急降下は含めない）。
@@ -252,7 +340,8 @@ public static partial class FighterSim
         // 急降下中に出した空中攻撃は落ちる勢いを保つ。浮きを伴う技（ダッシュ空中連携の各段）では解いて浮き直す。
         state.AttackFastFalling = state.IsFastFalling && move.AirOverrideVelY is null;
         state.ActiveMove = id;
-        state.MoveTick = 1;
+        SetMoveTick(ref state, move, 1);
+        state.AttackStartY = state.Y;
         state.MoveHitConnected = false;
         state.AttackInstanceId++;
         state.Locomotion = FighterLocomotionState.Attack;
@@ -273,8 +362,22 @@ public static partial class FighterSim
         }
 
         state.VelY = move.AirOverrideVelY ?? state.VelY;
+        if (move.GroundLeapVelY > 0f && state.Grounded)
+        {
+            LeaveGround(ref state);
+            state.VelY = move.GroundLeapVelY;
+        }
+
         ApplyAttackMovement(ref state, move, spec);
         events |= FighterEvents.AttackStarted;
+    }
+
+    /// <summary>技の経過ティックを変え、そのティックのスーパーアーマーと無敵を付ける。</summary>
+    private static void SetMoveTick(ref FighterState state, MoveDef move, int moveTick)
+    {
+        state.MoveTick = moveTick;
+        state.MoveSuperArmor = move.HasSuperArmorAt(moveTick);
+        state.InvincibleTimer = Math.Max(state.InvincibleTimer, move.InvincibleTicks - moveTick + 1);
     }
 
     private static void ApplyAttackMovement(ref FighterState state, MoveDef move, FighterSpec spec)
@@ -328,6 +431,14 @@ public static partial class FighterSim
                 RecoverToIdle(ref state);
                 break;
 
+            case FighterLocomotionState.Down when state.IsDefeated:
+                if (--state.DownTimer <= 0)
+                {
+                    Respawn(ref state, spec, ref events);
+                }
+
+                break;
+
             case FighterLocomotionState.Down when --state.DownTimer <= 0:
                 state.WakeupTimer = spec.WakeupFrames;
                 SetLocomotion(ref state, FighterLocomotionState.Wakeup);
@@ -349,7 +460,7 @@ public static partial class FighterSim
         {
             state.BounceOnLanding = false;
             state.HitstunTimer = 0;
-            state.DownTimer = spec.DownFrames;
+            state.DownTimer = state.IsDefeated ? spec.RespawnFrames : spec.DownFrames;
             state.InvincibleTimer = spec.DownFrames + spec.WakeupFrames + spec.WakeupInvincibleFrames;
             SetLocomotion(ref state, FighterLocomotionState.Down);
         }
@@ -367,6 +478,30 @@ public static partial class FighterSim
         {
             RecoverToIdle(ref state);
         }
+    }
+
+    /// <summary>撃破から、全快して初期位置へ復帰する。入力の履歴と、当たりの識別に使う攻撃番号だけは引き継ぐ。</summary>
+    private static void Respawn(ref FighterState state, FighterSpec spec, ref FighterEvents events)
+    {
+        state = new FighterState
+        {
+            Tick = state.Tick,
+            Team = state.Team,
+            Hp = spec.MaxHp,
+            Mp = spec.StartingMp,
+            S = state.SpawnS,
+            Y = state.SpawnY,
+            SpawnS = state.SpawnS,
+            SpawnY = state.SpawnY,
+            Facing = state.Facing,
+            Grounded = true,
+            Locomotion = FighterLocomotionState.Idle,
+            PrevButtons = state.PrevButtons,
+            MoveDir = state.MoveDir,
+            AttackInstanceId = state.AttackInstanceId,
+            InvincibleTimer = spec.RespawnInvincibleFrames,
+        };
+        events |= FighterEvents.Respawned;
     }
 
     private static void RecoverToIdle(ref FighterState state)
@@ -390,8 +525,15 @@ public static partial class FighterSim
         state.AttackBufferTimer = 0;
     }
 
+    private static void ClearSkillBuffer(ref FighterState state)
+    {
+        state.SkillBufferButton = InputButtons.None;
+        state.SkillBufferTimer = 0;
+    }
+
     private static void ClearAttack(ref FighterState state)
     {
+        state.MoveSuperArmor = false;
         state.ActiveMove = MoveId.None;
         state.MoveTick = 0;
         state.MoveHitConnected = false;

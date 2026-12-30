@@ -1,0 +1,113 @@
+using Godot;
+
+namespace Els.Game.Character;
+
+/// <summary>
+/// 手塗りフィギュア風のシェーダー。頂点カラーに淡い塗りムラを重ね、影は黒ではなく青紫へ寄せる。
+/// 頂点カラーのアルファが1の面は顔。塗りムラを付けず、影も浅くして、顔テクスチャの発色を保つ。
+/// </summary>
+internal static class LowPolyShader
+{
+    private static readonly StringName HeatColor = "heat_color";
+    private static readonly StringName HeatAmount = "heat_amount";
+    private static readonly StringName FlashColor = "flash_color";
+    private static readonly StringName FlashAmount = "flash_amount";
+    private static readonly StringName FaceTexture = "face_texture";
+
+    private const string Code = """
+        shader_type spatial;
+        render_mode cull_disabled, ambient_light_disabled, specular_disabled;
+
+        uniform vec3 shadow_tint : source_color = vec3(0.70, 0.64, 0.80);
+        uniform vec3 light_tint : source_color = vec3(1.0, 0.93, 0.79);
+        uniform float light_strength = 0.60;
+        uniform sampler2D face_texture : source_color, hint_default_transparent, filter_linear_mipmap_anisotropic, repeat_disable;
+        uniform vec3 heat_color : source_color = vec3(1.0, 0.35, 0.24);
+        uniform float heat_amount : hint_range(0.0, 1.0) = 0.0;
+        uniform vec3 flash_color : source_color = vec3(1.0, 0.16, 0.1);
+        uniform float flash_amount : hint_range(0.0, 1.0) = 0.0;
+
+        varying vec3 local_position;
+        varying float face_mask;
+
+        float hash(vec3 p) {
+            p = fract(p * 0.3183099 + 0.1);
+            p *= 17.0;
+            return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+        }
+
+        float noise(vec3 p) {
+            vec3 i = floor(p);
+            vec3 f = fract(p);
+            f = f * f * (3.0 - 2.0 * f);
+            return mix(
+                mix(mix(hash(i), hash(i + vec3(1, 0, 0)), f.x), mix(hash(i + vec3(0, 1, 0)), hash(i + vec3(1, 1, 0)), f.x), f.y),
+                mix(mix(hash(i + vec3(0, 0, 1)), hash(i + vec3(1, 0, 1)), f.x), mix(hash(i + vec3(0, 1, 1)), hash(i + vec3(1, 1, 1)), f.x), f.y),
+                f.z);
+        }
+
+        void vertex() {
+            local_position = VERTEX;
+            face_mask = COLOR.a;
+        }
+
+        void fragment() {
+            vec3 base = pow(COLOR.rgb, vec3(2.2));
+
+            if (face_mask > 0.5) {
+                // 肌はつるんとした無地にし、絵の色をそのまま重ねる。
+                vec4 face = texture(face_texture, UV);
+                base = mix(base, face.rgb, face.a);
+            } else {
+                // 彩度をわずかに落とし、絵の具らしいレトロな発色にする。
+                base = mix(vec3(dot(base, vec3(0.3, 0.55, 0.15))), base, 0.86);
+
+                // 絵の具の溜まりのような、面をまたぐ淡い塗りムラ。
+                float paint = noise(local_position * 26.0 + 40.0) * 0.6 + noise(local_position * 61.0 + 90.0) * 0.4 - 0.5;
+                base *= 1.0 + paint * 0.28;
+            }
+
+            // 被弾フラッシュは、急降下・スーパーアーマーの発色より優先する。
+            vec3 glow_color = mix(heat_color, flash_color, flash_amount);
+            float glow = max(heat_amount, flash_amount);
+            ALBEDO = mix(base, glow_color, glow * 0.48);
+            ROUGHNESS = 1.0;
+
+            // 影の側の色。上を向いた面ほど空の光でわずかに明るい。
+            float sky = (INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).y * 0.5 + 0.5;
+            vec3 ambient = shadow_tint * mix(0.54, 0.74, sky);
+
+            // 顔の影は、赤みを残した明るい色にする。
+            ambient = mix(ambient, vec3(0.62, 0.53, 0.58), step(0.5, face_mask));
+            EMISSION = ALBEDO * ambient + glow_color * glow * 0.2;
+        }
+
+        void light() {
+            float half_lambert = dot(NORMAL, LIGHT) * 0.5 + 0.5;
+            float ramp = smoothstep(0.38, 0.68, half_lambert) * 0.72 + half_lambert * 0.28;
+            float shade = 0.12;
+            if (face_mask > 0.5) {
+                // 帽子や前髪の落とす影が、目元を暗くしすぎないようにする。
+                ramp = mix(0.40, 0.80, smoothstep(0.3, 0.8, half_lambert));
+                shade = 0.45;
+            }
+            DIFFUSE_LIGHT += ramp * mix(shade, 1.0, ATTENUATION) * light_tint * LIGHT_COLOR / PI * light_strength;
+        }
+        """;
+
+    private static Shader? _shader;
+
+    public static ShaderMaterial CreateMaterial() => new() { Shader = _shader ??= new Shader { Code = Code } };
+
+    /// <param name="heat">急降下・スーパーアーマーの発色の強さ（0〜1）。</param>
+    /// <param name="flash">被弾フラッシュの強さ（0〜1）。</param>
+    public static void SetGlow(ShaderMaterial material, Color heatColor, float heat, Color flashColor, float flash)
+    {
+        material.SetShaderParameter(HeatColor, heatColor);
+        material.SetShaderParameter(HeatAmount, heat);
+        material.SetShaderParameter(FlashColor, flashColor);
+        material.SetShaderParameter(FlashAmount, flash);
+    }
+
+    public static void SetFace(ShaderMaterial material, Texture2D face) => material.SetShaderParameter(FaceTexture, face);
+}

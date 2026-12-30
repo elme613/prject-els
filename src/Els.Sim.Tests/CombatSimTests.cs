@@ -1173,7 +1173,7 @@ public class CombatSimTests
     // ---- 足場の端 ----
 
     public static TheoryData<MoveId> GroundMoves() =>
-        [.. Enum.GetValues<MoveId>().Where(id => id != MoveId.None && !Moves[id].IsAirMove)];
+        [.. Enum.GetValues<MoveId>().Where(id => id != MoveId.None && Moves[id] is { IsAirMove: false, IsSkill: false })];
 
     [Theory]
     [MemberData(nameof(GroundMoves))]
@@ -1552,7 +1552,9 @@ public class CombatSimTests
         const FighterEvents combat = FighterEvents.AttackStarted | FighterEvents.HitLanded | FighterEvents.HitReceived
             | FighterEvents.Launched | FighterEvents.KnockedDown | FighterEvents.WakeupStarted;
         Assert.Equal(combat, seen & combat);
-        Assert.Equal(Enum.GetValues<MoveId>().Length, seenMoves.Count);
+
+        // スキルと敵専用技は、この入力列では出ない（Phase3CombatTests で検証する）。
+        Assert.Equal(Enum.GetValues<MoveId>().Count(id => id < MoveId.SkillRush), seenMoves.Count);
     }
 
     [Fact]

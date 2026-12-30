@@ -1,8 +1,8 @@
 namespace Els.Sim;
 
 /// <summary>
-/// 複数ファイターを同時に1ティック進め、体同士の押し出しと攻撃の当たりを解決する。
-/// 状態は渡された <see cref="FighterState"/> の列だけで、これをコピーすればワールド全体を巻き戻せる。
+/// 複数ファイターを同時に1ティック進め、体同士の押し出しと攻撃の当たり、スキルの暗転を解決する。
+/// 状態は渡された <see cref="FighterState"/> の列と <see cref="WorldState"/> だけで、これをコピーすればワールド全体を巻き戻せる。
 /// </summary>
 public static class CombatWorld
 {
@@ -18,12 +18,66 @@ public static class CombatWorld
     /// <summary>空中の相手に浮かせのない技を当てたときの、落ちすぎを防ぐ浮き。</summary>
     private const float JuggleVelocity = 5.5f;
 
+    /// <summary>スーパーアーマーで耐えた側にかかるヒットストップの上限。</summary>
+    private const int SuperArmorHitstopTicks = 3;
+
     /// <summary>押し出しの反復回数。3体以上が並んだときの押し合いを落ち着かせる。</summary>
     private const int PushIterations = 3;
 
     /// <summary>この距離以下の重なり・ずれは無視する。計算誤差で毎ティック動き続けるのを防ぐ。</summary>
     private const float PushEpsilon = 1e-4f;
 
+    /// <summary>
+    /// 対戦用の1ティック。同じ陣営への攻撃は当たらず、MPが自然回復し、スキルの暗転中は発動者だけが動く。
+    /// </summary>
+    /// <param name="fighters">全ファイターの状態。その場で次のティックへ更新する。</param>
+    /// <param name="inputs">各ファイターの入力。<paramref name="fighters"/> と同じ並び。</param>
+    /// <param name="specs">各ファイターの性能。<paramref name="fighters"/> と同じ並び。</param>
+    /// <param name="events">各ファイターに起きた出来事の出力先。</param>
+    /// <param name="world">ワールド共通の状態。その場で次のティックへ更新する。</param>
+    public static void Step(
+        Span<FighterState> fighters,
+        ReadOnlySpan<InputFrame> inputs,
+        ReadOnlySpan<FighterSpec> specs,
+        LineMap map,
+        Span<FighterEvents> events,
+        ref WorldState world)
+    {
+        Validate(fighters, inputs, specs, events);
+        if (world.IsSkillFreezing)
+        {
+            StepSkillFreeze(fighters, inputs, specs, map, events, ref world);
+            return;
+        }
+
+        world = new WorldState();
+        for (var i = 0; i < fighters.Length; i++)
+        {
+            StepFighter(ref fighters[i], inputs[i], specs[i], map, out events[i]);
+
+            // 同じティックに複数人が発動したら、番号の若い方の暗転だけを採用する。
+            // 押し出されて宙に浮いた瞬間に出したスキルは、そのティックで打ち切られて技が残らない。
+            if ((events[i] & FighterEvents.SkillActivated) != 0
+                && fighters[i].ActiveMove != MoveId.None
+                && !world.IsSkillFreezing)
+            {
+                var move = specs[i].Moves[fighters[i].ActiveMove];
+                if (move.SkillFreezeTicks > 0)
+                {
+                    world.SkillFreezeTicks = move.SkillFreezeTicks;
+                    world.SkillFreezeOwnerIndex = i;
+                    world.SkillFreezeMove = move.Id;
+                }
+            }
+        }
+
+        ResolvePushboxes(fighters, specs, map);
+        ResolveHits(fighters, specs, events, friendlyFire: false);
+    }
+
+    /// <summary>
+    /// 陣営を問わず全員が当たり合う、技の検証用の1ティック。MPの自然回復と暗転はない。
+    /// </summary>
     /// <param name="fighters">全ファイターの状態。その場で次のティックへ更新する。</param>
     /// <param name="inputs">各ファイターの入力。<paramref name="fighters"/> と同じ並び。</param>
     /// <param name="specs">各ファイターの性能。<paramref name="fighters"/> と同じ並び。</param>
@@ -35,19 +89,55 @@ public static class CombatWorld
         LineMap map,
         Span<FighterEvents> events)
     {
-        var count = fighters.Length;
-        if (count > MaxFighters || inputs.Length != count || specs.Length != count || events.Length != count)
-        {
-            throw new ArgumentException($"各列の長さは同じで、{MaxFighters} 以下である必要があります。");
-        }
-
-        for (var i = 0; i < count; i++)
+        Validate(fighters, inputs, specs, events);
+        for (var i = 0; i < fighters.Length; i++)
         {
             fighters[i] = FighterSim.Step(fighters[i], inputs[i], specs[i], map, out events[i]);
         }
 
         ResolvePushboxes(fighters, specs, map);
-        ResolveHits(fighters, specs, events);
+        ResolveHits(fighters, specs, events, friendlyFire: true);
+    }
+
+    private static void Validate(
+        ReadOnlySpan<FighterState> fighters,
+        ReadOnlySpan<InputFrame> inputs,
+        ReadOnlySpan<FighterSpec> specs,
+        ReadOnlySpan<FighterEvents> events)
+    {
+        var count = fighters.Length;
+        if (count > MaxFighters || inputs.Length != count || specs.Length != count || events.Length != count)
+        {
+            throw new ArgumentException($"各列の長さは同じで、{MaxFighters} 以下である必要があります。");
+        }
+    }
+
+    /// <summary>暗転中の1ティック。発動者だけを進め、他の全員は入力の記録も含めて止める。押し出しと当たりは暗転が明けるまで解決しない。</summary>
+    private static void StepSkillFreeze(
+        Span<FighterState> fighters,
+        ReadOnlySpan<InputFrame> inputs,
+        ReadOnlySpan<FighterSpec> specs,
+        LineMap map,
+        Span<FighterEvents> events,
+        ref WorldState world)
+    {
+        events.Clear();
+        var owner = world.SkillFreezeOwnerIndex;
+        StepFighter(ref fighters[owner], inputs[owner], specs[owner], map, out events[owner]);
+        if (--world.SkillFreezeTicks == 0)
+        {
+            world = new WorldState();
+        }
+    }
+
+    private static void StepFighter(
+        ref FighterState fighter, InputFrame input, FighterSpec spec, LineMap map, out FighterEvents events)
+    {
+        fighter = FighterSim.Step(fighter, input, spec, map, out events);
+        if (!fighter.IsDefeated)
+        {
+            fighter.Mp = MathF.Min(spec.MaxMp, fighter.Mp + (spec.MpRegenPerSecond * FighterSim.Dt));
+        }
     }
 
     /// <summary>高さの重なる体同士を水平に押し離す。ダウン中・無敵中の相手と、頭上を飛び越える相手はすり抜ける。</summary>
@@ -98,7 +188,8 @@ public static class CombatWorld
     /// <summary>
     /// 全組み合わせの当たりを調べてからまとめて適用する。相打ちの結果が配列の並び順で変わらないようにするため。
     /// </summary>
-    private static void ResolveHits(Span<FighterState> fighters, ReadOnlySpan<FighterSpec> specs, Span<FighterEvents> events)
+    private static void ResolveHits(
+        Span<FighterState> fighters, ReadOnlySpan<FighterSpec> specs, Span<FighterEvents> events, bool friendlyFire)
     {
         var count = fighters.Length;
         Span<Attack> attacks = stackalloc Attack[count];
@@ -108,19 +199,21 @@ public static class CombatWorld
         for (var a = 0; a < count; a++)
         {
             ref readonly var attacker = ref fighters[a];
-            if (attacker.HitstopTimer > 0 || !CombatBox.TryGetHitbox(attacker, specs[a], out var hitbox))
+            if (attacker.HitstopTimer > 0 || !CombatBox.TryGetHitbox(attacker, specs[a], out var box, out var hitbox, out var hitIndex))
             {
                 continue;
             }
 
-            attacks[a] = new Attack(specs[a].Moves[attacker.ActiveMove].Hitbox, attacker.Facing, attacker.AttackInstanceId);
+            var record = new HitRecord(a, attacker.AttackInstanceId, hitIndex);
+            attacks[a] = new Attack(hitbox, attacker.Facing, attacker.S, record);
             for (var t = 0; t < count; t++)
             {
                 ref readonly var target = ref fighters[t];
                 if (t == a
                     || target.IsInvincible
-                    || target.LastHitAttackId == attacker.AttackInstanceId
-                    || !hitbox.Overlaps(CombatBox.GetHurtbox(target, specs[t])))
+                    || (!friendlyFire && target.Team == attacker.Team)
+                    || target.RecentHits.Contains(record)
+                    || !box.Overlaps(CombatBox.GetHurtbox(target, specs[t])))
                 {
                     continue;
                 }
@@ -168,21 +261,38 @@ public static class CombatWorld
     private static void ApplyToTarget(ref FighterState target, in Attack attack, FighterSpec spec, ref FighterEvents events)
     {
         ref readonly var hitbox = ref attack.Hitbox;
+        target.RecentHits.Add(attack.Record);
+        target.Hp = Math.Max(target.Hp - hitbox.Damage, 0);
+        target.Mp = MathF.Min(spec.MaxMp, target.Mp + spec.MpGainOnHitReceived);
+        if (target.IsSuperArmor && !target.IsDefeated)
+        {
+            target.HitstopTimer = Math.Max(target.HitstopTimer, Math.Min(hitbox.HitstopTicks, SuperArmorHitstopTicks));
+            events |= FighterEvents.SuperArmorAbsorbed;
+            return;
+        }
+
         var airborne = !target.Grounded;
+        var pushDir = hitbox.KnockbackAwayFromAttacker && target.S != attack.S
+            ? MathF.Sign(target.S - attack.S)
+            : attack.Facing;
         FighterSim.InterruptByHit(ref target);
 
-        target.LastHitAttackId = attack.InstanceId;
         target.HitstopTimer = Math.Max(target.HitstopTimer, hitbox.HitstopTicks);
         target.HitstunTimer = hitbox.HitstunTicks;
         target.Kd += hitbox.KnockdownValue;
         target.KdResetTimer = spec.KdResetDelayFrames;
-        target.Facing = -attack.Facing;
-        target.VelS = attack.Facing * hitbox.KnockbackS;
+        target.Facing = -pushDir;
+        target.VelS = pushDir * hitbox.KnockbackS;
         target.StateTicks = 0;
         events |= FighterEvents.HitReceived;
 
         var spiked = airborne && hitbox.LaunchY < 0f;
-        var knockdown = target.Kd >= spec.KdMax || hitbox.ForceKnockdown;
+        var knockdown = target.Kd >= spec.KdMax || hitbox.ForceKnockdown || target.IsDefeated;
+        if (target.IsDefeated)
+        {
+            events |= FighterEvents.Defeated;
+        }
+
         if (knockdown)
         {
             target.WillKnockdown = true;
@@ -206,10 +316,11 @@ public static class CombatWorld
     }
 
     /// <summary>当たりを調べた時点の攻撃内容。相打ちで攻撃者の状態が変わっても参照できるよう控えておく。</summary>
-    private readonly struct Attack(HitboxDef hitbox, int facing, int instanceId)
+    private readonly struct Attack(HitboxDef hitbox, int facing, float s, HitRecord record)
     {
         public readonly HitboxDef Hitbox = hitbox;
         public readonly int Facing = facing;
-        public readonly int InstanceId = instanceId;
+        public readonly float S = s;
+        public readonly HitRecord Record = record;
     }
 }

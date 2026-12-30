@@ -5,7 +5,7 @@ using Godot;
 
 namespace Els.Game.View;
 
-/// <summary>練習用の木製カカシ。頭上にダウン値のバーと状態を表示する。</summary>
+/// <summary>木製カカシの敵。頭上にHP・ダウン値のバーと状態を表示し、こん棒を振って攻撃する。</summary>
 public partial class DummyView3D : Node3D
 {
     private const float PoseSharpness = 18f;
@@ -25,8 +25,24 @@ public partial class DummyView3D : Node3D
     private const float BarWidth = 1f;
     private const float BarHeight = 0.11f;
 
+    /// <summary>KDバーからHPバーまでの高さ。</summary>
+    private const float HpBarOffsetY = 0.16f;
+
+    /// <summary>攻撃中は、振りの軌道が読めるよう真横に近い向きにする。</summary>
+    private const float AttackTowardCameraDegrees = 26f;
+
+    private const float SwingCenterY = 0.53f;
+    private const float SwingHandRadius = 0.32f;
+    private const float ClubGripY = 0.42f;
+
     private static readonly Color HitColor = new("ff2a1a");
     private static readonly Color InvincibleColor = new("bfe6ff");
+    private static readonly Color SuperArmorColor = new("ff1a10");
+    private static readonly Color HpColor = new("ff3b3b");
+
+    /// <summary>右腕に立てて持つ、待機中のこん棒。</summary>
+    private static readonly Transform3D RestingClub = new(
+        Basis.FromEuler(new Vector3(Mathf.DegToRad(200f), 0f, 0f)), new Vector3(0.47f, 0.82f, -0.1f));
     private static readonly Color BarLowColor = new("ffd83a");
     private static readonly Color BarHighColor = new("ff3224");
 
@@ -44,6 +60,10 @@ public partial class DummyView3D : Node3D
     private DropShadow3D _shadow = null!;
     private CombatBoxView3D _boxes = null!;
     private MeshInstance3D _barFill = null!;
+    private MeshInstance3D _hpFill = null!;
+    private Node3D _club = null!;
+    private SlashArc3D _slash = null!;
+    private Aura3D _aura = null!;
     private Label3D _label = null!;
 
     private float _yaw;
@@ -54,7 +74,9 @@ public partial class DummyView3D : Node3D
     private float _flash;
     private float _squash;
     private float _shownKd;
-    private (int Kd, bool Invincible, FighterLocomotionState Locomotion) _shownLabel = (-1, false, default);
+    private float _shownHp;
+    private float _attackLean;
+    private (int Hp, int Kd, bool Invincible, bool SuperArmor, FighterLocomotionState Locomotion) _shownLabel = (-1, 0, false, false, default);
 
     /// <summary>足元から KD バーまでの高さ。並んだカカシの表示が重ならないよう、個体ごとにずらす。</summary>
     public float StatusHeight { get; init; } = 1.62f;
@@ -70,12 +92,17 @@ public partial class DummyView3D : Node3D
         _pose = new Node3D { Name = "Pose" };
         AddChild(_pose);
         BuildBody(_pose);
+        _club = BuildClub(_pose);
         _meshes = _pose.FindChildren("*", nameof(MeshInstance3D), recursive: true, owned: false).Cast<MeshInstance3D>().ToArray();
         foreach (var mesh in _meshes)
         {
             mesh.MaterialOverlay = _overlay;
         }
 
+        _slash = new SlashArc3D { Name = "SlashArc", Position = Vector3.Up * SwingCenterY };
+        _pose.AddChild(_slash);
+        _aura = new Aura3D { Name = "Aura" };
+        AddChild(_aura);
         _shadow = new DropShadow3D { Name = "DropShadow" };
         AddChild(_shadow);
         _boxes = new CombatBoxView3D { Name = "CombatBoxes", Visible = false };
@@ -90,6 +117,8 @@ public partial class DummyView3D : Node3D
         _flash = 0f;
         _squash = 0f;
         _shownKd = state.Kd;
+        _shownHp = state.Hp;
+        _attackLean = 0f;
     }
 
     public void OnEvents(FighterEvents events)
@@ -98,6 +127,11 @@ public partial class DummyView3D : Node3D
         {
             _flash = 1f;
             _squash = 0.16f;
+        }
+        else if ((events & FighterEvents.SuperArmorAbsorbed) != 0)
+        {
+            // のけぞらないので、体は動かさず強く光らせる。
+            _flash = 1f;
         }
         else if ((events & FighterEvents.Landed) != 0)
         {
@@ -111,18 +145,42 @@ public partial class DummyView3D : Node3D
         var y = Mathf.Lerp(previous.Y, current.Y, alpha);
         Transform = stage.SampleTransform(s, y, 1);
 
+        UpdateSwing(previous, current, alpha, spec);
         UpdatePose(current, spec, delta);
-        UpdateTint(current);
+        UpdateTint(current, delta);
         UpdateStatus(current, spec, delta);
         _shadow.Update(stage, s, y);
         _boxes.Update(current, spec);
+    }
+
+    /// <summary>技の経過ティックから、こん棒の角度・体の傾き・斬撃の弧を決める。</summary>
+    private void UpdateSwing(in FighterState previous, in FighterState current, float alpha, FighterSpec spec)
+    {
+        if (current.ActiveMove == MoveId.None)
+        {
+            _club.Transform = RestingClub;
+            _slash.Visible = false;
+            _attackLean = 0f;
+            return;
+        }
+
+        var move = spec.Moves[current.ActiveMove];
+        var from = previous.AttackInstanceId == current.AttackInstanceId ? previous.MoveTick : 0f;
+        var time = Mathf.Lerp(from, current.MoveTick, alpha);
+        var swing = SwingPose.Get(current.ActiveMove);
+        var progress = swing.GetProgress(move.Hitbox, time);
+        _club.Transform = ViewParts.GetSwungWeapon(
+            swing.GetAngle(progress), swing.RollDegrees, Vector3.Up * SwingCenterY, SwingHandRadius, ClubGripY, swing.SwordScale * 1.15f, out _, out _);
+        _attackLean = swing.GetLean(progress);
+        swing.DrawArc(_slash, move.Hitbox, time, progress, move.Hitbox.IsActiveAt(current.MoveTick));
     }
 
     private void UpdatePose(in FighterState state, FighterSpec spec, float delta)
     {
         var frozen = state.HitstopTimer > 0;
         var pose = ViewParts.Damp(PoseSharpness, delta);
-        _yaw = Mathf.Lerp(_yaw, ViewParts.GetFacingYaw(state.Facing, TowardCameraDegrees), pose);
+        var attacking = state.Locomotion == FighterLocomotionState.Attack;
+        _yaw = Mathf.Lerp(_yaw, ViewParts.GetFacingYaw(state.Facing, attacking ? AttackTowardCameraDegrees : TowardCameraDegrees), pose);
 
         // 被弾時は必ず攻撃者を向くので、後ろへ倒れる向きは Facing で決まる。
         var back = Mathf.Pi * 0.5f * state.Facing;
@@ -140,6 +198,11 @@ public partial class DummyView3D : Node3D
                 FighterLocomotionState.Hitstun => back * 0.3f,
                 FighterLocomotionState.Down => back,
                 FighterLocomotionState.Wakeup => back * Mathf.SmoothStep(0f, 1f, (float)state.WakeupTimer / spec.WakeupFrames),
+                FighterLocomotionState.Attack => _attackLean * state.Facing,
+
+                // 前のめりに体を揺らして歩く。
+                FighterLocomotionState.Walk or FighterLocomotionState.Dash =>
+                    state.Facing * (-0.12f + (Mathf.Sin(state.StateTicks * 0.35f) * 0.1f)),
                 _ => 0f,
             };
 
@@ -164,7 +227,7 @@ public partial class DummyView3D : Node3D
         _pose.Transform = new Transform3D(rotation.ScaledLocal(new Vector3(scaleXZ, scaleY, scaleXZ)), origin);
     }
 
-    private void UpdateTint(in FighterState state)
+    private void UpdateTint(in FighterState state, float delta)
     {
         if (state.HitstopTimer == 0)
         {
@@ -173,10 +236,13 @@ public partial class DummyView3D : Node3D
 
         // 無敵中は半透明＋白青の点滅にして、攻撃が通らないことを示す。
         var invincible = state.IsInvincible;
+        var superArmor = state.IsSuperArmor;
         var blink = Mathf.PosMod(Time.GetTicksMsec() * 0.001f, 0.16f) < 0.08f;
         _overlay.AlbedoColor = invincible
             ? InvincibleColor with { A = blink ? 0.6f : 0.15f }
+            : superArmor ? SuperArmorColor.Lerp(Colors.White, _flash * 0.8f) with { A = 0.42f + (Mathf.Sin(Time.GetTicksMsec() * 0.025f) * 0.14f) }
             : HitColor with { A = _flash * 0.65f };
+        _aura.Render(SuperArmorColor, superArmor ? 1f : 0f, delta);
         foreach (var mesh in _meshes)
         {
             mesh.Transparency = invincible ? 0.45f : 0f;
@@ -190,17 +256,26 @@ public partial class DummyView3D : Node3D
         _barFill.Visible = ratio > 0.005f;
         _barFill.Scale = new Vector3(Mathf.Max(ratio, 0.005f), 1f, 1f);
         _barFill.Position = new Vector3((ratio - 1f) * BarWidth * 0.5f, 0f, 0.01f);
+        _shownHp = Mathf.Lerp(_shownHp, state.Hp, ViewParts.Damp(16f, delta));
+        var hpRatio = Mathf.Clamp(_shownHp / spec.MaxHp, 0f, 1f);
+        _hpFill.Visible = hpRatio > 0.005f;
+        _hpFill.Scale = new Vector3(Mathf.Max(hpRatio, 0.005f), 1f, 1f);
+        _hpFill.Position = new Vector3((hpRatio - 1f) * BarWidth * 0.5f, HpBarOffsetY, 0.01f);
         _barMaterial.AlbedoColor = state.IsInvincible ? InvincibleColor : BarLowColor.Lerp(BarHighColor, ratio);
 
-        var label = (Mathf.RoundToInt(state.Kd), state.IsInvincible, state.Locomotion);
+        var label = (state.Hp, Mathf.RoundToInt(state.Kd), state.IsInvincible, state.IsSuperArmor, state.Locomotion);
         if (label != _shownLabel)
         {
             _shownLabel = label;
-            var action = state.IsReacting ? $"{state.Locomotion}\n" : string.Empty;
-            _label.Text = state.IsInvincible
-                ? $"{action}INVINCIBLE"
-                : $"{action}KD {label.Item1}/{spec.KdMax:0}";
-            _label.Modulate = state.IsInvincible ? InvincibleColor : Colors.White;
+            var action = state.IsReacting ? $"{state.Locomotion}  " : string.Empty;
+            _label.Text = state.IsDefeated ? "DEFEATED"
+                : state.IsInvincible ? $"{action}INVINCIBLE"
+                : state.IsSuperArmor ? $"SUPER ARMOR  HP {state.Hp}"
+                : $"{action}HP {state.Hp}  KD {label.Item2}";
+            _label.Modulate = state.IsDefeated ? new Color("a0a0a0")
+                : state.IsInvincible ? InvincibleColor
+                : state.IsSuperArmor ? new Color("ff7a66")
+                : Colors.White;
         }
     }
 
@@ -210,10 +285,13 @@ public partial class DummyView3D : Node3D
         var root = new Node3D { Name = "Status", Position = new Vector3(0f, StatusHeight, 0f), RotationDegrees = new Vector3(0f, 90f, 0f) };
         AddChild(root);
         var size = new Vector2(BarWidth, BarHeight);
-        var frame = ViewParts.AddMesh(
-            root, "BarBack", new QuadMesh { Size = size + (Vector2.One * 0.05f) }, CreateBarMaterial(new Color("20242c"), 0), Vector3.Zero);
+        var backMesh = new QuadMesh { Size = size + (Vector2.One * 0.05f) };
+        var backMaterial = CreateBarMaterial(new Color("20242c"), 0);
+        var frame = ViewParts.AddMesh(root, "BarBack", backMesh, backMaterial, Vector3.Zero);
+        var hpFrame = ViewParts.AddMesh(root, "HpBack", backMesh, backMaterial, Vector3.Up * HpBarOffsetY);
+        _hpFill = ViewParts.AddMesh(root, "HpFill", new QuadMesh { Size = size }, CreateBarMaterial(HpColor, 1), Vector3.Zero);
         _barFill = ViewParts.AddMesh(root, "BarFill", new QuadMesh { Size = size }, _barMaterial, Vector3.Zero);
-        frame.CastShadow = _barFill.CastShadow = GeometryInstance3D.ShadowCastingSetting.Off;
+        frame.CastShadow = hpFrame.CastShadow = _hpFill.CastShadow = _barFill.CastShadow = GeometryInstance3D.ShadowCastingSetting.Off;
 
         _label = new Label3D
         {
@@ -225,7 +303,7 @@ public partial class DummyView3D : Node3D
             RenderPriority = 3,
             OutlineRenderPriority = 2,
             VerticalAlignment = VerticalAlignment.Bottom,
-            Position = new Vector3(0f, 0.1f, 0.02f),
+            Position = new Vector3(0f, HpBarOffsetY + 0.1f, 0.02f),
         };
         root.AddChild(_label);
     }
@@ -299,6 +377,21 @@ public partial class DummyView3D : Node3D
         ViewParts.AddMesh(hat, "Brim", new CylinderMesh { TopRadius = 0.36f, BottomRadius = 0.39f, Height = 0.035f }, straw, Vector3.Zero);
         ViewParts.AddMesh(hat, "Crown", new CylinderMesh { TopRadius = 0.13f, BottomRadius = 0.22f, Height = 0.2f }, straw, new Vector3(0f, 0.1f, 0f));
         ViewParts.AddMesh(hat, "Band", new CylinderMesh { TopRadius = 0.212f, BottomRadius = 0.228f, Height = 0.05f }, scarf, new Vector3(0f, 0.035f, 0f));
+    }
+
+    /// <summary>金具を巻いたこん棒。太い側が -Y、柄が +Y。</summary>
+    private static Node3D BuildClub(Node3D parent)
+    {
+        var wood = ViewParts.CreateMaterial("7b4a26");
+        var iron = ViewParts.CreateMaterial("5a606c", 0.6f);
+        var club = new Node3D { Name = "Club", Transform = RestingClub };
+        parent.AddChild(club);
+        ViewParts.AddMesh(club, "Head", new CylinderMesh { TopRadius = 0.06f, BottomRadius = 0.13f, Height = 0.6f }, wood, new Vector3(0f, -0.1f, 0f));
+        ViewParts.AddEllipsoid(club, "Tip", new Vector3(0.26f, 0.14f, 0.26f), wood, new Vector3(0f, -0.4f, 0f));
+        ViewParts.AddMesh(club, "Grip", new CylinderMesh { TopRadius = 0.04f, BottomRadius = 0.05f, Height = 0.32f }, wood, new Vector3(0f, 0.34f, 0f));
+        ViewParts.AddMesh(club, "UpperBand", new CylinderMesh { TopRadius = 0.107f, BottomRadius = 0.115f, Height = 0.05f }, iron, new Vector3(0f, -0.12f, 0f));
+        ViewParts.AddMesh(club, "LowerBand", new CylinderMesh { TopRadius = 0.133f, BottomRadius = 0.14f, Height = 0.05f }, iron, new Vector3(0f, -0.32f, 0f));
+        return club;
     }
 
     /// <summary>根元から -Y 方向へ広がるわらの束。</summary>

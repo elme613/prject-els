@@ -18,16 +18,18 @@ public readonly record struct CombatBox(float MinS, float MaxS, float MinY, floa
     }
 
     /// <summary>攻撃判定が出ているティックなら、その矩形を返す。</summary>
-    public static bool TryGetHitbox(in FighterState state, FighterSpec spec, out CombatBox box)
+    public static bool TryGetHitbox(in FighterState state, FighterSpec spec, out CombatBox box) =>
+        TryGetHitbox(state, spec, out box, out _, out _);
+
+    /// <summary>攻撃判定が出ているティックなら、その矩形と定義を返す。</summary>
+    /// <param name="hitIndex">何段目の判定か（0始まり）。</param>
+    public static bool TryGetHitbox(
+        in FighterState state, FighterSpec spec, out CombatBox box, out HitboxDef def, out int hitIndex)
     {
         box = default;
-        if (state.ActiveMove == MoveId.None)
-        {
-            return false;
-        }
-
-        var def = spec.Moves[state.ActiveMove].Hitbox;
-        if (!def.IsActiveAt(state.MoveTick))
+        def = default;
+        hitIndex = 0;
+        if (state.ActiveMove == MoveId.None || !spec.Moves[state.ActiveMove].TryGetHitboxAt(state.MoveTick, out def, out hitIndex))
         {
             return false;
         }

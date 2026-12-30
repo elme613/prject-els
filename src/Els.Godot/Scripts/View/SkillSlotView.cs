@@ -1,0 +1,70 @@
+using Els.Sim;
+using Godot;
+
+namespace Els.Game.View;
+
+/// <summary>スキル枠1つ。キー・技名・消費MPと、使えない理由（MP不足・再使用待ち）を表示する。</summary>
+public partial class SkillSlotView : Control
+{
+    private static readonly Color Dim = new(0.02f, 0.02f, 0.05f, 0.62f);
+
+    private (bool Enough, int CooldownTenths) _shown = (true, 0);
+    private float _cooldownRatio;
+
+    public string Key { get; init; } = string.Empty;
+
+    public string SkillName { get; init; } = string.Empty;
+
+    public float MpCost { get; init; }
+
+    public int CooldownTicks { get; init; } = 1;
+
+    public Color Accent { get; init; } = Colors.White;
+
+    public void SetState(float mp, int cooldown)
+    {
+        var state = (mp >= MpCost, Mathf.CeilToInt(cooldown * 10f / FighterSim.TicksPerSecond));
+        if (state == _shown)
+        {
+            return;
+        }
+
+        _shown = state;
+        _cooldownRatio = (float)cooldown / CooldownTicks;
+        QueueRedraw();
+    }
+
+    public override void _Draw()
+    {
+        var ready = _shown is { Enough: true, CooldownTenths: 0 };
+        var area = new Rect2(Vector2.Zero, Size);
+        DrawRect(area, new Color(0.08f, 0.1f, 0.16f, 0.95f));
+        DrawRect(area with { Size = new Vector2(Size.X, 24f) }, Accent with { A = 0.55f });
+
+        var font = GetThemeDefaultFont();
+        Text(font, 18f, $"[{Key}]", 16, Colors.White);
+        Text(font, 44f, SkillName, 12, Colors.White);
+        Text(font, Size.Y - 8f, $"MP {MpCost:0}", 13, _shown.Enough ? new Color("8fd0ff") : new Color("ff6a5a"));
+
+        if (!ready)
+        {
+            DrawRect(area, Dim);
+        }
+
+        if (_shown.CooldownTenths > 0)
+        {
+            // 残り時間の割合だけ、上から幕を下ろす。
+            DrawRect(area with { Size = new Vector2(Size.X, Size.Y * _cooldownRatio) }, new Color(0f, 0f, 0f, 0.45f));
+            Text(font, (Size.Y * 0.5f) + 10f, $"{_shown.CooldownTenths * 0.1f:0.0}", 26, new Color("ffe08a"));
+        }
+
+        DrawRect(area, ready ? Accent : new Color(0.35f, 0.38f, 0.45f), filled: false, width: 2f);
+    }
+
+    private void Text(Font font, float baseline, string text, int fontSize, Color color)
+    {
+        var position = new Vector2(0f, baseline);
+        DrawStringOutline(font, position, text, HorizontalAlignment.Center, Size.X, fontSize, 4, new Color(0f, 0f, 0f, 0.8f));
+        DrawString(font, position, text, HorizontalAlignment.Center, Size.X, fontSize, color);
+    }
+}

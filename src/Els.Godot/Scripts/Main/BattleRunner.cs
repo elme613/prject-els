@@ -33,7 +33,11 @@ public partial class BattleRunner : Node3D
     private static readonly StringName ToggleMuteAction = "toggle_mute";
     private static readonly StringName ResetAction = "reset_pos";
 
-    /// <summary>プレイヤーの番号。1番以降はすべてカカシ。</summary>
+    private static readonly StringName ToggleAiAction = "toggle_ai";
+    private static readonly StringName ToggleDebugHudAction = "toggle_debug_hud";
+    private static readonly StringName ToggleCustomizerAction = "toggle_customizer";
+
+    /// <summary>プレイヤーの番号。1番以降はすべて敵。</summary>
     private const int Player = 0;
 
     private static readonly StringName RespawnDummyAction = "respawn_dummy";
@@ -44,13 +48,18 @@ public partial class BattleRunner : Node3D
     private FighterState[] _current = [];
     private InputFrame[] _inputs = [];
     private FighterEvents[] _events = [];
+    private EnemyAiState[] _ai = [];
+    private WorldState _world = new();
     private DummyView3D[] _dummies = [];
     private HitSparks3D _sparks = null!;
+    private Shockwaves3D _shockwaves = null!;
 
     [Export] public Stage3D Stage { get; set; } = null!;
     [Export] public FighterView3D Fighter { get; set; } = null!;
     [Export] public LineCameraRig CameraRig { get; set; } = null!;
     [Export] public DebugHud Hud { get; set; } = null!;
+    [Export] public BattleHud BattleHud { get; set; } = null!;
+    [Export] public CharacterCustomizerHud Customizer { get; set; } = null!;
     [Export] public BattleAudio Audio { get; set; } = null!;
 
     /// <summary>移動・戦闘性能。未設定なら <see cref="FighterSpec.Default"/> を使う。</summary>
@@ -58,7 +67,10 @@ public partial class BattleRunner : Node3D
 
     [Export] public float SpawnS { get; set; } = 10f;
 
-    /// <summary>カカシの初期位置(s)。打ち上げた相手が低い足場に乗らない場所に置く。</summary>
+    /// <summary>敵が自分で動くか。false なら動かない練習用のカカシになる。</summary>
+    [Export] public bool EnemyAiEnabled { get; set; } = true;
+
+    /// <summary>敵の初期位置(s)。撃破後もここへ復帰する。打ち上げた相手が低い足場に乗らない場所に置く。</summary>
     [Export] public float[] DummySpawns { get; set; } = [15.5f, 17.5f];
 
     public override void _Ready()
@@ -77,17 +89,24 @@ public partial class BattleRunner : Node3D
         _inputs = new InputFrame[count];
         _events = new FighterEvents[count];
         _specs = new FighterSpec[count];
-        Array.Fill(_specs, _spec);
+        Array.Fill(_specs, FighterSpec.EnemyDefault);
+        _specs[Player] = _spec;
+        _ai = new EnemyAiState[dummyCount];
 
         _dummies = new DummyView3D[dummyCount];
         for (var i = 0; i < dummyCount; i++)
         {
-            _dummies[i] = new DummyView3D { Name = $"Dummy{i + 1}", StatusHeight = 1.62f + (i % 2 * 0.62f) };
+            _dummies[i] = new DummyView3D { Name = $"Dummy{i + 1}", StatusHeight = 1.62f + (i % 2 * 0.72f) };
             Stage.AddChild(_dummies[i]);
         }
 
         _sparks = new HitSparks3D { Name = "HitSparks" };
         Stage.AddChild(_sparks);
+        _shockwaves = new Shockwaves3D { Name = "Shockwaves" };
+        Stage.AddChild(_shockwaves);
+        BattleHud.Setup(_spec);
+        Customizer.Setup(Fighter.Appearance);
+        Customizer.AppearanceChanged += Fighter.ApplyAppearance;
         ResetAll();
     }
 
@@ -104,7 +123,14 @@ public partial class BattleRunner : Node3D
 
         _current.CopyTo(_previous, 0);
         _inputs[Player] = ReadInput();
-        CombatWorld.Step(_current, _inputs, _specs, Stage.Map, _events);
+        for (var i = 0; i < _ai.Length; i++)
+        {
+            _inputs[i + 1] = EnemyAiEnabled
+                ? EnemyAi.DecideInput(_current[i + 1], _current[Player], _world, ref _ai[i])
+                : InputFrame.Empty;
+        }
+
+        CombatWorld.Step(_current, _inputs, _specs, Stage.Map, _events, ref _world);
         PlayEvents();
     }
 
@@ -124,6 +150,21 @@ public partial class BattleRunner : Node3D
             Audio.Muted = !Audio.Muted;
         }
 
+        if (Input.IsActionJustPressed(ToggleAiAction))
+        {
+            EnemyAiEnabled = !EnemyAiEnabled;
+        }
+
+        if (Input.IsActionJustPressed(ToggleDebugHudAction))
+        {
+            Hud.Visible = !Hud.Visible;
+        }
+
+        if (Input.IsActionJustPressed(ToggleCustomizerAction))
+        {
+            Customizer.Visible = !Customizer.Visible;
+        }
+
         var alpha = (float)Engine.GetPhysicsInterpolationFraction();
         var dt = (float)delta;
         ref readonly var previous = ref _previous[Player];
@@ -131,7 +172,9 @@ public partial class BattleRunner : Node3D
         Fighter.Render(previous, current, alpha, Stage, _spec, dt);
         for (var i = 0; i < _dummies.Length; i++)
         {
-            _dummies[i].Render(_previous[i + 1], _current[i + 1], alpha, Stage, _spec, dt);
+            // 暗転中は、時間の止まった敵の姿勢の補間も止める。
+            _dummies[i].Render(
+                _previous[i + 1], _current[i + 1], alpha, Stage, _specs[i + 1], _world.IsTimeStopped(i + 1) ? 0f : dt);
         }
 
         CameraRig.Follow(
@@ -139,8 +182,10 @@ public partial class BattleRunner : Node3D
             Mathf.Lerp(previous.S, current.S, alpha),
             Mathf.Lerp(previous.Y, current.Y, alpha),
             Mathf.Clamp(current.VelS / _spec.AirDashSpeed, -1f, 1f),
+            _world.IsSkillFreezing,
             dt);
-        Hud.Render(current, _spec, FindNearestDummy(), Audio.Muted);
+        Hud.Render(current, _spec, FindNearestDummy(), _world, Audio.Muted);
+        BattleHud.Render(current, _spec, _world, EnemyAiEnabled, dt);
     }
 
     private static InputFrame ReadInput()
@@ -167,24 +212,98 @@ public partial class BattleRunner : Node3D
             _dummies[i].OnEvents(_events[i + 1]);
         }
 
+        for (var i = 0; i < _current.Length; i++)
+        {
+            if ((_events[i] & FighterEvents.Respawned) != 0)
+            {
+                // 倒れた位置から復帰位置まで滑って見えないよう、補間せずに移す。
+                _previous[i] = _current[i];
+                SnapView(i);
+            }
+        }
+
+        PlaySkillEffects();
+
         Audio.BeginTick();
         for (var i = 0; i < _current.Length; i++)
         {
             Audio.OnFighterTick(_previous[i], _current[i], _events[i], _specs[i]);
-            if ((_events[i] & FighterEvents.HitReceived) == 0)
+            if ((_events[i] & (FighterEvents.HitReceived | FighterEvents.SuperArmorAbsorbed)) == 0)
             {
                 continue;
             }
 
-            ref readonly var target = ref _current[i];
-            var contact = CombatBox.GetHurtbox(target, _spec);
-            if (i != Player && CombatBox.TryGetHitbox(_current[Player], _spec, out var hitbox))
-            {
-                contact = contact.Intersect(hitbox);
-            }
+            var contact = FindContact(i, out var hitstop);
+            _sparks.Spawn(Stage, contact.CenterS, contact.CenterY, hitstop);
+            CameraRig.AddHitShake(hitstop);
+        }
+    }
 
-            _sparks.Spawn(Stage, contact.CenterS, contact.CenterY, target.HitstopTimer);
-            CameraRig.AddHitShake(target.HitstopTimer);
+    /// <summary>プレイヤーのスキルの、カットインと炸裂の衝撃波を出す。</summary>
+    private void PlaySkillEffects()
+    {
+        ref readonly var player = ref _current[Player];
+        if (player.ActiveMove == MoveId.None)
+        {
+            return;
+        }
+
+        var move = _spec.Moves[player.ActiveMove];
+        if (move.SkillFreezeTicks == 0)
+        {
+            return;
+        }
+
+        if ((_events[Player] & FighterEvents.SkillActivated) != 0 && _spec.Skills.Find(move.Id) is { } skill)
+        {
+            BattleHud.ShowCutIn(skill);
+        }
+
+        if (_world.IsSkillFreezing)
+        {
+            BattleHud.HoldCutIn();
+        }
+
+        if (MoveCue.Reached(_previous[Player], player, MoveCue.GetBurstTick(move)))
+        {
+            var hitbox = move.SecondHitbox ?? move.Hitbox;
+            _shockwaves.Spawn(
+                Stage, player.S + (player.Facing * hitbox.OffsetS), player.Y, hitbox.Width * 0.75f, SwingPose.Get(move.Id).Color);
+            CameraRig.AddHitShake(hitbox.HitstopTicks);
+        }
+    }
+
+    /// <summary>攻撃を受けたファイターの、当たった場所と重さを求める。重さはSAで短くなる前の、攻撃側の値を使う。</summary>
+    private CombatBox FindContact(int target, out int hitstop)
+    {
+        ref readonly var state = ref _current[target];
+        var hurtbox = CombatBox.GetHurtbox(state, _specs[target]);
+        hitstop = state.HitstopTimer;
+        for (var i = 0; i < _current.Length; i++)
+        {
+            if (_current[i].Team != state.Team
+                && (_events[i] & FighterEvents.HitLanded) != 0
+                && CombatBox.TryGetHitbox(_current[i], _specs[i], out var hitbox, out var def, out _)
+                && hitbox.Overlaps(hurtbox))
+            {
+                hitstop = Math.Max(hitstop, def.HitstopTicks);
+                return hurtbox.Intersect(hitbox);
+            }
+        }
+
+        return hurtbox;
+    }
+
+    private void SnapView(int index)
+    {
+        if (index == Player)
+        {
+            Fighter.Snap(_current[Player]);
+            CameraRig.Snap(Stage, _current[Player].S, _current[Player].Y);
+        }
+        else
+        {
+            _dummies[index - 1].Snap(_current[index]);
         }
     }
 
@@ -207,8 +326,9 @@ public partial class BattleRunner : Node3D
 
     private void ResetAll()
     {
-        _current[Player] = FighterState.CreateGrounded(Stage.Map, SpawnS);
-        Fighter.Snap(_current[Player]);
+        _world = new WorldState();
+        _current[Player] = FighterState.CreateGrounded(Stage.Map, SpawnS, _spec);
+        SnapView(Player);
         for (var i = 0; i < _dummies.Length; i++)
         {
             PlaceDummy(i, DummySpawns[i], Stage.Map.GroundY);
@@ -216,10 +336,11 @@ public partial class BattleRunner : Node3D
 
         _current.CopyTo(_previous, 0);
         _sparks.Clear();
-        CameraRig.Snap(Stage, _current[Player].S, _current[Player].Y);
+        _shockwaves.Clear();
+        BattleHud.Clear();
     }
 
-    /// <summary>カカシを新品の状態で、プレイヤーと同じ床の目の前に並べ直す。</summary>
+    /// <summary>敵を新品の状態で、プレイヤーと同じ床の目の前に並べ直す。</summary>
     private void RespawnDummiesInFront()
     {
         ref readonly var player = ref _current[Player];
@@ -234,9 +355,11 @@ public partial class BattleRunner : Node3D
     private void PlaceDummy(int index, float s, float maxY)
     {
         var map = Stage.Map;
-        var state = FighterState.CreateGrounded(map, s, s >= _current[Player].S ? -1 : 1);
-        state.Y = map.GetFloorBelow(state.S, maxY);
+        var facing = s >= _current[Player].S ? -1 : 1;
+        var state = FighterState.CreateGrounded(map, s, _specs[index + 1], facing, FighterState.EnemyTeam);
+        state.Y = state.SpawnY = map.GetFloorBelow(state.S, maxY);
         _current[index + 1] = state;
-        _dummies[index].Snap(state);
+        _ai[index] = EnemyAiState.Create(index);
+        SnapView(index + 1);
     }
 }

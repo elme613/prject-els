@@ -1,4 +1,4 @@
-using System;
+using Els.Game.Character;
 using Els.Sim;
 using Godot;
 using static Els.Game.View.ViewParts;
@@ -6,7 +6,8 @@ using static Els.Game.View.ViewParts;
 namespace Els.Game.View;
 
 /// <summary>
-/// 仮キャラの描画。Simの前回・現在状態を補間して表示するだけで、ゲームロジックには影響しない。
+/// プレイヤーキャラの描画。Simの前回・現在状態を補間して表示するだけで、ゲームロジックには影響しない。
+/// 体は <see cref="ChibiRig3D"/> が組み立て、ここでは姿勢・大剣・演出を決める。
 /// </summary>
 [GlobalClass]
 public partial class FighterView3D : Node3D
@@ -19,49 +20,66 @@ public partial class FighterView3D : Node3D
     private const float FlipDuration = 0.28f;
 
     /// <summary>宙返りの回転中心の高さ（体の中心）。</summary>
-    private const float FlipPivotY = 0.6f;
+    private const float FlipPivotY = 0.7f;
 
     /// <summary>真横では顔が隠れるため、常にこの角度だけカメラ側へ向ける。</summary>
     private const float TowardCameraDegrees = 28f;
 
-    private const float HeadRadius = 0.285f;
-    private const float HandX = 0.25f;
-    private const float HandY = 0.36f;
-    private const float FootX = 0.1f;
-    private const float FootY = 0.065f;
-    private const float RunSwing = 0.17f;
-    private const float RunFootLift = 0.09f;
+    /// <summary>顔をさらにカメラ側へ向ける、首を振る割合。</summary>
+    private const float HeadTurnRatio = 0.36f;
 
-    /// <summary>大剣を振る円の中心（肩）の高さと、そこから手までの距離。</summary>
-    private const float SwingCenterY = 0.52f;
-    private const float SwingHandRadius = 0.3f;
+    /// <summary>地上で体を傾けるときの回転中心の高さ。腰の近くで傾け、足は床に残して膝で踏ん張らせる。</summary>
+    private const float LeanPivotY = 0.42f;
 
-    /// <summary>大剣のモデル原点から柄の握り位置まで。刃は反対側(-Y)へ伸びる。</summary>
-    private const float SwordGripY = 0.46f;
+    /// <summary>倒れている間、頭や背中が床に埋まらないよう体を持ち上げる高さ。</summary>
+    private const float LyingLift = 0.17f;
 
-    /// <summary>振り切った後、斬撃の弧が消えるまでのティック数。</summary>
-    private const float SlashFadeTicks = 5f;
+    /// <summary>靴の原点からつま先・かかとまでの長さ。足を傾けるときの支点になる。</summary>
+    private const float ToeLength = 0.15f;
+    private const float HeelLength = 0.09f;
+
+    /// <summary>大剣を振る円の中心（胸元）の高さと、そこから手までの距離。肘が曲がる余裕を残す。</summary>
+    private const float SwingCenterY = 0.7f;
+    private const float SwingHandRadius = 0.24f;
+
+    /// <summary>大剣を大きく描く技でも、柄はこの倍率までに抑え、握る腕と手を隠さない。</summary>
+    private const float MaxHiltScale = 1.1f;
+
+    /// <summary>大剣を振る面を体の右へずらす距離。頭上を通る間は、大きな頭と帽子を避けてさらに外へ逃がす。</summary>
+    private const float SwingSideOffset = 0.05f;
+    private const float OverheadSideOffset = 0.24f;
 
     /// <summary>技が終わってから大剣を背中へ戻すまでの秒数。</summary>
     private const float SheatheDelay = 0.22f;
 
-    private static readonly Color BodyColor = new("3f7fe0");
+    /// <summary>着地で腰が沈む深さ(m)と、沈んで戻る速さ。急降下着地ほど深く、ゆっくり立ち上がる。</summary>
+    private const float LandingCrouch = 0.15f;
+    private const float FastLandingCrouch = 0.27f;
+    private const float CrouchRate = 15f;
+    private const float FastCrouchRate = 10f;
+
     private static readonly Color FastFallColor = new("ff5a3c");
+    private static readonly Color HitColor = new("ff2a1a");
+    private static readonly Color SuperArmorColor = new("ff2a18");
+    private static readonly Color InvincibleColor = new("fff0c4");
 
-    /// <summary>背負っているときの姿勢。刃の面を真横へ向けて柄を後ろへ倒し、左右どちらを向いても同じシルエットで見せる。</summary>
+    /// <summary>背負っているときの姿勢。大きな帽子に当たらないよう、刃の面を真横へ向けて柄を後ろへ倒す。左右どちらを向いても同じシルエットで見える。</summary>
     private static readonly Transform3D SheathedSword = new(
-        Basis.FromEuler(new Vector3(0f, Mathf.Pi * 0.5f, Mathf.DegToRad(24f))), new Vector3(0f, 0.55f, 0.42f));
+        Basis.FromEuler(new Vector3(0f, Mathf.Pi * 0.5f, Mathf.DegToRad(24f))).Scaled(Vector3.One * 1.1f), new Vector3(0f, 0.66f, 0.48f));
 
-    private readonly StandardMaterial3D _bodyMaterial = new() { AlbedoColor = BodyColor, Roughness = 0.5f };
+    /// <summary>倒れている間は、背中の下に平たく敷く。</summary>
+    private static readonly Transform3D LyingSword = new(Basis.FromScale(Vector3.One * 1.1f), new Vector3(0f, 0.55f, 0.13f));
 
     private Node3D _pose = null!;
-    private Node3D _head = null!;
-    private MeshInstance3D _leftHand = null!;
-    private MeshInstance3D _rightHand = null!;
-    private MeshInstance3D _leftFoot = null!;
-    private MeshInstance3D _rightFoot = null!;
+    private ChibiRig3D _rig = null!;
     private Node3D _sword = null!;
+    private MeshInstance3D _swordHilt = null!;
+    private MeshInstance3D _swordBlade = null!;
     private SlashArc3D _slash = null!;
+
+    /// <summary>2連斬りの2段目の間、1段目の軌跡を残して十字に見せる弧。</summary>
+    private SlashArc3D _afterSlash = null!;
+    private Aura3D _aura = null!;
     private DropShadow3D _shadow = null!;
     private CombatBoxView3D _boxes = null!;
 
@@ -70,8 +88,20 @@ public partial class FighterView3D : Node3D
     private float _stretch = 1f;
     private float _impact;
     private float _heat;
-    private float _runPhase;
-    private float _airPose;
+    private float _flash;
+
+    /// <summary>走りの1周期（左右2歩）の進み具合（0〜1）と、走り・ダッシュの姿勢の混ぜ具合。</summary>
+    private float _runCycle;
+    private float _runWeight;
+    private float _dashWeight;
+
+    /// <summary>走り以外の姿勢。状態ごとの姿勢へ滑らかに近づける。</summary>
+    private BodyPose _body = BodyPose.Idle;
+
+    /// <summary>着地の衝撃で腰が沈む深さ(m)と、その速さ・戻りの速さ。</summary>
+    private float _crouch;
+    private float _crouchSpeed;
+    private float _crouchRate = CrouchRate;
 
     /// <summary>宙返りの残り秒数。0 なら回転していない。</summary>
     private float _flipRemaining;
@@ -93,18 +123,35 @@ public partial class FighterView3D : Node3D
         set => _boxes.Visible = value;
     }
 
+    /// <summary>今の見た目。変更は <see cref="ApplyAppearance"/> で行う。</summary>
+    public ChibiAppearance Appearance => _rig.Appearance;
+
     public override void _Ready()
     {
         _pose = new Node3D { Name = "Pose" };
         AddChild(_pose);
-        BuildBody(_pose);
+        _rig = new ChibiRig3D { Name = "Rig" };
+        _pose.AddChild(_rig);
+        _sword = new Node3D { Name = "GreatSword" };
+        _pose.AddChild(_sword);
+        var steel = LowPolyShader.CreateMaterial();
+        _swordHilt = AddMesh(_sword, "Hilt", ChibiBodyMeshes.BuildSwordHilt(), steel, Vector3.Zero);
+        _swordBlade = AddMesh(_sword, "Blade", ChibiBodyMeshes.BuildSwordBlade(), steel, Vector3.Zero);
+        SetSwordScale(1f);
         _slash = new SlashArc3D { Name = "SlashArc", Position = Vector3.Up * SwingCenterY };
         _pose.AddChild(_slash);
+        _afterSlash = new SlashArc3D { Name = "AfterSlashArc", Position = _slash.Position };
+        _pose.AddChild(_afterSlash);
+        _aura = new Aura3D { Name = "Aura" };
+        AddChild(_aura);
         _shadow = new DropShadow3D { Name = "DropShadow" };
         AddChild(_shadow);
         _boxes = new CombatBoxView3D { Name = "CombatBoxes", Visible = false };
         AddChild(_boxes);
     }
+
+    /// <summary>着せ替える。動作の途中でも、姿勢を保ったまま見た目だけが変わる。</summary>
+    public void ApplyAppearance(ChibiAppearance appearance) => _rig.ApplyAppearance(appearance);
 
     /// <summary>位置リセット時など、補間せずに見た目を初期化する。</summary>
     public void Snap(in FighterState state)
@@ -114,15 +161,26 @@ public partial class FighterView3D : Node3D
         _stretch = 1f;
         _impact = 0f;
         _heat = 0f;
-        _runPhase = 0f;
-        _airPose = 0f;
+        _flash = 0f;
+        _runCycle = 0f;
+        _runWeight = 0f;
+        _dashWeight = 0f;
+        _body = BodyPose.Idle;
+        _crouch = 0f;
+        _crouchSpeed = 0f;
         _flipRemaining = 0f;
         _drawnRemaining = 0f;
+        _rig.Snap();
     }
 
     /// <summary>Simの1ティックで起きた出来事を演出に反映する。</summary>
     public void OnEvents(FighterEvents events)
     {
+        if ((events & (FighterEvents.HitReceived | FighterEvents.SuperArmorAbsorbed)) != 0)
+        {
+            _flash = 1f;
+        }
+
         // 着地と同時に跳び直しても、宙返りは必ず打ち切る。技を出したとき・被弾したときも同じ。
         if ((events & (FighterEvents.Landed | FighterEvents.AttackStarted | FighterEvents.HitReceived)) != 0)
         {
@@ -130,29 +188,44 @@ public partial class FighterView3D : Node3D
         }
 
         // 同じティックに重なったときは、三角飛び > ジャンプ > 着地 > ダッシュ の順に優先する。
+        if ((events & FighterEvents.Landed) != 0)
+        {
+            // 着地した瞬間に足を床へ着け、腰の沈み込みを膝で受け止めさせる。
+            _body = BodyPose.Lerp(_body, BodyPose.Idle, 0.65f);
+        }
+
         if ((events & FighterEvents.ReverseJumped) != 0)
         {
-            _impact = 0.28f;
+            _impact = 0.18f;
             _flipRemaining = FlipDuration;
         }
         else if ((events & FighterEvents.Jumped) != 0)
         {
-            _impact = 0.22f;
+            _impact = 0.15f;
         }
         else if ((events & FighterEvents.FastFallLanded) != 0)
         {
             // 急降下中の縦伸びが残っていると潰れが打ち消されるので、伸びごと潰れた形へ切り替える。
-            _stretch = 0.82f;
-            _impact = -0.52f;
+            _stretch = 0.96f;
+            _impact = -0.14f;
+            StartCrouch(FastLandingCrouch, FastCrouchRate);
         }
         else if ((events & FighterEvents.Landed) != 0)
         {
-            _impact = -0.32f;
+            _impact = -0.1f;
+            StartCrouch(LandingCrouch, CrouchRate);
         }
         else if ((events & FighterEvents.DashStarted) != 0)
         {
-            _impact = 0.12f;
+            _impact = 0.06f;
         }
+    }
+
+    /// <summary>腰を沈ませ始める。膝が最も深く曲がったとき、ちょうど <paramref name="depth"/> だけ下がる。</summary>
+    private void StartCrouch(float depth, float rate)
+    {
+        _crouchRate = rate;
+        _crouchSpeed = (depth - (_crouch * 0.5f)) * Mathf.E * rate;
     }
 
     public void Render(in FighterState previous, in FighterState current, float alpha, Stage3D stage, FighterSpec spec, float delta)
@@ -162,29 +235,40 @@ public partial class FighterView3D : Node3D
 
         UpdatePose(current, spec, delta);
         UpdateSwing(previous, current, alpha, spec, delta);
-        _bodyMaterial.AlbedoColor = BodyColor.Lerp(FastFallColor, _heat);
-        _bodyMaterial.EmissionEnabled = _heat > 0.01f;
-        _bodyMaterial.Emission = FastFallColor;
-        _bodyMaterial.EmissionEnergyMultiplier = _heat * 0.8f;
+        UpdateGlow(current, delta);
 
         // 常に +s 向きを基準に置き、振り向きはカメラ側を通るヨー回転で表す。
         Transform = stage.SampleTransform(s, y, 1);
         var scaleY = Mathf.Max(_stretch + _impact, 0.3f);
         var scaleXZ = 1f / Mathf.Sqrt(scaleY);
-        var bob = current.Grounded ? Mathf.Abs(Mathf.Sin(_runPhase)) * 0.05f : 0f;
         var upright = new Basis(Vector3.Up, _yaw) * new Basis(Vector3.Right, _lean);
         var rotation = upright * new Basis(Vector3.Right, GetFlipAngle());
 
         // 原点は足元なので、宙返り中は体の中心が動かないように位置をずらす。
         var pivot = Vector3.Up * (FlipPivotY * scaleY);
-        var origin = (Vector3.Up * bob) + (upright * pivot) - (rotation * pivot)
+        var leanPivot = Vector3.Up * (LeanPivotY * _body.Plant * scaleY);
+        var origin = leanPivot - (upright * leanPivot) + (upright * pivot) - (rotation * pivot)
+            + (Vector3.Up * (LyingLift * _body.Lying))
             + GetHitstopShake(current, current.IsReacting ? 0.07f : 0.015f);
         _pose.Transform = new Transform3D(rotation.ScaledLocal(new Vector3(scaleXZ, scaleY, scaleXZ)), origin);
 
-        UpdateLimbs();
-        UpdateSword();
+        UpdateRig(delta);
+        _rig.UpdateExpression(current.ActiveMove != MoveId.None, current.IsReacting, delta);
         _shadow.Update(stage, s, y);
         _boxes.Update(current, spec);
+    }
+
+    /// <summary>急降下・被弾・スーパーアーマーを体の発光で、スーパーアーマーと無敵をオーラで示す。</summary>
+    private void UpdateGlow(in FighterState state, float delta)
+    {
+        _flash = Mathf.Lerp(_flash, 0f, Damp(12f, delta));
+        var superArmor = state.IsSuperArmor;
+        var glow = superArmor ? Mathf.Max(_heat, 0.55f) : _heat;
+        _rig.SetGlow(superArmor ? SuperArmorColor : FastFallColor, glow, HitColor, _flash);
+
+        // 倒れている間の無敵は姿勢で分かるので、動ける間の無敵だけを光らせる。
+        var invincible = state.IsInvincible && !state.IsReacting;
+        _aura.Render(superArmor ? SuperArmorColor : InvincibleColor, superArmor ? 1f : invincible ? 0.4f : 0f, delta);
     }
 
     /// <summary>進行方向への前宙の角度。勢いよく回り始め、ちょうど1周して 0 に戻る。</summary>
@@ -200,18 +284,18 @@ public partial class FighterView3D : Node3D
         var (leanDegrees, stretch) = state.Locomotion switch
         {
             FighterLocomotionState.Walk => (-5f, 1f),
-            FighterLocomotionState.Dash => (-24f, 0.96f),
-            FighterLocomotionState.Jump => (-3f, 1.1f),
-            FighterLocomotionState.DashJump => (-18f, 1.1f),
-            FighterLocomotionState.AirDash => (-22f, 1.04f),
+            FighterLocomotionState.Dash => (-22f, 0.98f),
+            FighterLocomotionState.Jump => (-3f, 1.06f),
+            FighterLocomotionState.DashJump => (-18f, 1.06f),
+            FighterLocomotionState.AirDash => (-26f, 1.02f),
             FighterLocomotionState.Fall => (state.DashMomentum ? -10f : 0f, 1.03f),
-            FighterLocomotionState.FastFall => (state.DashMomentum ? -8f : 0f, 1.28f),
-            FighterLocomotionState.Landing => (-4f, 0.88f),
-            FighterLocomotionState.Attack when diving => (0f, 1.22f), // 傾きは UpdateSwing が決める。
+            FighterLocomotionState.FastFall => (state.DashMomentum ? -8f : 0f, 1.14f),
+            FighterLocomotionState.Landing => (-4f, 0.97f),
+            FighterLocomotionState.Attack when diving => (0f, 1.12f), // 傾きは UpdateSwing が決める。
             FighterLocomotionState.Hitstun => (22f, 0.96f),
             FighterLocomotionState.Launch => (55f, 1f),
             FighterLocomotionState.Down => (88f, 1f),
-            FighterLocomotionState.Wakeup => (30f, 0.92f),
+            FighterLocomotionState.Wakeup => (-12f, 0.96f),
             _ => (0f, 1f),
         };
 
@@ -224,11 +308,29 @@ public partial class FighterView3D : Node3D
 
         _flipRemaining = Mathf.Max(_flipRemaining - delta, 0f);
 
-        var running = state.Locomotion is FighterLocomotionState.Walk or FighterLocomotionState.Dash;
-        _runPhase = running && state.VelS != 0f
-            ? Mathf.PosMod(_runPhase + (Mathf.Abs(state.VelS) * 2.2f * delta), Mathf.Tau)
-            : 0f;
-        _airPose = Mathf.Lerp(_airPose, state.Grounded ? 0f : 1f, pose);
+        UpdateRun(state, delta);
+        _body = BodyPose.Lerp(_body, BodyPose.Get(state), pose);
+
+        // 臨界減衰のばね。フレームレートによらず同じ深さまで沈んで戻る。
+        var decay = Mathf.Exp(-_crouchRate * delta);
+        var push = (_crouchSpeed + (_crouchRate * _crouch)) * delta;
+        _crouchSpeed = (_crouchSpeed - (_crouchRate * push)) * decay;
+        _crouch = (_crouch + push) * decay;
+    }
+
+    private void UpdateRun(in FighterState state, float delta)
+    {
+        var running = state.Locomotion is FighterLocomotionState.Walk or FighterLocomotionState.Dash && state.VelS != 0f;
+        if (running)
+        {
+            // 立ち止まった状態からは、片足がちょうど振り出される位置から始める。
+            _runCycle = _runWeight < 0.02f ? 0.75f : Mathf.PosMod(_runCycle + (Mathf.Abs(state.VelS) * 0.35f * delta), 1f);
+            _dashWeight = Mathf.Lerp(_dashWeight, state.Locomotion == FighterLocomotionState.Dash ? 1f : 0f, _runWeight < 0.02f ? 1f : Damp(PoseSharpness, delta));
+        }
+
+        // 跳んだとき・技を出したときは走りの脚をすぐ消し、立ち止まるときは一歩ぶん余韻を残す。
+        var sharpness = running ? 24f : state.Locomotion == FighterLocomotionState.Idle ? 14f : 30f;
+        _runWeight = Mathf.Lerp(_runWeight, running ? 1f : 0f, Damp(sharpness, delta));
     }
 
     /// <summary>技の経過ティックから、大剣の角度・体の傾き・斬撃の弧を決める。</summary>
@@ -239,6 +341,7 @@ public partial class FighterView3D : Node3D
             // 構えの途中で技が打ち切られたら（台への着地・段差からの落下など）、後ろへ引いた刃を残さずすぐ背負う。
             _drawnRemaining = _windingUp ? 0f : Mathf.Max(_drawnRemaining - delta, 0f);
             _slash.Visible = false;
+            _afterSlash.Visible = false;
             return;
         }
 
@@ -246,172 +349,168 @@ public partial class FighterView3D : Node3D
         var sameAttack = previous.AttackInstanceId == current.AttackInstanceId;
         var time = Mathf.Lerp(sameAttack ? previous.MoveTick : 0f, current.MoveTick, alpha);
 
-        _swing = SwingPose.Get(current.ActiveMove);
-        var progress = _swing.GetProgress(move, time);
+        // 1段目の判定が消えたら、2段目の構えへ移る。
+        var secondSwing = move.SecondHitbox is not null && time > move.Hitbox.EndTick;
+        var hitbox = secondSwing ? move.SecondHitbox!.Value : move.Hitbox;
+        _swing = SwingPose.Get(current.ActiveMove, secondSwing ? 1 : 0);
+        var progress = _swing.GetProgress(hitbox, time, secondSwing ? move.Hitbox.EndTick : 0f);
         _swordAngle = _swing.GetAngle(progress);
         _drawnRemaining = SheatheDelay;
         _windingUp = progress < 0f;
         _lean = _swing.GetLean(progress);
 
-        // 刃先と弧の届く距離を、攻撃判定の先端に合わせる。X系はさらに大きく描いて重さを見せる。
-        var reach = move.Hitbox.OffsetS + (move.Hitbox.Width * 0.5f);
-        _swordScale = Mathf.Clamp(reach - SwingHandRadius, 1f, 1.5f) * _swing.SwordScale;
+        // 刃先と弧の届く距離を、攻撃判定の先端に合わせる。X系とスキルはさらに大きく描いて重さを見せる。
+        _swordScale = Mathf.Clamp(SwingPose.GetReach(hitbox) - SwingHandRadius, 1f, 1.5f) * _swing.SwordScale;
+        _swing.DrawArc(_slash, hitbox, time, progress, hitbox.IsActiveAt(current.MoveTick));
 
-        // 振り切った後の弧は消えていくが、判定が続いている間は刃に沿って残し、まだ当たることを示す。
-        var fade = 1f - Mathf.Clamp((time - _swing.GetSwingEnd(move)) / SlashFadeTicks, 0f, 1f);
-        if (move.Hitbox.IsActiveAt(current.MoveTick))
+        var showsCross = secondSwing && current.MoveTick <= hitbox.EndTick;
+        _afterSlash.Visible = showsCross;
+        if (showsCross)
         {
-            fade = Mathf.Max(fade, _swing.HeldArc);
+            SwingPose.Get(current.ActiveMove).DrawArc(_afterSlash, move.Hitbox, time, 1f, hitActive: true);
         }
-
-        var from = Mathf.DegToRad(_swing.From);
-        var span = Mathf.Min(Mathf.Abs(_swordAngle - from), _swing.ArcSpan) * fade;
-        _slash.Basis = new Basis(Vector3.Forward, Mathf.DegToRad(_swing.RollDegrees));
-        _slash.Draw(
-            _swordAngle,
-            _swordAngle + (Mathf.Sign(from - _swordAngle) * span),
-            reach * _swing.ArcInner,
-            reach,
-            _swing.Color,
-            progress >= 0f ? fade : 0f);
     }
 
-    /// <summary>大剣を、振っている間は手元に、それ以外は背中に置く。</summary>
-    private void UpdateSword()
+    /// <summary>手足・頭の姿勢を決めてリグへ渡す。大剣は、振っている間は手元に、それ以外は背中に置く。</summary>
+    private void UpdateRig(float delta)
     {
+        var pose = GetLocomotionPose();
+        if (_drawnRemaining > 0f)
+        {
+            var overhead = Mathf.Max(Mathf.Sin(_swordAngle), 0f);
+            var center = new Vector3(SwingSideOffset + (OverheadSideOffset * overhead), SwingCenterY, 0f);
+            _sword.Transform = GetSwungWeapon(
+                _swordAngle, _swing.RollDegrees, center, SwingHandRadius, ChibiBodyMeshes.SwordGripY, _swordScale, out var hand, out var blade);
+
+            SetSwordScale(_swordScale);
+
+            // 両手で柄を握る。上半身は、手のある側へひねる。足の踏ん張りは BodyPose が決める。
+            pose = pose with
+            {
+                RightHand = hand + (blade * 0.05f),
+                LeftHand = hand - (blade * 0.06f),
+                Gripping = true,
+                TorsoTwist = Mathf.Clamp(-hand.Z, -0.25f, 0.25f) * 1.2f,
+            };
+        }
+
+        _rig.ApplyPose(pose, delta);
         if (_drawnRemaining <= 0f)
         {
-            _sword.Transform = SheathedSword;
-            return;
+            SetSwordScale(1f);
+            _sword.Transform = _rig.TorsoMotion * SheathedSword.InterpolateWith(LyingSword, _body.Lying);
         }
-
-        var plane = new Basis(Vector3.Forward, Mathf.DegToRad(_swing.RollDegrees));
-        var blade = plane * new Vector3(0f, Mathf.Sin(_swordAngle), -Mathf.Cos(_swordAngle));
-        var edge = plane * new Vector3(0f, Mathf.Cos(_swordAngle), Mathf.Sin(_swordAngle));
-        var hand = (Vector3.Up * SwingCenterY) + (blade * SwingHandRadius);
-        var basis = new Basis(edge, -blade, edge.Cross(-blade));
-        _sword.Transform = new Transform3D(basis.Scaled(Vector3.One * _swordScale), hand + (blade * (SwordGripY * _swordScale)));
-
-        // 両手で柄を握り、足を前後に開いて踏ん張る。
-        _rightHand.Position = hand + (blade * 0.05f);
-        _leftHand.Position = hand - (blade * 0.09f);
-        _leftFoot.Position += Vector3.Forward * 0.13f;
-        _rightFoot.Position += Vector3.Back * 0.13f;
     }
 
-    /// <summary>走行中は手足を互い違いに振り、空中では手を上げて足を後ろへ流す。</summary>
-    private void UpdateLimbs()
+    /// <summary>大剣全体の倍率に対して、柄だけを握れる太さに抑える。余った長さは刃が受け持ち、切っ先の位置は変えない。</summary>
+    private void SetSwordScale(float scale)
     {
-        var swing = Mathf.Sin(_runPhase);
-        var lift = Mathf.Cos(_runPhase);
-
-        // 前(-Z)へ振り出している側の足だけを持ち上げる。
-        _leftFoot.Position = GetFootPosition(-1, swing, lift);
-        _rightFoot.Position = GetFootPosition(1, -swing, -lift);
-        _leftHand.Position = GetHandPosition(-1, -swing);
-        _rightHand.Position = GetHandPosition(1, swing);
-
-        // 体が前傾しても顔は進行方向を向かせる。
-        _head.Rotation = new Vector3(-_lean * 0.75f, 0f, 0f);
+        const float GripToGuard = ChibiBodyMeshes.SwordGripY - ChibiBodyMeshes.SwordGuardY;
+        const float GuardToTip = ChibiBodyMeshes.SwordGuardY - ChibiBodyMeshes.SwordTipY;
+        var hilt = Mathf.Min(MaxHiltScale / scale, 1f);
+        var guard = ChibiBodyMeshes.SwordGripY - (GripToGuard * hilt);
+        _swordHilt.Transform = new Transform3D(Basis.FromScale(Vector3.One * hilt), Vector3.Up * ChibiBodyMeshes.SwordGripY);
+        _swordBlade.Transform = new Transform3D(
+            Basis.FromScale(Vector3.One * ((guard - ChibiBodyMeshes.SwordTipY) / GuardToTip)), Vector3.Up * guard);
     }
 
-    private Vector3 GetFootPosition(int side, float swing, float lift)
+    /// <summary>状態ごとの姿勢に走りの動きと着地の沈み込みを重ね、床に着けた足をリグの座標へ直す。</summary>
+    private ChibiPose GetLocomotionPose()
     {
-        var raise = _runPhase == 0f ? 0f : Mathf.Max(lift, 0f) * RunFootLift;
-        return new Vector3(side * FootX, FootY + raise + (_airPose * 0.03f), (-swing * RunSwing) + (_airPose * 0.08f));
+        var run = GetRunPose();
+        var body = BodyPose.Lerp(_body, run, _runWeight);
+
+        // 着地では、腰を真下へ落として膝で受け止め、上体を前へかがめて両手を広げる。
+        var crouch = _crouch * _body.Plant;
+        var hip = body.Hip + new Vector3(0f, -crouch, crouch * 0.25f);
+        var arms = crouch * new Vector3(0.35f, 0.25f, -0.2f);
+        var spread = crouch * 0.18f;
+
+        return new ChibiPose(
+            Hip: hip,
+            TorsoPitch: body.TorsoPitch - (crouch * 1.5f),
+            TorsoTwist: _runWeight * Mathf.Cos(_runCycle * Mathf.Tau) * Mathf.Lerp(0.14f, 0.3f, _dashWeight),
+            LeftHand: body.LeftHand + hip + (arms with { X = -arms.X }),
+            RightHand: body.RightHand + hip + arms,
+            Gripping: false,
+            LeftFoot: ToRig(body.LeftFoot + (Vector3.Left * spread), body.LeftFootPitch, body.Plant),
+            RightFoot: ToRig(body.RightFoot + (Vector3.Right * spread), body.RightFootPitch, body.Plant),
+            LeftFootPitch: body.LeftFootPitch - (_lean * body.Plant),
+            RightFootPitch: body.RightFootPitch - (_lean * body.Plant),
+
+            // 体が前傾しても顔は進行方向を向かせ、さらに首を振ってカメラへ顔を見せる。
+            HeadPitch: -_lean * 0.75f,
+            HeadYaw: Mathf.AngleDifference(_yaw, -Mathf.Pi * 0.5f) * HeadTurnRatio);
     }
 
-    private Vector3 GetHandPosition(int side, float swing) =>
-        new(side * (HandX + (_airPose * 0.04f)), HandY + (_airPose * 0.12f), -swing * RunSwing);
-
-    /// <summary>全高約1.2m・2頭身の仮モデル。-Z が正面、原点が足元。</summary>
-    private void BuildBody(Node3D parent)
+    /// <summary>
+    /// 足の位置をリグの座標にする。<paramref name="plant"/> が 1 なら、体の傾きや潰れによらず床の上に残す。
+    /// </summary>
+    private Vector3 ToRig(Vector3 foot, float pitch, float plant)
     {
-        var skin = CreateMaterial("ffdcc2");
-        var trim = CreateMaterial("fff6e0");
-        var shoes = CreateMaterial("8a4b32");
-
-        // 丸い胴体に、裾の広がったチュニックを重ねる。
-        AddMesh(parent, "Torso", new CapsuleMesh { Radius = 0.18f, Height = 0.48f }, _bodyMaterial, new Vector3(0f, 0.37f, 0f));
-        AddMesh(parent, "Skirt", new CylinderMesh { TopRadius = 0.16f, BottomRadius = 0.25f, Height = 0.2f }, _bodyMaterial, new Vector3(0f, 0.32f, 0f));
-        AddMesh(parent, "Hem", new CylinderMesh { TopRadius = 0.25f, BottomRadius = 0.26f, Height = 0.04f }, trim, new Vector3(0f, 0.21f, 0f));
-
-        _leftHand = AddEllipsoid(parent, "LeftHand", Vector3.One * 0.14f, skin, new Vector3(-HandX, HandY, 0f));
-        _rightHand = AddEllipsoid(parent, "RightHand", Vector3.One * 0.14f, skin, new Vector3(HandX, HandY, 0f));
-        _leftFoot = AddEllipsoid(parent, "LeftFoot", new Vector3(0.15f, 0.13f, 0.21f), shoes, new Vector3(-FootX, FootY, 0f));
-        _rightFoot = AddEllipsoid(parent, "RightFoot", new Vector3(0.15f, 0.13f, 0.21f), shoes, new Vector3(FootX, FootY, 0f));
-
-        _head = BuildHead(parent, skin);
-        _sword = BuildSword(parent);
+        // つま先立ち・かかと立ちでは、床に着いている端を支点にして足を傾ける。
+        var length = pitch < 0f ? -ToeLength : HeelLength;
+        var tip = new Vector3(0f, 0f, length);
+        var planted = foot + tip - (new Basis(Vector3.Right, pitch) * tip);
+        var onGround = _pose.Transform.AffineInverse() * (new Basis(Vector3.Up, _yaw) * planted);
+        return foot.Lerp(onGround, plant);
     }
 
-    private static Node3D BuildHead(Node3D parent, Material skin)
+    /// <summary>走りの姿勢。接地した足を後ろへ送り、蹴った足はかかとを引き上げてから、膝を高く上げて前へ振り出す。</summary>
+    private BodyPose GetRunPose()
     {
-        var hair = CreateMaterial("ff9f45");
-        var eye = CreateMaterial("3a2a4d");
-        var highlight = new StandardMaterial3D
+        var dash = _dashWeight;
+        var (leftFoot, leftPitch) = GetRunFoot(-1, _runCycle);
+        var (rightFoot, rightPitch) = GetRunFoot(1, Mathf.PosMod(_runCycle + 0.5f, 1f));
+
+        // 腕は反対側の足と揃えて振る。両足が浮く瞬間に腰が最も高くなる。
+        var swing = Mathf.Cos(_runCycle * Mathf.Tau);
+        var bounce = Mathf.Cos((_runCycle - 0.43f) * 2f * Mathf.Tau);
+        return new BodyPose
         {
-            AlbedoColor = Colors.White,
-            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            Hip = new Vector3(0f, Mathf.Lerp(-0.022f, -0.045f, dash) + (bounce * Mathf.Lerp(0.01f, 0.03f, dash)), 0f),
+            LeftHand = GetRunHand(-1, -swing),
+            RightHand = GetRunHand(1, swing),
+            LeftFoot = leftFoot,
+            RightFoot = rightFoot,
+            LeftFootPitch = leftPitch,
+            RightFootPitch = rightPitch,
+            Plant = 1f,
         };
-        var cheek = CreateMaterial("ff9fa8");
-        var ribbon = CreateMaterial("f0435a");
+    }
 
-        var head = new Node3D { Name = "Head", Position = new Vector3(0f, 0.875f, 0f) };
-        parent.AddChild(head);
-        AddEllipsoid(head, "Face", Vector3.One * HeadRadius * 2f, skin, Vector3.Zero);
-
-        // 顔より少し大きい球を後ろ上へずらし、額から上と後頭部だけを髪で覆う。
-        AddEllipsoid(head, "Hair", Vector3.One * 0.6f, hair, new Vector3(0f, 0.045f, 0.035f));
-
-        foreach (var side in (ReadOnlySpan<int>)[-1, 1])
+    /// <param name="cycle">0 で前に着地し、1周して再び着地するまでの進み具合。</param>
+    private (Vector3 Foot, float Pitch) GetRunFoot(int side, float cycle)
+    {
+        var dash = _dashWeight;
+        var front = Mathf.Lerp(-0.14f, -0.2f, dash);
+        var back = Mathf.Lerp(0.15f, 0.23f, dash);
+        var stance = Mathf.Lerp(0.52f, 0.38f, dash);
+        var x = side * Mathf.Lerp(0.1f, 0.094f, dash);
+        if (cycle < stance)
         {
-            var name = side < 0 ? "Left" : "Right";
-            var eyeRoot = AddOnHead(head, $"{name}Eye", side * 23f, -6f, new Vector3(0.085f, 0.135f, 0.04f), eye);
-            AddEllipsoid(eyeRoot, "Highlight", new Vector3(0.034f, 0.044f, 0.02f), highlight, new Vector3(0.014f, 0.03f, -0.018f));
-            AddOnHead(head, $"{name}Cheek", side * 43f, -25f, new Vector3(0.1f, 0.06f, 0.02f), cheek);
-            AddOnHead(head, $"{name}Bang", side * 24f, 32f, new Vector3(0.21f, 0.13f, 0.08f), hair, side * -18f);
-            AddOnHead(head, $"{name}Sidelock", side * 74f, 0f, new Vector3(0.12f, 0.3f, 0.08f), hair);
-
-            // 後頭部の大きなリボン。後ろ姿と進行方向の目印になる。
-            var loop = AddEllipsoid(head, $"{name}Ribbon", new Vector3(0.24f, 0.17f, 0.08f), ribbon, new Vector3(side * 0.12f, 0.27f, 0.17f));
-            loop.RotationDegrees = new Vector3(0f, side * -20f, side * 28f);
+            var t = cycle / stance;
+            return (new Vector3(x, 0f, Mathf.Lerp(front, back, t)), Mathf.Lerp(0.2f, Mathf.Lerp(-0.45f, -0.7f, dash), Mathf.SmoothStep(0f, 1f, t)));
         }
 
-        AddOnHead(head, "Mouth", 0f, -25f, new Vector3(0.05f, 0.022f, 0.015f), CreateMaterial("c8505a"));
-        AddEllipsoid(head, "RibbonKnot", Vector3.One * 0.09f, ribbon, new Vector3(0f, 0.25f, 0.18f));
-
-        // アホ毛。
-        var ahoge = AddEllipsoid(head, "Ahoge", new Vector3(0.05f, 0.2f, 0.07f), hair, new Vector3(0f, 0.39f, -0.06f));
-        ahoge.RotationDegrees = new Vector3(-38f, 0f, 0f);
-        return head;
+        var u = (cycle - stance) / (1f - stance);
+        var height = Mathf.Lerp(0.08f, 0.25f, dash) * Mathf.Sin(Mathf.Pi * Mathf.Pow(u, 0.72f));
+        var z = Mathf.Lerp(back, front, Mathf.SmoothStep(0f, 1f, u)) + (Mathf.Sin(u * Mathf.Pi) * (1f - u) * 0.08f * dash);
+        var kick = Mathf.Lerp(-0.6f, -1.15f, dash);
+        var pitch = u < 0.25f
+            ? Mathf.Lerp(Mathf.Lerp(-0.45f, -0.7f, dash), kick, u / 0.25f)
+            : Mathf.Lerp(kick, 0.2f, Mathf.SmoothStep(0.25f, 1f, u));
+        return (new Vector3(x, height, z), pitch);
     }
 
-    /// <summary>体格に対して大きめの大剣。刃は -Y、柄は +Y。</summary>
-    private static Node3D BuildSword(Node3D parent)
+    /// <summary>肘を曲げたまま振る手。前では胸の高さへ引き上げ、後ろでは肘を引く。</summary>
+    /// <param name="swing">1 で最も前、-1 で最も後ろ。</param>
+    private Vector3 GetRunHand(int side, float swing)
     {
-        var steel = CreateMaterial("dfe7f2", 0.3f);
-        var gold = CreateMaterial("ffcf4a", 0.3f);
-        var sword = new Node3D { Name = "GreatSword", Transform = SheathedSword };
-        parent.AddChild(sword);
-        AddMesh(sword, "Blade", new BoxMesh { Size = new Vector3(0.25f, 0.66f, 0.06f) }, steel, new Vector3(0f, -0.06f, 0f));
-        var tip = AddMesh(sword, "Tip", new PrismMesh { Size = new Vector3(0.25f, 0.15f, 0.06f) }, steel, new Vector3(0f, -0.465f, 0f));
-        tip.RotationDegrees = new Vector3(0f, 0f, 180f);
-        AddMesh(sword, "Guard", new BoxMesh { Size = new Vector3(0.4f, 0.09f, 0.12f) }, gold, new Vector3(0f, 0.31f, 0f));
-        AddMesh(sword, "Grip", new CylinderMesh { TopRadius = 0.035f, BottomRadius = 0.035f, Height = 0.22f }, CreateMaterial("6b4531"), new Vector3(0f, 0.46f, 0f));
-        AddEllipsoid(sword, "Pommel", Vector3.One * 0.1f, gold, new Vector3(0f, 0.59f, 0f));
-        return sword;
-    }
-
-    /// <summary>頭の表面に、面に沿わせてパーツを貼る。角度は正面(-Z)基準で、右と上が正。</summary>
-    private static Node3D AddOnHead(
-        Node3D head, string name, float azimuthDegrees, float elevationDegrees, Vector3 size, Material material, float rollDegrees = 0f)
-    {
-        var basis = new Basis(Vector3.Up, Mathf.DegToRad(-azimuthDegrees))
-            * new Basis(Vector3.Right, Mathf.DegToRad(elevationDegrees));
-        var root = new Node3D { Name = name, Transform = new Transform3D(basis, basis * (Vector3.Forward * HeadRadius)) };
-        head.AddChild(root);
-        AddEllipsoid(root, "Mesh", size, material, Vector3.Zero).RotationDegrees = new Vector3(0f, 0f, rollDegrees);
-        return root;
+        var t = (swing + 1f) * 0.5f;
+        var back = new Vector3(0.18f, 0.61f, 0.06f).Lerp(new Vector3(0.18f, 0.66f, 0.13f), _dashWeight);
+        var front = new Vector3(0.15f, 0.67f, -0.17f).Lerp(new Vector3(0.13f, 0.75f, -0.2f), _dashWeight);
+        var hand = back.Lerp(front, t) + new Vector3(Mathf.Sin(t * Mathf.Pi) * 0.02f, Mathf.Sin(t * Mathf.Pi) * -0.02f, 0f);
+        return hand with { X = hand.X * side };
     }
 }

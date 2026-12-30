@@ -64,6 +64,31 @@ internal static class SoundRecipes
             .Noise(1f, 1500f, 5200f, 1.3f, 0.09f, 0.055f)
             .Tone(0.22f, 420f, 840f, 0.18f, 0.06f, 0.06f),
 
+        // --- スキル ---
+        // キュイィン…: 時間が止まる鋭い響きに、吸い込まれるような風と低いうなりを重ねる。
+        SoundId.SkillFreeze => new SoundSynth(0.75f, 51)
+            .Metal(0.5f, 1480f, 0.24f)
+            .Tone(0.5f, 520f, 1560f, 0.2f, 0.05f, 0.14f)
+            .Noise(0.6f, 900f, 6800f, 1.5f, 0.16f, 0.07f)
+            .Tone(0.7f, 130f, 48f, 0.3f, 0.004f, 0.2f),
+
+        // ズドォォン: 重い爆発の後に、斬り裂く風と地響きを長く残す。
+        SoundId.SkillBurst => new SoundSynth(0.95f, 52)
+            .Tone(1f, 170f, 32f, 0.2f, 0.001f, 0.24f)
+            .Noise(1f, 5200f, 500f, 0.7f, 0.001f, 0.06f)
+            .Noise(0.8f, 1100f, 90f, 0.8f, 0.012f, 0.22f)
+            .Noise(0.35f, 7600f, 1700f, 1.1f, 0.03f, 0.11f, start: 0.02f)
+            .Metal(0.12f, 1650f, 0.16f)
+            .Drive(2.6f),
+
+        // ガキィン
+        SoundId.SuperArmorHit => new SoundSynth(0.42f, 53)
+            .Metal(1f, 1180f, 0.13f)
+            .Metal(0.5f, 2630f, 0.06f)
+            .Tone(0.6f, 240f, 110f, 0.04f, 0.001f, 0.05f)
+            .Noise(0.6f, 6400f, 2600f, 0.9f, 0.0008f, 0.012f)
+            .Drive(1.7f),
+
         _ => throw new ArgumentOutOfRangeException(nameof(id), id, null),
     };
 }

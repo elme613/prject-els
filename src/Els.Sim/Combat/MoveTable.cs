@@ -27,6 +27,12 @@ public sealed class MoveTable
                 throw new ArgumentException($"{move.Id} は空中技なので、判定を最後のティック {move.TotalTicks} まで出し続ける必要があります: {box.EndTick}");
             }
 
+            if (move.SecondHitbox is { } second
+                && (second.StartTick <= box.EndTick || second.EndTick < second.StartTick || second.EndTick > move.TotalTicks))
+            {
+                throw new ArgumentException($"{move.Id} の2段目の判定は、1段目が消えた後に出す必要があります: {second.StartTick}..{second.EndTick}");
+            }
+
             _moves[(int)move.Id] = move;
         }
     }
@@ -380,6 +386,139 @@ public sealed class MoveTable
                 OffsetS = 0.85f, OffsetY = 0.35f, Width = 2.05f, Height = 2.2f,
                 Damage = 34, MpGain = 9f, KnockdownValue = 45f,
                 HitstunTicks = 38, HitstopTicks = 9, KnockbackS = 11.0f, LaunchY = 7.5f,
+                ForceKnockdown = true,
+            },
+        },
+
+        // --- スキル（暗転中は当たりが出ないので、暗転のある技は判定の終わりを暗転明けより後に置く） ---
+        new MoveDef
+        {
+            Id = MoveId.SkillRush,
+            Name = "ソニックラッシュ",
+            TotalTicks = 24,
+            IsSkill = true,
+            SuperArmorStartTick = 1,
+            SuperArmorEndTick = 24,
+            StepSpeed = 11f,
+            StepStartTick = 1,
+            StepEndTick = 10,
+            Hitbox = new HitboxDef
+            {
+                StartTick = 5, EndTick = 10,
+                OffsetS = 1.05f, OffsetY = 0.8f, Width = 2.2f, Height = 1.5f,
+                Damage = 35, KnockdownValue = 14f,
+                HitstunTicks = 36, HitstopTicks = 5, KnockbackS = 3.5f,
+            },
+        },
+        new MoveDef
+        {
+            Id = MoveId.SkillRising,
+            Name = "ライジングスラッシュ",
+            TotalTicks = 36,
+            IsSkill = true,
+            InvincibleTicks = 36,
+            SkillFreezeTicks = 18,
+            StepSpeed = 4f,
+            StepStartTick = 8,
+            StepEndTick = 16,
+            Hitbox = new HitboxDef
+            {
+                StartTick = 14, EndTick = 22,
+                OffsetS = 1.3f, OffsetY = 1.6f, Width = 3.4f, Height = 3.2f,
+                Damage = 75, KnockdownValue = 25f,
+                HitstunTicks = 46, HitstopTicks = 8, KnockbackS = 3f, LaunchY = 14.5f,
+            },
+        },
+        new MoveDef
+        {
+            Id = MoveId.SkillMeteor,
+            Name = "メテオブレイク",
+            TotalTicks = 46,
+            IsSkill = true,
+            InvincibleTicks = 46,
+            SkillFreezeTicks = 20,
+
+            // 暗転中に跳び上がって構え、暗転明けに急降下する。判定は着地の衝撃波だけに付く。
+            GroundLeapVelY = 17f,
+            AirOverrideVelS = 1.5f,
+            AirOverrideVelY = 7f,
+            DiveStartTick = 20,
+            DiveVelS = 9f,
+            DiveVelY = -28f,
+            LandingImpactTick = 26,
+            Hitbox = new HitboxDef
+            {
+                StartTick = 26, EndTick = 34,
+                OffsetS = 0.4f, OffsetY = 1.2f, Width = 5.6f, Height = 2.6f,
+                Damage = 95, KnockdownValue = 45f,
+                HitstunTicks = 40, HitstopTicks = 9, KnockbackS = 9.5f, LaunchY = 8f,
+                KnockbackAwayFromAttacker = true,
+                ForceKnockdown = true,
+            },
+        },
+        new MoveDef
+        {
+            Id = MoveId.SkillGrandCross,
+            Name = "グランドクロス",
+            TotalTicks = 68,
+            IsSkill = true,
+            InvincibleTicks = 68,
+            SkillFreezeTicks = 26,
+            StepSpeed = 3f,
+            StepStartTick = 24,
+            StepEndTick = 32,
+
+            // 1段目で手前へ軽く浮かせ、落ちてくる前に2段目で叩き割る。
+            Hitbox = new HitboxDef
+            {
+                StartTick = 30, EndTick = 34,
+                OffsetS = 1.4f, OffsetY = 1.1f, Width = 4f, Height = 2.2f,
+                Damage = 55, KnockdownValue = 20f,
+                HitstunTicks = 40, HitstopTicks = 6, KnockbackS = -1.5f, LaunchY = 5.5f,
+            },
+            SecondHitbox = new HitboxDef
+            {
+                StartTick = 44, EndTick = 50,
+                OffsetS = 1.5f, OffsetY = 1.6f, Width = 4.2f, Height = 3.4f,
+                Damage = 105, KnockdownValue = 50f,
+                HitstunTicks = 40, HitstopTicks = 12, KnockbackS = 11.5f, LaunchY = 9f,
+                ForceKnockdown = true,
+            },
+        },
+
+        // --- 敵専用（見てから避けられるよう、溜めを長く取る） ---
+        new MoveDef
+        {
+            Id = MoveId.EnemySlash,
+            Name = "敵 前斬り",
+            TotalTicks = 32,
+            StepSpeed = 3f,
+            StepStartTick = 8,
+            StepEndTick = 13,
+            Hitbox = new HitboxDef
+            {
+                StartTick = 12, EndTick = 16,
+                OffsetS = 0.95f, OffsetY = 0.75f, Width = 1.8f, Height = 1.3f,
+                Damage = 14, MpGain = 4f, KnockdownValue = 15f,
+                HitstunTicks = 22, HitstopTicks = 4, KnockbackS = 3f,
+            },
+        },
+        new MoveDef
+        {
+            Id = MoveId.EnemyHeavySa,
+            Name = "敵 SA強撃",
+            TotalTicks = 46,
+            SuperArmorStartTick = 1,
+            SuperArmorEndTick = 24,
+            StepSpeed = 5f,
+            StepStartTick = 17,
+            StepEndTick = 23,
+            Hitbox = new HitboxDef
+            {
+                StartTick = 21, EndTick = 26,
+                OffsetS = 1.15f, OffsetY = 0.95f, Width = 2.3f, Height = 1.9f,
+                Damage = 28, MpGain = 6f, KnockdownValue = 45f,
+                HitstunTicks = 34, HitstopTicks = 7, KnockbackS = 8f, LaunchY = 6.5f,
                 ForceKnockdown = true,
             },
         },

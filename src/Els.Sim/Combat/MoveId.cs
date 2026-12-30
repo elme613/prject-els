@@ -27,4 +27,16 @@ public enum MoveId : byte
 
     /// <summary>斜め下へ突っ込む急降下攻撃。</summary>
     DashJumpX2,
+
+    // --- スキル ---
+    SkillRush,
+    SkillRising,
+    SkillMeteor,
+    SkillGrandCross,
+
+    // --- 敵専用 ---
+    EnemySlash,
+
+    /// <summary>溜めの間スーパーアーマーが付く、赤く光る大振り。</summary>
+    EnemyHeavySa,
 }
