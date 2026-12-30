@@ -442,7 +442,7 @@ public static partial class FighterSim
             {
                 // 飛ばしたティックの分だけ無敵も縮め、技が終わった後に残さない。
                 state.VelS = 0f;
-                state.InvincibleTimer -= move.LandingImpactTick - state.MoveTick;
+                state.InvincibleTimer = Math.Max(state.InvincibleTimer - (move.LandingImpactTick - state.MoveTick), 0);
                 SetMoveTick(ref state, move, move.LandingImpactTick);
                 return;
             }

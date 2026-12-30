@@ -22,6 +22,12 @@ public partial class LineCameraRig : Node3D
     private float _shake;
     private float _shakeTime;
 
+    /// <summary>揺れが収まる速さ。重い当たりほどゆっくり収める。</summary>
+    private float _shakeDecay;
+
+    /// <summary>スキルの溜めによる細かい地鳴りの振幅(m)。</summary>
+    private float _rumble;
+
     [Export] public Camera3D? Camera { get; set; }
 
     [Export] public float Distance { get; set; } = 12f;
@@ -48,6 +54,16 @@ public partial class LineCameraRig : Node3D
     /// <summary>揺れの振幅の上限(m)。暗転スキルの長いヒットストップで揺れすぎ、画面を見失うのを防ぐ。</summary>
     [Export] public float MaxShake { get; set; } = 0.45f;
 
+    /// <summary>最も重い当たり（<see cref="HeaviestHitTicks"/>）で、揺れが収まる速さ。長いヒットストップの間、余韻を残す。</summary>
+    [Export] public float HeavyShakeSharpness { get; set; } = 6f;
+
+    /// <summary>スキルを溜め切ったときの地鳴りの振幅(m)。</summary>
+    [Export] public float ChargeRumble { get; set; } = 0.022f;
+
+    /// <summary>通常攻撃で最も重い当たりと、揺れが上限に達する当たりのヒットストップ。</summary>
+    private const int HeavyHitTicks = 10;
+    private const int HeaviestHitTicks = 36;
+
     /// <summary>補間なしで追従対象の正面へ移動する。</summary>
     public void Snap(Stage3D stage, float s, float y)
     {
@@ -55,29 +71,44 @@ public partial class LineCameraRig : Node3D
         _y = y;
         _lookAhead = 0f;
         _shake = 0f;
+        _rumble = 0f;
         _skillZoom = 0f;
         _lateral = stage.SampleFrame(s).Lateral;
         Apply(stage);
     }
 
-    /// <summary>当たりの重さに応じて揺らす。弱攻撃(3F)は約1.5cm、フィニッシュ(8F)は約13cm、暗転スキル(15F以上)は上限の <see cref="MaxShake"/>。</summary>
+    /// <summary>
+    /// 当たりの重さに応じて揺らす。弱攻撃(3F)は約1.5cm、フィニッシュ(8F)は約13cm。
+    /// 暗転スキルは10Fを超えた分だけ緩やかに強くし、<see cref="HeaviestHitTicks"/> で上限の <see cref="MaxShake"/> に達する。
+    /// </summary>
     public void AddHitShake(int hitstopTicks)
     {
-        _shake = Mathf.Max(_shake, Mathf.Min(0.0015f * Mathf.Pow(hitstopTicks, 2.15f), MaxShake) * ShakeScale);
+        var heaviness = Mathf.Clamp((hitstopTicks - HeavyHitTicks) / (float)(HeaviestHitTicks - HeavyHitTicks), 0f, 1f);
+        var normal = Mathf.Min(0.0015f * Mathf.Pow(Mathf.Min(hitstopTicks, HeavyHitTicks), 2.15f), MaxShake);
+        var amplitude = Mathf.Lerp(normal, MaxShake, heaviness) * ShakeScale;
+        if (amplitude < _shake)
+        {
+            return;
+        }
+
+        _shake = amplitude;
+        _shakeDecay = Mathf.Lerp(ShakeSharpness, HeavyShakeSharpness, heaviness);
         _shakeTime = 0f;
     }
 
     /// <param name="speedRatio">進行方向の符号付き速度比（最高速 = ±1）。</param>
-    /// <param name="skillFocus">スキル暗転中か。追従対象へ寄り、明けると滑らかに戻る。</param>
-    public void Follow(Stage3D stage, float s, float y, float speedRatio, bool skillFocus, float delta)
+    /// <param name="skillFocus">スキルの見せ場で追従対象へ寄る強さ（0〜1）。0 になると滑らかに戻る。</param>
+    /// <param name="charge">スキルの溜めの進み具合（0〜1）。溜まるほど細かく揺らす。</param>
+    public void Follow(Stage3D stage, float s, float y, float speedRatio, float skillFocus, float charge, float delta)
     {
         _skillZoom = Mathf.Lerp(
-            _skillZoom, skillFocus ? 1f : 0f, Damp(skillFocus ? SkillZoomInSharpness : SkillZoomOutSharpness, delta));
+            _skillZoom, skillFocus, Damp(skillFocus > _skillZoom ? SkillZoomInSharpness : SkillZoomOutSharpness, delta));
+        _rumble = charge * charge * ChargeRumble * ShakeScale;
         var targetLookAhead = speedRatio * LookAheadDistance;
         _lookAhead = Mathf.Lerp(_lookAhead, targetLookAhead, Damp(LookAheadSharpness, delta));
         _s = Mathf.Lerp(_s, s, Damp(FollowSharpness, delta));
         _y = Mathf.Lerp(_y, y, Damp(VerticalSharpness, delta));
-        _shake = Mathf.Lerp(_shake, 0f, Damp(ShakeSharpness, delta));
+        _shake = Mathf.Lerp(_shake, 0f, Damp(_shakeDecay, delta));
         _shakeTime += delta;
 
         var targetLateral = stage.SampleFrame(_s + _lookAhead).Lateral;
@@ -98,7 +129,7 @@ public partial class LineCameraRig : Node3D
 
         // カメラと注視点を同時にずらし、向きは変えずに画面だけを揺らす。
         var right = Vector3.Up.Cross(_lateral);
-        focus += ((right * Mathf.Sin(_shakeTime * 71f)) + (Vector3.Up * Mathf.Cos(_shakeTime * 89f))) * _shake;
+        focus += ((right * Mathf.Sin(_shakeTime * 71f)) + (Vector3.Up * Mathf.Cos(_shakeTime * 89f))) * Mathf.Max(_shake, _rumble);
 
         // 注視点・法線は Stage3D 基準なので、ワールド座標へ直してから置く。
         var toWorld = stage.GlobalTransform;

@@ -1,0 +1,140 @@
+namespace Els.Sim;
+
+/// <summary>
+/// ボスの操作を決める純粋関数。遠ければ突進で詰め、近ければ薙ぎ払いと衝撃波を織り交ぜる。
+/// HPが半分以下になると怒り、攻撃の間隔が縮んで、突進と衝撃波が増える。
+/// </summary>
+public static class BossAi
+{
+    /// <summary>これより遠ければ接近か突進、近ければ薙ぎ払いか衝撃波を選ぶ水平距離。</summary>
+    public const float CloseRange = 3.2f;
+
+    /// <summary>突進が届く水平距離。</summary>
+    public const float ChargeRange = 6.5f;
+
+    /// <summary>これより遠いときは走って近づく。</summary>
+    private const float DashRange = 8f;
+
+    /// <summary>間合いの中で足を止める水平距離。</summary>
+    private const float StopRange = 1.7f;
+
+    /// <summary>段を移るとき、真上・真下とみなす水平距離。</summary>
+    private const float VerticalAlignRange = 0.8f;
+
+    private const int CooldownTicks = 55;
+    private const int EnragedCooldownTicks = 24;
+
+    /// <summary>被弾や起き上がりの直後に、すぐ殴り返さない猶予。</summary>
+    private const int RecoveryDelayTicks = 14;
+    private const int EnragedRecoveryDelayTicks = 5;
+
+    /// <summary>HPが半分以下になって怒っているか。</summary>
+    public static bool IsEnraged(in FighterState boss, FighterSpec spec) => !boss.IsDefeated && boss.Hp * 2 <= spec.MaxHp;
+
+    public static InputFrame DecideInput(
+        in FighterState self, in FighterState target, FighterSpec spec, in WorldState world, ref BossAiState ai)
+    {
+        if (world.IsSkillFreezing)
+        {
+            return InputFrame.Empty;
+        }
+
+        var enraged = IsEnraged(self, spec);
+        if (self.IsReacting || self.IsDefeated)
+        {
+            ai.DashStep = 0;
+            ai.Retaliating = enraged;
+            ai.AttackCooldown = enraged ? EnragedRecoveryDelayTicks : Math.Max(ai.AttackCooldown, RecoveryDelayTicks);
+            return InputFrame.Empty;
+        }
+
+        if (self.HitstopTimer > 0 || self.Locomotion == FighterLocomotionState.Attack)
+        {
+            return InputFrame.Empty;
+        }
+
+        ai.AttackCooldown = Math.Max(ai.AttackCooldown - 1, 0);
+        if (target.IsDefeated)
+        {
+            ai.DashStep = 0;
+            return InputFrame.Empty;
+        }
+
+        var dx = target.S - self.S;
+        var distance = MathF.Abs(dx);
+        var toward = dx >= 0f ? InputButtons.Right : InputButtons.Left;
+
+        // 跳んでいるだけの相手は、着地を狙って同じ高さにいるものとして扱う。
+        var sameHeight = !target.Grounded || MathF.Abs(target.Y - self.Y) <= EnemyAi.AttackHeight;
+        if (ai.AttackCooldown == 0 && self.Grounded && sameHeight && !target.IsInvincible)
+        {
+            var attack = ChooseAttack(distance, enraged, ref ai);
+            if (attack != InputButtons.None)
+            {
+                ai.AttackCount++;
+                ai.DashStep = 0;
+                ai.Retaliating = false;
+                ai.AttackCooldown = enraged ? EnragedCooldownTicks : CooldownTicks;
+                return new InputFrame(toward | attack);
+            }
+        }
+
+        if (!sameHeight)
+        {
+            return new InputFrame(ReachOtherFloor(self, target, distance, toward));
+        }
+
+        if (distance > StopRange)
+        {
+            return new InputFrame(Approach(self, distance, toward, ref ai));
+        }
+
+        ai.DashStep = 0;
+        var facingTarget = self.Facing == (dx >= 0f ? 1 : -1);
+        return facingTarget ? InputFrame.Empty : new InputFrame(toward);
+    }
+
+    /// <returns>出す攻撃のボタン。まだ近づくなら <see cref="InputButtons.None"/>。</returns>
+    private static InputButtons ChooseAttack(float distance, bool enraged, ref BossAiState ai)
+    {
+        if (distance > CloseRange)
+        {
+            // 怒る前は2回に1回だけ突進し、残りは歩いて間合いを詰める。
+            return distance <= ChargeRange && (enraged || ai.AttackCount % 2 == 0) ? InputButtons.AttackX : InputButtons.None;
+        }
+
+        // 薙ぎ払い2回ごとに衝撃波を1回混ぜ、怒ると交互に出す。
+        var quake = ai.Retaliating || (enraged ? ai.AttackCount % 2 == 1 : ai.AttackCount % 3 == 2);
+        return quake ? InputButtons.Skill1 : InputButtons.AttackZ;
+    }
+
+    /// <summary>歩いて近づき、遠いときはダブルタップを入れて走る。</summary>
+    private static InputButtons Approach(in FighterState self, float distance, InputButtons toward, ref BossAiState ai)
+    {
+        if (ai.DashStep > 0)
+        {
+            // 離す → 押す → 離す → 以降は押し続ける。
+            return ai.DashStep-- == 2 ? toward : InputButtons.None;
+        }
+
+        if (distance > DashRange && self.Grounded && self.Locomotion != FighterLocomotionState.Dash)
+        {
+            ai.DashStep = 2;
+            return InputButtons.None;
+        }
+
+        return toward;
+    }
+
+    /// <summary>別の段にいる相手の真下・真上まで歩き、跳び上がるか足場を降りる。</summary>
+    private static InputButtons ReachOtherFloor(in FighterState self, in FighterState target, float distance, InputButtons toward)
+    {
+        if (distance <= VerticalAlignRange && self.Grounded)
+        {
+            return EnemyAi.ChangeHeight(self, target);
+        }
+
+        // 跳んだ後も真上まで寄せ続け、足場の端の外側から跳んでも乗れるようにする。
+        return distance > VerticalAlignRange * 0.25f ? toward : InputButtons.None;
+    }
+}

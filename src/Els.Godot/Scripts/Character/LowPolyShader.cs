@@ -13,6 +13,9 @@ internal static class LowPolyShader
     private static readonly StringName FlashColor = "flash_color";
     private static readonly StringName FlashAmount = "flash_amount";
     private static readonly StringName FaceTexture = "face_texture";
+    private static readonly StringName PaintScale = "paint_scale";
+    private static readonly StringName OutlineAmount = "outline_amount";
+    private static readonly StringName OutlineWidth = "outline_width";
 
     private const string Code = """
         shader_type spatial;
@@ -21,6 +24,7 @@ internal static class LowPolyShader
         uniform vec3 shadow_tint : source_color = vec3(0.70, 0.64, 0.80);
         uniform vec3 light_tint : source_color = vec3(1.0, 0.93, 0.79);
         uniform float light_strength = 0.60;
+        uniform float paint_scale = 1.0;
         uniform sampler2D face_texture : source_color, hint_default_transparent, filter_linear_mipmap_anisotropic, repeat_disable;
         uniform vec3 heat_color : source_color = vec3(1.0, 0.35, 0.24);
         uniform float heat_amount : hint_range(0.0, 1.0) = 0.0;
@@ -63,11 +67,12 @@ internal static class LowPolyShader
                 base = mix(vec3(dot(base, vec3(0.3, 0.55, 0.15))), base, 0.86);
 
                 // 絵の具の溜まりのような、面をまたぐ淡い塗りムラ。
-                float paint = noise(local_position * 26.0 + 40.0) * 0.6 + noise(local_position * 61.0 + 90.0) * 0.4 - 0.5;
+                float paint = noise(local_position * 26.0 * paint_scale + 40.0) * 0.6
+                    + noise(local_position * 61.0 * paint_scale + 90.0) * 0.4 - 0.5;
                 base *= 1.0 + paint * 0.28;
             }
 
-            // 被弾フラッシュは、急降下・スーパーアーマーの発色より優先する。
+            // 被弾フラッシュは、急降下の発色より優先する。
             vec3 glow_color = mix(heat_color, flash_color, flash_amount);
             float glow = max(heat_amount, flash_amount);
             ALBEDO = mix(base, glow_color, glow * 0.48);
@@ -95,11 +100,54 @@ internal static class LowPolyShader
         }
         """;
 
+    /// <summary>スーパーアーマーの赤い輪郭線。外へ膨らませた面の裏側だけを描く。</summary>
+    private const string OutlineCode = """
+        shader_type spatial;
+        render_mode cull_front, unshaded, shadows_disabled;
+
+        uniform float outline_amount : hint_range(0.0, 1.0) = 0.0;
+        uniform float outline_width = 0.026;
+        uniform vec3 outline_color : source_color = vec3(1.0, 0.14, 0.08);
+
+        void vertex() {
+            if (outline_amount <= 0.01) {
+                // 面を潰して、何も塗らないようにする。
+                VERTEX = vec3(0.0);
+            } else {
+                // 面ごとに分かれた頂点が角で離れないよう、位置ごとにならした法線へ押し出す。
+                vec3 direction = dot(CUSTOM0.xyz, CUSTOM0.xyz) > 0.01 ? normalize(CUSTOM0.xyz) : NORMAL;
+                VERTEX += direction * outline_width * outline_amount;
+            }
+        }
+
+        void fragment() {
+            ALBEDO = outline_color;
+        }
+        """;
+
     private static Shader? _shader;
+    private static Shader? _outlineShader;
 
-    public static ShaderMaterial CreateMaterial() => new() { Shader = _shader ??= new Shader { Code = Code } };
+    /// <param name="paintScale">塗りムラの細かさ。遠くに置く大きな物ほど下げて、ちらつかない大きな筆致にする。</param>
+    public static ShaderMaterial CreateMaterial(float paintScale = 1f)
+    {
+        var material = new ShaderMaterial { Shader = _shader ??= new Shader { Code = Code } };
+        material.SetShaderParameter(PaintScale, paintScale);
+        material.NextPass = new ShaderMaterial { Shader = _outlineShader ??= new Shader { Code = OutlineCode } };
+        return material;
+    }
 
-    /// <param name="heat">急降下・スーパーアーマーの発色の強さ（0〜1）。</param>
+    /// <param name="material"><see cref="CreateMaterial"/> で作ったマテリアル。</param>
+    /// <param name="amount">輪郭線の強さ（0で非表示）。</param>
+    /// <param name="width">輪郭線の太さ(m)。</param>
+    public static void SetOutline(ShaderMaterial material, float amount, float width = 0.026f)
+    {
+        var outline = (ShaderMaterial)material.NextPass;
+        outline.SetShaderParameter(OutlineAmount, amount);
+        outline.SetShaderParameter(OutlineWidth, width);
+    }
+
+    /// <param name="heat">急降下の発色の強さ（0〜1）。</param>
     /// <param name="flash">被弾フラッシュの強さ（0〜1）。</param>
     public static void SetGlow(ShaderMaterial material, Color heatColor, float heat, Color flashColor, float flash)
     {

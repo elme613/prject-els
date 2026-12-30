@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.Linq;
 using Els.Sim;
 using Godot;
@@ -19,7 +18,6 @@ public readonly record struct LineFrame(Vector3 Position, Vector3 Tangent, Vecto
 [GlobalClass]
 public partial class Stage3D : Node3D
 {
-    private const float MeshStep = 0.5f;
     private const float TangentSampleDistance = 0.05f;
 
     private Path3D? _path;
@@ -94,6 +92,13 @@ public partial class Stage3D : Node3D
         return new LineFrame(toStage * curve.SampleBaked(s, cubic: true), tangent, tangent.Cross(Vector3.Up));
     }
 
+    /// <summary>ラインの両端より外側も、端の向きのまままっすぐ延ばして求める。背景の配置に使う。</summary>
+    public LineFrame SampleExtendedFrame(float s)
+    {
+        var frame = SampleFrame(s);
+        return frame with { Position = frame.Position + (frame.Tangent * (s - Mathf.Clamp(s, 0f, Length))) };
+    }
+
     /// <summary>
     /// 論理座標をこのノード基準の3D姿勢に変換する。Godotの慣例どおり -Z が前（facingの向き）、+Y が上。
     /// facing=+1 のとき +X がカメラ側になる。
@@ -160,137 +165,6 @@ public partial class Stage3D : Node3D
         _generated?.QueueFree();
         _generated = new Node3D { Name = "Generated" };
         AddChild(_generated, forceReadableName: false, InternalMode.Back);
-        BuildVisuals(_generated);
+        new StageScenery(this, _generated).Build();
     }
-
-    private void BuildVisuals(Node3D root)
-    {
-        var ground = CreateMaterial(new Color("4b5a6b"));
-        var platform = CreateMaterial(new Color("d59b4a"));
-        var pillar = CreateMaterial(new Color("6d7f99"));
-        var line = CreateMaterial(new Color("a9bccf"));
-        var majorLine = CreateMaterial(new Color("ffe27a"));
-
-        AddStrip(root, "Ground", 0f, Length, Map.GroundY, 0.6f, -LaneHalfWidth * 2f, LaneHalfWidth, ground);
-
-        foreach (var p in Map.Platforms)
-        {
-            AddStrip(root, "Platform", p.SStart, p.SEnd, p.Y, 0.18f, -LaneHalfWidth * 0.7f, LaneHalfWidth * 0.7f, platform);
-        }
-
-        for (var s = 0f; s <= Length; s += 5f)
-        {
-            var isMajor = Mathf.PosMod(s, 10f) < 0.01f;
-            var start = Mathf.Max(s - 0.04f, 0f);
-            AddStrip(
-                root,
-                "DistanceLine",
-                start,
-                Mathf.Min(start + 0.08f, Length),
-                Map.GroundY + 0.012f,
-                0.01f,
-                -LaneHalfWidth,
-                LaneHalfWidth,
-                isMajor ? majorLine : line);
-
-            AddDistanceLabel(root, s);
-        }
-
-        for (var s = 2.5f; s < Length; s += 6f)
-        {
-            var frame = SampleFrame(s);
-            const float height = 7f;
-            root.AddChild(new MeshInstance3D
-            {
-                Name = "Pillar",
-                Mesh = new BoxMesh { Size = new Vector3(0.9f, height, 0.9f), Material = pillar },
-                Transform = new Transform3D(
-                    new Basis(frame.Tangent, Vector3.Up, frame.Lateral),
-                    frame.Position - (frame.Lateral * 5.5f) + (Vector3.Up * ((height * 0.5f) - 0.6f))),
-            });
-        }
-    }
-
-    private void AddDistanceLabel(Node3D root, float s)
-    {
-        var frame = SampleFrame(s);
-        root.AddChild(new Label3D
-        {
-            Name = "DistanceLabel",
-            Text = $"{s:0}m",
-            FontSize = 64,
-            OutlineSize = 16,
-            PixelSize = 0.008f,
-            Transform = new Transform3D(
-                new Basis(frame.Tangent, Vector3.Up, frame.Lateral),
-                frame.Position + (frame.Lateral * (LaneHalfWidth + 0.02f)) + (Vector3.Up * -0.3f)),
-        });
-    }
-
-    /// <summary>ラインに沿って曲がる直方体を作る。上面は厳密に topY、両端は厳密に sStart / sEnd になる。</summary>
-    private void AddStrip(
-        Node3D root,
-        string name,
-        float sStart,
-        float sEnd,
-        float topY,
-        float thickness,
-        float lateralFar,
-        float lateralNear,
-        Material material)
-    {
-        var segments = Mathf.Max(1, Mathf.CeilToInt((sEnd - sStart) / MeshStep));
-        var sections = new List<(Vector3 FarTop, Vector3 NearTop, Vector3 FarBottom, Vector3 NearBottom)>();
-        for (var i = 0; i <= segments; i++)
-        {
-            var frame = SampleFrame(Mathf.Lerp(sStart, sEnd, (float)i / segments));
-            var far = frame.Position + (frame.Lateral * lateralFar);
-            var near = frame.Position + (frame.Lateral * lateralNear);
-            var top = Vector3.Up * topY;
-            var bottom = Vector3.Up * (topY - thickness);
-            sections.Add((far + top, near + top, far + bottom, near + bottom));
-        }
-
-        using var tool = new SurfaceTool();
-        tool.Begin(Mesh.PrimitiveType.Triangles);
-        for (var i = 0; i < segments; i++)
-        {
-            var a = sections[i];
-            var b = sections[i + 1];
-            AddQuad(tool, a.FarTop, b.FarTop, b.NearTop, a.NearTop);
-            AddQuad(tool, a.NearTop, b.NearTop, b.NearBottom, a.NearBottom);
-            AddQuad(tool, a.NearBottom, b.NearBottom, b.FarBottom, a.FarBottom);
-            AddQuad(tool, a.FarBottom, b.FarBottom, b.FarTop, a.FarTop);
-        }
-
-        var first = sections[0];
-        var last = sections[^1];
-        AddQuad(tool, first.FarTop, first.NearTop, first.NearBottom, first.FarBottom);
-        AddQuad(tool, last.NearTop, last.FarTop, last.FarBottom, last.NearBottom);
-
-        root.AddChild(new MeshInstance3D
-        {
-            Name = name,
-            Mesh = tool.Commit(),
-            MaterialOverride = material,
-        });
-    }
-
-    /// <summary>表から見て時計回り（Godotの表面）に並んだ4点から四角形を追加する。</summary>
-    private static void AddQuad(SurfaceTool tool, Vector3 a, Vector3 b, Vector3 c, Vector3 d)
-    {
-        tool.SetNormal((c - a).Cross(b - a).Normalized());
-        tool.AddVertex(a);
-        tool.AddVertex(b);
-        tool.AddVertex(c);
-        tool.AddVertex(a);
-        tool.AddVertex(c);
-        tool.AddVertex(d);
-    }
-
-    private static StandardMaterial3D CreateMaterial(Color color) => new()
-    {
-        AlbedoColor = color,
-        Roughness = 0.85f,
-    };
 }

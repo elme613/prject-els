@@ -143,6 +143,9 @@ public record struct FighterState
     /// <summary>撃破されたか。復帰するまで行動できず、攻撃も当たらない。</summary>
     public readonly bool IsDefeated => Hp <= 0;
 
+    /// <summary>復帰しないファイター（<see cref="FighterSpec.VanishesOnDefeat"/>）が、倒れて消えた後か。まだ出現していない枠もこの状態で表す。</summary>
+    public readonly bool IsVanished => IsDefeated && Locomotion == FighterLocomotionState.Down && DownTimer <= 0;
+
     /// <summary>被弾してものけぞらず、行動を続けられるか。</summary>
     public readonly bool IsSuperArmor => MoveSuperArmor || SuperArmorTimer > 0;
 
@@ -198,6 +201,10 @@ public record struct FighterState
         Grounded = true,
         Locomotion = FighterLocomotionState.Idle,
     };
+
+    /// <summary>まだ出現していない枠を作る。当たりも押し出しも起きない。</summary>
+    public static FighterState CreateVanished(LineMap map, float s, byte team = EnemyTeam) =>
+        CreateGrounded(map, s, -1, team, hp: 0) with { Locomotion = FighterLocomotionState.Down };
 
     /// <summary>性能に応じたHPと初期MPで、本床の上に立った初期状態を作る。</summary>
     public static FighterState CreateGrounded(LineMap map, float s, FighterSpec spec, int facing = 1, byte team = PlayerTeam) =>

@@ -24,9 +24,12 @@ public partial class DropShadow3D : MeshInstance3D
         },
     };
 
+    /// <summary>影の直径。</summary>
+    public float Size { get; init; } = 0.95f;
+
     public override void _Ready()
     {
-        Mesh = new PlaneMesh { Size = new Vector2(0.95f, 0.95f) };
+        Mesh = new PlaneMesh { Size = Vector2.One * Size };
         MaterialOverride = _material;
         CastShadow = ShadowCastingSetting.Off;
     }

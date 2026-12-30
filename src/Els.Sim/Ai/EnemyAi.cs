@@ -93,7 +93,7 @@ public static class EnemyAi
     }
 
     /// <summary>真上・真下の段にいる相手を追って、ジャンプで上るか足場を降りる。</summary>
-    private static InputButtons ChangeHeight(in FighterState self, in FighterState target)
+    internal static InputButtons ChangeHeight(in FighterState self, in FighterState target)
     {
         if (!self.Grounded || !target.Grounded)
         {

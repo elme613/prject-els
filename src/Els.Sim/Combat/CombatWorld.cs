@@ -140,7 +140,7 @@ public static class CombatWorld
         }
     }
 
-    /// <summary>高さの重なる体同士を水平に押し離す。ダウン中・無敵中の相手と、頭上を飛び越える相手はすり抜ける。</summary>
+    /// <summary>高さの重なる体同士を水平に押し離す。ダウン中・無敵中の相手、頭上を飛び越える相手、すり抜ける技の最中はすり抜ける。</summary>
     private static void ResolvePushboxes(Span<FighterState> fighters, ReadOnlySpan<FighterSpec> specs, LineMap map)
     {
         for (var iteration = 0; iteration < PushIterations; iteration++)
@@ -164,7 +164,8 @@ public static class CombatWorld
     /// <returns>重なっていて押し離したら true。</returns>
     private static bool PushApart(ref FighterState a, FighterSpec aSpec, ref FighterState b, FighterSpec bSpec, LineMap map)
     {
-        if (a.IsInvincible || b.IsInvincible || a.Y >= b.Y + bSpec.HurtboxHeight || b.Y >= a.Y + aSpec.HurtboxHeight)
+        if (a.IsInvincible || b.IsInvincible || IsPassingThrough(a, aSpec) || IsPassingThrough(b, bSpec)
+            || a.Y >= b.Y + bSpec.HurtboxHeight || b.Y >= a.Y + aSpec.HurtboxHeight)
         {
             return false;
         }
@@ -184,6 +185,9 @@ public static class CombatWorld
         b.S = bS;
         return true;
     }
+
+    private static bool IsPassingThrough(in FighterState state, FighterSpec spec) =>
+        state.ActiveMove != MoveId.None && spec.Moves[state.ActiveMove].PassThrough;
 
     /// <summary>
     /// 全組み合わせの当たりを調べてからまとめて適用する。相打ちの結果が配列の並び順で変わらないようにするため。

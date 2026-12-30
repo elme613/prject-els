@@ -52,6 +52,13 @@ public partial class FighterView3D : Node3D
     /// <summary>技が終わってから大剣を背中へ戻すまでの秒数。</summary>
     private const float SheatheDelay = 0.22f;
 
+    /// <summary>2段目へ溜め直すとき、振り切った刃を振りかぶりの位置まで運ぶティック数。</summary>
+    private const float RecoverTicks = 8f;
+
+    /// <summary>溜め切ったときに腰を落とす深さ(m)と、力んで刃が震える角度（ラジアン）。</summary>
+    private const float ChargeCrouch = 0.09f;
+    private const float ChargeTremble = 0.025f;
+
     /// <summary>着地で腰が沈む深さ(m)と、沈んで戻る速さ。急降下着地ほど深く、ゆっくり立ち上がる。</summary>
     private const float LandingCrouch = 0.15f;
     private const float FastLandingCrouch = 0.27f;
@@ -80,6 +87,11 @@ public partial class FighterView3D : Node3D
     /// <summary>2連斬りの2段目の間、1段目の軌跡を残して十字に見せる弧。</summary>
     private SlashArc3D _afterSlash = null!;
     private Aura3D _aura = null!;
+    private SkillCharge3D _chargeView = null!;
+
+    /// <summary>溜めと振り抜きの間、刃に重ねて光らせる。</summary>
+    private readonly StandardMaterial3D _bladeGlowMaterial = CreateGlowMaterial();
+    private float _bladeGlow;
     private DropShadow3D _shadow = null!;
     private CombatBoxView3D _boxes = null!;
 
@@ -109,6 +121,7 @@ public partial class FighterView3D : Node3D
     /// <summary>最後に出した技の振り方と、刃の角度（ラジアン）。</summary>
     private SwingPose _swing;
     private float _swordAngle;
+    private float _swordRollDegrees;
     private float _swordScale = 1f;
 
     /// <summary>大剣を手に持っている残り秒数。0 なら背負っている。</summary>
@@ -116,6 +129,9 @@ public partial class FighterView3D : Node3D
 
     /// <summary>まだ振り始めていない（構えている）か。</summary>
     private bool _windingUp;
+
+    /// <summary>スキルの溜めの進み具合（0〜1）。溜めていなければ 0。</summary>
+    public float Charge { get; private set; }
 
     public bool BoxesVisible
     {
@@ -137,6 +153,9 @@ public partial class FighterView3D : Node3D
         var steel = LowPolyShader.CreateMaterial();
         _swordHilt = AddMesh(_sword, "Hilt", ChibiBodyMeshes.BuildSwordHilt(), steel, Vector3.Zero);
         _swordBlade = AddMesh(_sword, "Blade", ChibiBodyMeshes.BuildSwordBlade(), steel, Vector3.Zero);
+        _bladeGlowMaterial.VertexColorUseAsAlbedo = false;
+        _bladeGlowMaterial.Grow = true;
+        _bladeGlowMaterial.GrowAmount = 0.02f;
         SetSwordScale(1f);
         _slash = new SlashArc3D { Name = "SlashArc", Position = Vector3.Up * SwingCenterY };
         _pose.AddChild(_slash);
@@ -144,6 +163,8 @@ public partial class FighterView3D : Node3D
         _pose.AddChild(_afterSlash);
         _aura = new Aura3D { Name = "Aura" };
         AddChild(_aura);
+        _chargeView = new SkillCharge3D { Name = "SkillCharge" };
+        AddChild(_chargeView);
         _shadow = new DropShadow3D { Name = "DropShadow" };
         AddChild(_shadow);
         _boxes = new CombatBoxView3D { Name = "CombatBoxes", Visible = false };
@@ -170,6 +191,9 @@ public partial class FighterView3D : Node3D
         _crouchSpeed = 0f;
         _flipRemaining = 0f;
         _drawnRemaining = 0f;
+        _bladeGlow = 0f;
+        Charge = 0f;
+        _chargeView.Clear();
         _rig.Snap();
     }
 
@@ -236,6 +260,7 @@ public partial class FighterView3D : Node3D
         UpdatePose(current, spec, delta);
         UpdateSwing(previous, current, alpha, spec, delta);
         UpdateGlow(current, delta);
+        UpdateCharge(current, spec, delta);
 
         // 常に +s 向きを基準に置き、振り向きはカメラ側を通るヨー回転で表す。
         Transform = stage.SampleTransform(s, y, 1);
@@ -269,6 +294,24 @@ public partial class FighterView3D : Node3D
         // 倒れている間の無敵は姿勢で分かるので、動ける間の無敵だけを光らせる。
         var invincible = state.IsInvincible && !state.IsReacting;
         _aura.Render(superArmor ? SuperArmorColor : InvincibleColor, superArmor ? 1f : invincible ? 0.4f : 0f, delta);
+    }
+
+    /// <summary>溜めの光と、溜めてから振り切るまでの刃の光を出す。</summary>
+    private void UpdateCharge(in FighterState state, FighterSpec spec, float delta)
+    {
+        _chargeView.Render(_swing.Color, Charge, delta);
+
+        var charged = state.ActiveMove != MoveId.None
+            && spec.Moves[state.ActiveMove] is { SkillFreezeTicks: > 0 } move
+            && state.MoveTick <= (move.SecondHitbox ?? move.Hitbox).EndTick;
+        var target = Charge > 0f ? 0.2f + (0.6f * Charge) : charged ? 0.8f : 0f;
+        _bladeGlow = Mathf.Lerp(_bladeGlow, target, Damp(18f, delta));
+        var glowing = _bladeGlow > 0.02f;
+        _swordBlade.MaterialOverlay = glowing ? _bladeGlowMaterial : null;
+        if (glowing)
+        {
+            _bladeGlowMaterial.AlbedoColor = _swing.Color with { A = _bladeGlow };
+        }
     }
 
     /// <summary>進行方向への前宙の角度。勢いよく回り始め、ちょうど1周して 0 に戻る。</summary>
@@ -342,6 +385,7 @@ public partial class FighterView3D : Node3D
             _drawnRemaining = _windingUp ? 0f : Mathf.Max(_drawnRemaining - delta, 0f);
             _slash.Visible = false;
             _afterSlash.Visible = false;
+            Charge = 0f;
             return;
         }
 
@@ -355,6 +399,18 @@ public partial class FighterView3D : Node3D
         _swing = SwingPose.Get(current.ActiveMove, secondSwing ? 1 : 0);
         var progress = _swing.GetProgress(hitbox, time, secondSwing ? move.Hitbox.EndTick : 0f);
         _swordAngle = _swing.GetAngle(progress);
+        _swordRollDegrees = _swing.RollDegrees;
+        Charge = MoveCue.GetCharge(move, time);
+        if (secondSwing)
+        {
+            // 1段目を振り切った位置から、頭上を通して大上段へ担ぎ直す。
+            var opening = SwingPose.Get(current.ActiveMove);
+            var recover = Mathf.SmoothStep(0f, 1f, Mathf.Clamp((time - move.Hitbox.EndTick) / RecoverTicks, 0f, 1f));
+            _swordAngle = Mathf.Lerp(opening.GetAngle(1f), _swordAngle, recover);
+            _swordRollDegrees = Mathf.Lerp(opening.RollDegrees, _swordRollDegrees, recover);
+        }
+
+        _swordAngle += Mathf.Sin(Time.GetTicksMsec() * 0.09f) * ChargeTremble * Charge;
         _drawnRemaining = SheatheDelay;
         _windingUp = progress < 0f;
         _lean = _swing.GetLean(progress);
@@ -367,7 +423,10 @@ public partial class FighterView3D : Node3D
         _afterSlash.Visible = showsCross;
         if (showsCross)
         {
-            SwingPose.Get(current.ActiveMove).DrawArc(_afterSlash, move.Hitbox, time, 1f, hitActive: true);
+            // 溜めている間は1段目の残光を細く残し、溜まるにつれて再び燃え上がらせる。
+            var opening = SwingPose.Get(current.ActiveMove);
+            var ember = Charge > 0f ? 0.3f + (0.4f * Charge) : opening.HeldArc;
+            (opening with { HeldArc = ember }).DrawArc(_afterSlash, move.Hitbox, time, 1f, hitActive: true);
         }
     }
 
@@ -380,7 +439,7 @@ public partial class FighterView3D : Node3D
             var overhead = Mathf.Max(Mathf.Sin(_swordAngle), 0f);
             var center = new Vector3(SwingSideOffset + (OverheadSideOffset * overhead), SwingCenterY, 0f);
             _sword.Transform = GetSwungWeapon(
-                _swordAngle, _swing.RollDegrees, center, SwingHandRadius, ChibiBodyMeshes.SwordGripY, _swordScale, out var hand, out var blade);
+                _swordAngle, _swordRollDegrees, center, SwingHandRadius, ChibiBodyMeshes.SwordGripY, _swordScale, out var hand, out var blade);
 
             SetSwordScale(_swordScale);
 
@@ -420,8 +479,8 @@ public partial class FighterView3D : Node3D
         var run = GetRunPose();
         var body = BodyPose.Lerp(_body, run, _runWeight);
 
-        // 着地では、腰を真下へ落として膝で受け止め、上体を前へかがめて両手を広げる。
-        var crouch = _crouch * _body.Plant;
+        // 着地と溜めでは、腰を真下へ落として膝で受け止め、上体を前へかがめて両手を広げる。
+        var crouch = (_crouch + (ChargeCrouch * Charge)) * _body.Plant;
         var hip = body.Hip + new Vector3(0f, -crouch, crouch * 0.25f);
         var arms = crouch * new Vector3(0.35f, 0.25f, -0.2f);
         var spread = crouch * 0.18f;

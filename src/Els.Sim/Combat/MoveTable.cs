@@ -396,17 +396,21 @@ public sealed class MoveTable
         {
             Id = MoveId.SkillRush,
             Name = "ソニックラッシュ",
-            TotalTicks = 24,
+            TotalTicks = 30,
             IsSkill = true,
             SuperArmorStartTick = 1,
-            SuperArmorEndTick = 24,
-            StepSpeed = 11f,
-            StepStartTick = 1,
-            StepEndTick = 10,
+            SuperArmorEndTick = 30,
+
+            // 一瞬溜めてから突進し、相手をすり抜けて斬り抜ける。
+            PassThrough = true,
+            StepSpeed = 15.5f,
+            StepStartTick = 6,
+            StepEndTick = 19,
             Hitbox = new HitboxDef
             {
-                StartTick = 5, EndTick = 10,
-                OffsetS = 1.05f, OffsetY = 0.8f, Width = 2.2f, Height = 1.5f,
+                // 密着から出すと判定が出る前に相手を追い越すので、背中側まで広げて取りこぼさない。
+                StartTick = 8, EndTick = 19,
+                OffsetS = 0.75f, OffsetY = 0.8f, Width = 2.8f, Height = 1.5f,
                 Damage = 35, KnockdownValue = 14f,
                 HitstunTicks = 36, HitstopTicks = 5, KnockbackS = 3.5f,
             },
@@ -415,44 +419,47 @@ public sealed class MoveTable
         {
             Id = MoveId.SkillRising,
             Name = "ライジングスラッシュ",
-            TotalTicks = 32,
+            TotalTicks = 46,
             IsSkill = true,
-            InvincibleTicks = 32,
-            SkillFreezeTicks = 18,
+            InvincibleTicks = 46,
+            SkillFreezeTicks = 24,
+
+            // 暗転中に深く構えて溜め、明けてから踏み込んで振り上げる。
             StepSpeed = 4f,
-            StepStartTick = 8,
-            StepEndTick = 16,
+            StepStartTick = 22,
+            StepEndTick = 30,
             Hitbox = new HitboxDef
             {
-                StartTick = 14, EndTick = 22,
+                StartTick = 29, EndTick = 37,
                 OffsetS = 1.3f, OffsetY = 1.6f, Width = 3.4f, Height = 3.2f,
                 Damage = 75, KnockdownValue = 25f,
-                HitstunTicks = 46, HitstopTicks = 7, TargetHitstopTicks = 15, KnockbackS = 3f, LaunchY = 14.5f,
+                HitstunTicks = 46, HitstopTicks = 7, TargetHitstopTicks = 30, KnockbackS = 3f, LaunchY = 14.5f,
             },
         },
         new MoveDef
         {
             Id = MoveId.SkillMeteor,
             Name = "メテオブレイク",
-            TotalTicks = 42,
+            TotalTicks = 54,
             IsSkill = true,
-            InvincibleTicks = 42,
-            SkillFreezeTicks = 20,
+            InvincibleTicks = 54,
+            SkillFreezeTicks = 28,
 
-            // 暗転中に跳び上がって構え、暗転明けに急降下する。判定は着地の衝撃波だけに付く。
+            // 暗転中に跳び上がり、頂点付近で溜めてから、暗転明けに急降下する。判定は着地の衝撃波だけに付く。
+            // 空中で出したときの浮きは、溜めている間に元の高さより下がらない強さにする。
             GroundLeapVelY = 17f,
             AirOverrideVelS = 1.5f,
-            AirOverrideVelY = 7f,
-            DiveStartTick = 20,
+            AirOverrideVelY = 9.5f,
+            DiveStartTick = 28,
             DiveVelS = 9f,
             DiveVelY = -28f,
-            LandingImpactTick = 26,
+            LandingImpactTick = 36,
             Hitbox = new HitboxDef
             {
-                StartTick = 26, EndTick = 34,
+                StartTick = 36, EndTick = 44,
                 OffsetS = 0.4f, OffsetY = 1.2f, Width = 5.6f, Height = 2.6f,
                 Damage = 95, KnockdownValue = 30f,
-                HitstunTicks = 40, HitstopTicks = 8, TargetHitstopTicks = 16, KnockbackS = 4f, LaunchY = 12f,
+                HitstunTicks = 40, HitstopTicks = 8, TargetHitstopTicks = 32, KnockbackS = 4f, LaunchY = 12f,
                 KnockbackAwayFromAttacker = true,
             },
         },
@@ -460,28 +467,31 @@ public sealed class MoveTable
         {
             Id = MoveId.SkillGrandCross,
             Name = "グランドクロス",
-            TotalTicks = 60,
+            TotalTicks = 118,
             IsSkill = true,
-            InvincibleTicks = 60,
-            SkillFreezeTicks = 26,
+            InvincibleTicks = 118,
+            SkillFreezeTicks = 32,
             StepSpeed = 3f,
-            StepStartTick = 24,
-            StepEndTick = 32,
+            StepStartTick = 30,
+            StepEndTick = 38,
 
-            // 1段目で手前へ軽く浮かせ、落ちてくる前に2段目の叩き割りで高く浮かせる。
+            // 1段目で手前へ軽く浮かせ、約1秒(59F)溜めてから2段目の叩き割りで高く浮かせる。
+            // 溜めている間に落ちて逃げないよう、1段目の相手はヒットストップで溜めの終わり際まで縫い止め、浮き上がる途中へ2段目を当てる。
             Hitbox = new HitboxDef
             {
-                StartTick = 30, EndTick = 34,
+                StartTick = 36, EndTick = 40,
                 OffsetS = 1.4f, OffsetY = 1.1f, Width = 4f, Height = 2.2f,
                 Damage = 55, KnockdownValue = 15f,
-                HitstunTicks = 40, HitstopTicks = 6, KnockbackS = -1.5f, LaunchY = 5.5f,
+                HitstunTicks = 40, HitstopTicks = 8, TargetHitstopTicks = 62, KnockbackS = -1.5f, LaunchY = 5.5f,
+                KnockbackAwayFromAttacker = true, // 負の速度なので、背中側の相手も手前へ引き寄せる。
             },
             SecondHitbox = new HitboxDef
             {
-                StartTick = 44, EndTick = 50,
-                OffsetS = 1.5f, OffsetY = 1.6f, Width = 4.2f, Height = 3.4f,
+                StartTick = 100, EndTick = 106,
+                // 踏み込みで追い越した相手も逃さないよう、背中側へは1段目より広く取る。
+                OffsetS = 1.3f, OffsetY = 1.6f, Width = 4.6f, Height = 3.4f,
                 Damage = 105, KnockdownValue = 30f,
-                HitstunTicks = 40, HitstopTicks = 9, TargetHitstopTicks = 18, KnockbackS = 5f, LaunchY = 12.5f,
+                HitstunTicks = 40, HitstopTicks = 9, TargetHitstopTicks = 36, KnockbackS = 5f, LaunchY = 12.5f,
             },
         },
 
@@ -519,6 +529,70 @@ public sealed class MoveTable
                 Damage = 28, MpGain = 6f, KnockdownValue = 45f,
                 HitstunTicks = 34, HitstopTicks = 7, KnockbackS = 8f, LaunchY = 6.5f,
                 ForceKnockdown = true,
+            },
+        },
+
+        // --- ボス専用 ---
+        new MoveDef
+        {
+            Id = MoveId.BossCleaver,
+            Name = "ボス 大剣薙ぎ払い",
+            TotalTicks = 42,
+            SuperArmorStartTick = 8,
+            SuperArmorEndTick = 22,
+            StepSpeed = 3f,
+            StepStartTick = 10,
+            StepEndTick = 16,
+            Hitbox = new HitboxDef
+            {
+                StartTick = 16, EndTick = 22,
+                OffsetS = 1.5f, OffsetY = 1f, Width = 2.8f, Height = 2f,
+                Damage = 24, MpGain = 4f, KnockdownValue = 30f,
+                HitstunTicks = 30, HitstopTicks = 6, KnockbackS = 6.5f,
+            },
+        },
+        new MoveDef
+        {
+            Id = MoveId.BossCharge,
+            Name = "ボス 突進",
+            TotalTicks = 48,
+            SuperArmorStartTick = 1,
+            SuperArmorEndTick = 34,
+            StepSpeed = 11.5f,
+            StepStartTick = 20,
+            StepEndTick = 34,
+            Hitbox = new HitboxDef
+            {
+                StartTick = 20, EndTick = 34,
+                OffsetS = 0.9f, OffsetY = 0.95f, Width = 2.2f, Height = 1.9f,
+                Damage = 32, MpGain = 6f, KnockdownValue = 50f,
+                HitstunTicks = 36, HitstopTicks = 7, KnockbackS = 9.5f, LaunchY = 6.5f,
+                ForceKnockdown = true,
+            },
+        },
+        new MoveDef
+        {
+            Id = MoveId.BossQuake,
+            Name = "ボス 大地砕き",
+            TotalTicks = 56,
+            IsSkill = true,
+            SuperArmorStartTick = 1,
+            SuperArmorEndTick = 36,
+
+            // 深くかがんで溜め、跳び上がって頂点で構えてから落ちる。判定は着地の衝撃波だけに付く。
+            GroundLeapStartTick = 9,
+            GroundLeapVelY = 11f,
+            DiveStartTick = 23,
+            DiveVelY = -28f,
+            LandingImpactTick = 26,
+            Hitbox = new HitboxDef
+            {
+                StartTick = 26, EndTick = 34,
+                OffsetS = 0f, OffsetY = 1f, Width = 5.4f, Height = 2f,
+                Damage = 42, MpGain = 8f, KnockdownValue = 60f,
+                HitstunTicks = 40, HitstopTicks = 9, KnockbackS = 10.5f, LaunchY = 8f,
+                ForceKnockdown = true,
+                KnockbackAwayFromAttacker = true,
             },
         },
     ]);

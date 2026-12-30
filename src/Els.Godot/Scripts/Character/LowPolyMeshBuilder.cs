@@ -93,6 +93,7 @@ internal sealed class LowPolyMeshBuilder(int seed)
     /// <param name="closed">断面の最後の点と最初の点をつなぐか。</param>
     public void Loft(IReadOnlyList<Vector3[]> rings, Func<int, Color> bandColors, bool closed = true, bool capStart = false, bool capEnd = false)
     {
+        var first = _vertices.Count;
         for (var i = 0; i + 1 < rings.Count; i++)
         {
             var from = rings[i];
@@ -115,6 +116,8 @@ internal sealed class LowPolyMeshBuilder(int seed)
         {
             Cap(rings[^1], bandColors(rings.Count - 2));
         }
+
+        FaceOutward(first);
     }
 
     /// <summary>楕円の断面を縦に積む。胴体・靴・帽子・髪房・テーパー柱など、ほとんどの部品はこれで作る。</summary>
@@ -173,10 +176,13 @@ internal sealed class LowPolyMeshBuilder(int seed)
             0, 11, 5, 0, 5, 1, 0, 1, 7, 0, 7, 10, 0, 10, 11, 1, 5, 9, 5, 11, 4, 11, 10, 2, 10, 7, 6, 7, 1, 8,
             3, 9, 4, 3, 4, 2, 3, 2, 6, 3, 6, 8, 3, 8, 9, 4, 9, 5, 2, 4, 11, 6, 2, 10, 8, 6, 7, 9, 8, 1,
         ];
+        var first = _vertices.Count;
         for (var i = 0; i < f.Length; i += 3)
         {
             Subdivide(v[f[i]].Normalized(), v[f[i + 1]].Normalized(), v[f[i + 2]].Normalized(), subdivisions);
         }
+
+        FaceOutward(first);
 
         void Subdivide(Vector3 a, Vector3 b, Vector3 c, int depth)
         {
@@ -242,8 +248,66 @@ internal sealed class LowPolyMeshBuilder(int seed)
         arrays[(int)Mesh.ArrayType.Normal] = _normals.ToArray();
         arrays[(int)Mesh.ArrayType.Color] = _colors.ToArray();
         arrays[(int)Mesh.ArrayType.TexUV] = _uvs.ToArray();
-        mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
+        arrays[(int)Mesh.ArrayType.Custom0] = GetSmoothNormals();
+        var format = (Mesh.ArrayFormat)((long)Mesh.ArrayCustomFormat.RgbFloat << (int)Mesh.ArrayFormat.FormatCustom0Shift);
+        mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays, flags: format);
         return mesh;
+    }
+
+    /// <summary>
+    /// <paramref name="first"/> 以降の塊が内向きに巻かれていたら裏返し、法線を外へ向ける。
+    /// 本体は両面描画なので見た目は変わらず、裏面だけを描く輪郭線が正しく出る。
+    /// </summary>
+    private void FaceOutward(int first)
+    {
+        var center = Vector3.Zero;
+        for (var i = first; i < _vertices.Count; i++)
+        {
+            center += _vertices[i];
+        }
+
+        center /= Math.Max(_vertices.Count - first, 1);
+        var volume = 0f;
+        for (var i = first; i < _vertices.Count; i += 3)
+        {
+            var (a, b, c) = (_vertices[i] - center, _vertices[i + 1] - center, _vertices[i + 2] - center);
+            volume += a.Dot((c - a).Cross(b - a));
+        }
+
+        if (volume >= 0f)
+        {
+            return;
+        }
+
+        for (var i = first; i < _vertices.Count; i += 3)
+        {
+            (_vertices[i + 1], _vertices[i + 2]) = (_vertices[i + 2], _vertices[i + 1]);
+            (_colors[i + 1], _colors[i + 2]) = (_colors[i + 2], _colors[i + 1]);
+            (_uvs[i + 1], _uvs[i + 2]) = (_uvs[i + 2], _uvs[i + 1]);
+            _normals[i] = _normals[i + 1] = _normals[i + 2] = -_normals[i];
+        }
+    }
+
+    /// <summary>同じ位置の頂点の法線をならしたもの（頂点ごとに xyz）。輪郭線の押し出しに使う。</summary>
+    private float[] GetSmoothNormals()
+    {
+        static Vector3I Key(Vector3 point) => (Vector3I)(point * 10000f).Round();
+
+        var sums = new Dictionary<Vector3I, Vector3>();
+        for (var i = 0; i < _vertices.Count; i++)
+        {
+            var key = Key(_vertices[i]);
+            sums[key] = sums.GetValueOrDefault(key) + _normals[i];
+        }
+
+        var result = new float[_vertices.Count * 3];
+        for (var i = 0; i < _vertices.Count; i++)
+        {
+            var normal = sums[Key(_vertices[i])].Normalized();
+            (result[i * 3], result[(i * 3) + 1], result[(i * 3) + 2]) = (normal.X, normal.Y, normal.Z);
+        }
+
+        return result;
     }
 
     private void Cap(Vector3[] ring, Color color)

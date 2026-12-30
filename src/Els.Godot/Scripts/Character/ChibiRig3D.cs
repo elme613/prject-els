@@ -208,6 +208,8 @@ public partial class ChibiRig3D : Node3D
     internal void SetGlow(Color heatColor, float heat, Color flashColor, float flash) =>
         LowPolyShader.SetGlow(_material, heatColor, heat, flashColor, flash);
 
+    internal void SetOutline(float amount) => LowPolyShader.SetOutline(_material, amount);
+
     private float NextBlink() => Mathf.Lerp(2.5f, 4.5f, _random.NextSingle());
 
     private void ShowExpression(FaceExpression expression)

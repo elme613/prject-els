@@ -43,6 +43,7 @@ internal sealed class SoundBank
     {
         SoundId.HitHeavy or SoundId.SkillBurst => 0f,
         SoundId.SkillFreeze => -3f,
+        SoundId.SkillCharge => -6f,
         SoundId.SuperArmorHit => -2f,
         SoundId.HitMedium => -2f,
         SoundId.HitLight => -4f,

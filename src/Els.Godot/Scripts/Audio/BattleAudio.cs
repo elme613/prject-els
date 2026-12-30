@@ -162,6 +162,11 @@ public partial class BattleAudio : Node
                 Play(SoundId.SkillFreeze);
             }
 
+            if (move.SecondHitbox is not null && MoveCue.Reached(previous, current, move.Hitbox.EndTick + 1))
+            {
+                Play(SoundId.SkillCharge);
+            }
+
             if (MoveCue.Reached(previous, current, MoveCue.GetBurstTick(move)))
             {
                 Play(SoundId.SkillBurst);
@@ -174,6 +179,22 @@ public partial class BattleAudio : Node
             }
         }
 
+        // ボスの大技は、溜めの音で予告する。叩きつけは振りの音の代わりに炸裂音を鳴らす。
+        if (move.Id is MoveId.BossCharge or MoveId.BossQuake && (events & FighterEvents.AttackStarted) != 0)
+        {
+            Play(SoundId.SkillCharge);
+        }
+
+        if (move.Id == MoveId.BossQuake)
+        {
+            if (MoveCue.Reached(previous, current, move.Hitbox.StartTick))
+            {
+                Play(SoundId.SkillBurst);
+            }
+
+            return;
+        }
+
         if (MoveCue.Reached(previous, current, Mathf.Max(move.Hitbox.StartTick - SwingLeadTicks, 1)))
         {
             Play(move.DiveStartTick > 0 ? SoundId.SwingDive
@@ -181,6 +202,9 @@ public partial class BattleAudio : Node
                 : SoundId.SwingLight);
         }
     }
+
+    /// <summary>ボスが降り立つ地響きを鳴らす。</summary>
+    public void PlayBossLanding() => Play(SoundId.HitHeavy);
 
     private void Play(SoundId id)
     {
@@ -191,7 +215,9 @@ public partial class BattleAudio : Node
         var voice = TakeVoice();
         voice.Stream = _bank[id];
         voice.VolumeDb = _bank.GetVolumeDb(id) + (stacked ? StackedVolumeDb : 0f);
-        voice.PitchScale = _random.RandfRange(1f - PitchJitter, 1f + PitchJitter);
+
+        // 溜めの音は長さを次の一撃に合わせてあるので、速さを揺らさない。
+        voice.PitchScale = id == SoundId.SkillCharge ? 1f : _random.RandfRange(1f - PitchJitter, 1f + PitchJitter);
         voice.Play();
     }
 
@@ -252,7 +278,9 @@ public partial class BattleAudio : Node
 
         var stream = ResourceLoader.Load<AudioStreamMP3>(BgmPath);
         stream.Loop = true;
-        _bgm = new AudioStreamPlayer { Name = "BgmPlayer", Stream = stream, Bus = BgmBusName };
+
+        // オプションで一時停止している間も流し続け、音量を聞きながら調整できるようにする。
+        _bgm = new AudioStreamPlayer { Name = "BgmPlayer", Stream = stream, Bus = BgmBusName, ProcessMode = ProcessModeEnum.Always };
         AddChild(_bgm);
         _bgm.Play();
     }

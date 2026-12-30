@@ -11,7 +11,18 @@ public partial class SkillSlotView : Control
     private (bool Enough, int CooldownTenths) _shown = (true, 0);
     private float _cooldownRatio;
 
-    public string Key { get; init; } = string.Empty;
+    private string _key = string.Empty;
+
+    /// <summary>割り当てキー表示。操作方式の切替で書き換わる。</summary>
+    public string Key
+    {
+        get => _key;
+        set
+        {
+            _key = value;
+            QueueRedraw();
+        }
+    }
 
     public string SkillName { get; init; } = string.Empty;
 

@@ -9,14 +9,21 @@ public partial class BattleHud : CanvasLayer
 {
     private const float CurtainAlpha = 0.58f;
 
+    /// <summary>炸裂の瞬間に画面を染める光の濃さと、消える速さ。</summary>
+    private const float FlashAlpha = 0.34f;
+    private const float FlashSharpness = 11f;
+
     /// <summary>暗転が短くても技名を読めるよう、明けた後にカットインを残す秒数。</summary>
     private const float CutInHoldSeconds = 0.35f;
     private const float CutInHeight = 84f;
 
-    private static readonly string[] SlotKeys = ["A", "S", "D", "F"];
+    /// <summary>スキル枠に表示するキーと、操作方式の名前。<see cref="SetKeyLabels"/> で切り替わる。</summary>
+    private string[] _slotKeys = ["", "", "", ""];
+    private string _controlsLabel = "";
 
     private readonly SkillSlotView?[] _slots = new SkillSlotView?[SkillTable.SlotCount];
     private ColorRect _curtain = null!;
+    private ColorRect _flash = null!;
     private Control _cutIn = null!;
     private StyleBoxFlat _cutInStyle = null!;
     private Label _cutInLabel = null!;
@@ -24,6 +31,9 @@ public partial class BattleHud : CanvasLayer
     private GaugeBar _mp = null!;
     private Label _aiLabel = null!;
     private HBoxContainer _slotRow = null!;
+
+    /// <summary>ダンジョンの進行・ボスHP・結果の表示。</summary>
+    public DungeonHud Dungeon { get; private set; } = null!;
 
     private float _cutInRemaining;
     private float _cutInAge;
@@ -34,8 +44,13 @@ public partial class BattleHud : CanvasLayer
         _curtain = new ColorRect { Name = "Curtain", Color = new Color(0.02f, 0.01f, 0.07f, 0f), MouseFilter = Control.MouseFilterEnum.Ignore };
         AddChild(_curtain);
         _curtain.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        _flash = new ColorRect { Name = "Flash", Color = Colors.Transparent, Visible = false, MouseFilter = Control.MouseFilterEnum.Ignore };
+        AddChild(_flash);
+        _flash.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
         BuildCutIn();
         BuildStatusPanel();
+        Dungeon = new DungeonHud { Name = "Dungeon" };
+        AddChild(Dungeon);
     }
 
     /// <summary>プレイヤーのスキル構成に合わせて、スキル枠を作り直す。</summary>
@@ -56,8 +71,8 @@ public partial class BattleHud : CanvasLayer
 
             var slot = new SkillSlotView
             {
-                Name = $"Skill{SlotKeys[i]}",
-                Key = SlotKeys[i],
+                Name = $"Skill{i + 1}",
+                Key = _slotKeys[i],
                 SkillName = spec.Moves[skill.MoveId].Name,
                 MpCost = skill.MpCost,
                 CooldownTicks = skill.CooldownTicks,
@@ -69,7 +84,25 @@ public partial class BattleHud : CanvasLayer
         }
     }
 
-    public void Render(in FighterState player, FighterSpec spec, in WorldState world, bool aiEnabled, float delta)
+    /// <summary>キー割り当てに合わせて、スキル枠のキー表示と案内ラベルを切り替える。</summary>
+    /// <param name="slotKeys">スキル1〜4のキーの表示名。</param>
+    public void SetKeyLabels(string[] slotKeys, string schemeName)
+    {
+        _slotKeys = slotKeys;
+        _controlsLabel = schemeName;
+        for (var i = 0; i < _slots.Length; i++)
+        {
+            if (_slots[i] is { } slot)
+            {
+                slot.Key = _slotKeys[i];
+            }
+        }
+
+        _shownAi = null;
+    }
+
+    /// <param name="skillFocus">スキルの見せ場の強さ（0〜1）。暗転中が 1 で、その割合だけ画面を暗くする。</param>
+    public void Render(in FighterState player, FighterSpec spec, float skillFocus, bool aiEnabled, float delta)
     {
         _hp.SetValue(player.Hp, spec.MaxHp);
         _mp.SetValue(player.Mp, spec.MaxMp);
@@ -81,14 +114,19 @@ public partial class BattleHud : CanvasLayer
         if (_shownAi != aiEnabled)
         {
             _shownAi = aiEnabled;
-            _aiLabel.Text = $"敵AI : {(aiEnabled ? "ON（実戦）" : "OFF（練習カカシ）")}   [B] 切替   [F2] デバッグ表示";
+            _aiLabel.Text = $"敵AI : {(aiEnabled ? "ON（実戦）" : "OFF（練習カカシ）")}   [B] 切替   [F2] デバッグ表示   [F6] 操作切替（{_controlsLabel}）   [ESC] オプション";
             _aiLabel.Modulate = aiEnabled ? new Color("ffb0a0") : new Color("b8e0b8");
         }
 
-        var target = world.IsSkillFreezing ? CurtainAlpha : 0f;
-        _curtain.Color = _curtain.Color with { A = Mathf.Lerp(_curtain.Color.A, target, ViewParts.Damp(world.IsSkillFreezing ? 40f : 12f, delta)) };
+        var target = CurtainAlpha * skillFocus;
+        _curtain.Color = _curtain.Color with { A = Mathf.Lerp(_curtain.Color.A, target, ViewParts.Damp(target > _curtain.Color.A ? 40f : 12f, delta)) };
+        _flash.Color = _flash.Color with { A = Mathf.Lerp(_flash.Color.A, 0f, ViewParts.Damp(FlashSharpness, delta)) };
+        _flash.Visible = _flash.Color.A > 0.005f;
         UpdateCutIn(delta);
     }
+
+    /// <summary>スキルが炸裂した瞬間、画面を技の色で一瞬だけ染める。</summary>
+    public void Flash(Color color) => _flash.Color = color.Lerp(Colors.White, 0.55f) with { A = FlashAlpha };
 
     public void ShowCutIn(SkillDef skill)
     {
@@ -106,6 +144,7 @@ public partial class BattleHud : CanvasLayer
         _cutInRemaining = 0f;
         _cutIn.Visible = false;
         _curtain.Color = _curtain.Color with { A = 0f };
+        _flash.Color = Colors.Transparent;
     }
 
     private void UpdateCutIn(float delta)

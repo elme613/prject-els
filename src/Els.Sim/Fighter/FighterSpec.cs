@@ -15,6 +15,25 @@ public sealed record FighterSpec
         MaxHp = 220,
     };
 
+    /// <summary>大型ボス。スキル1で <see cref="MoveId.BossQuake"/> を出し、撃破されると復帰しない。</summary>
+    public static readonly FighterSpec BossDefault = new()
+    {
+        IsEnemy = true,
+        IsBoss = true,
+        VanishesOnDefeat = true,
+        Skills = SkillTable.Boss,
+        MaxHp = 900,
+        WalkSpeed = 3f,
+        DashSpeed = 6.5f,
+        HurtboxWidth = 1.15f,
+        HurtboxHeight = 1.95f,
+        PushboxWidth = 1f,
+        KdMax = 140f,
+    };
+
+    /// <summary>ボスか。攻撃ボタンが <see cref="MoveId.BossCleaver"/> / <see cref="MoveId.BossCharge"/> になる。</summary>
+    public bool IsBoss { get; init; }
+
     /// <summary>敵か。攻撃ボタンが <see cref="MoveId.EnemySlash"/> / <see cref="MoveId.EnemyHeavySa"/> になる。</summary>
     public bool IsEnemy { get; init; }
 
@@ -133,4 +152,7 @@ public sealed record FighterSpec
     /// <summary>撃破されて倒れてから復帰するまでのティック数と、復帰直後の無敵。</summary>
     public int RespawnFrames { get; init; } = 120;
     public int RespawnInvincibleFrames { get; init; } = 60;
+
+    /// <summary>撃破されたら復帰せず、<see cref="RespawnFrames"/> の間倒れた後に消えるか（<see cref="FighterState.IsVanished"/>）。</summary>
+    public bool VanishesOnDefeat { get; init; }
 }

@@ -29,6 +29,15 @@ public sealed class LineMap
         Platforms = Array.AsReadOnly(_platforms);
     }
 
+    private LineMap(LineMap source, float minS, float maxS)
+    {
+        _platforms = source._platforms;
+        Platforms = source.Platforms;
+        GroundY = source.GroundY;
+        MinS = minS;
+        MaxS = maxS;
+    }
+
     public float MinS { get; }
 
     public float MaxS { get; }
@@ -36,6 +45,16 @@ public sealed class LineMap
     public float GroundY { get; }
 
     public IReadOnlyList<PlatformDef> Platforms { get; }
+
+    /// <summary>地形はそのままに、移動できる範囲だけを狭めたマップを作る（エリアロック）。範囲は元のマップの内側へ収める。</summary>
+    public LineMap WithBounds(float minS, float maxS)
+    {
+        minS = ClampS(minS);
+        maxS = ClampS(maxS);
+        return minS < maxS
+            ? new LineMap(this, minS, maxS)
+            : throw new ArgumentException($"minS ({minS}) は maxS ({maxS}) より小さい必要があります。");
+    }
 
     public float ClampS(float s) => Math.Clamp(s, MinS, MaxS);
 

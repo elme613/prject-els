@@ -15,6 +15,9 @@ public enum SoundId
     /// <summary>スキルの暗転発動。</summary>
     SkillFreeze,
 
+    /// <summary>2段技の、1段目から2段目への溜め。</summary>
+    SkillCharge,
+
     /// <summary>暗転付きスキルの最後の一撃が炸裂する音。</summary>
     SkillBurst,
 

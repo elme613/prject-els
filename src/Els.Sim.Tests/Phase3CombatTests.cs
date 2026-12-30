@@ -110,9 +110,9 @@ public class Phase3CombatTests
 
     [Theory]
     [InlineData(0, MoveId.SkillRush, 35f, 240, 0)]
-    [InlineData(1, MoveId.SkillRising, 100f, 420, 18)]
-    [InlineData(2, MoveId.SkillMeteor, 120f, 480, 20)]
-    [InlineData(3, MoveId.SkillGrandCross, 200f, 720, 26)]
+    [InlineData(1, MoveId.SkillRising, 100f, 420, 24)]
+    [InlineData(2, MoveId.SkillMeteor, 120f, 480, 28)]
+    [InlineData(3, MoveId.SkillGrandCross, 200f, 720, 32)]
     public void Skill_ConsumesMp_SetsCooldown_AndFreezes(int slot, MoveId id, float cost, int cooldown, int freeze)
     {
         var b = new Battle().Hold(SkillButton(slot));
@@ -263,6 +263,61 @@ public class Phase3CombatTests
         b.UntilEvent(0, FighterEvents.HitLanded);
     }
 
+    [Theory]
+    [InlineData(30.65f, false, false)]
+    [InlineData(30.65f, false, true)]
+    [InlineData(31.5f, false, false)]
+    [InlineData(31.5f, false, true)]
+    [InlineData(33.5f, false, false)]
+    [InlineData(29.35f, true, false)]
+    [InlineData(26.5f, true, false)]
+    public void SonicRush_PassesThroughTarget_AndHitsOnce(float enemyS, bool left, bool dashing)
+    {
+        var b = new Battle(enemyS);
+        var dir = left ? -1 : 1;
+        if (dashing)
+        {
+            // ダッシュの勢いが乗り、判定が出る前に最も深く追い越す条件。
+            b.Player.VelS = Spec.DashSpeed;
+        }
+
+        b.Hold(left ? Left | Skill1 : Skill1);
+        var hits = 0;
+        for (; b.Player.ActiveMove == MoveId.SkillRush; b.Hold(None))
+        {
+            hits += (b.Events[0] & FighterEvents.HitLanded) != 0 ? 1 : 0;
+        }
+
+        Assert.Equal((1, EnemySpec.MaxHp - 35), (hits, b.Enemy.Hp));
+
+        // 技が終わった時点で、体が重ならない位置まで反対側へ抜けている。
+        Assert.True((b.Player.S - b.Enemy.S) * dir >= Spec.PushboxWidth, $"player={b.Player.S} enemy={b.Enemy.S}");
+    }
+
+    [Fact]
+    public void SonicRush_ChargesThenTravelsTwiceAsFar()
+    {
+        // 変更前は突進 1.83m、止まるまでの滑りを含めて 2.75m。
+        const float oldStep = 11f * 10 / 60f;
+        const float oldTotal = 2.75f;
+        var move = Moves[MoveId.SkillRush];
+        var b = new Battle().Hold(Skill1).Until(x => x.Player.MoveTick == move.StepStartTick - 1);
+        Assert.Equal(30f, b.Player.S);
+
+        b.Until(x => x.Player.MoveTick == move.StepEndTick);
+        Assert.InRange(b.Player.S - 30f, 3.5f, oldStep * 2.1f);
+        b.Until(x => x.Player.Locomotion == Loco.Idle && x.Player.VelS == 0f);
+        Assert.InRange(b.Player.S - 30f, oldTotal * 1.9f, oldTotal * 2.1f);
+    }
+
+    [Fact]
+    public void SonicRush_IntoCorneredTarget_SeparatesAfterwards()
+    {
+        var b = new Battle(FlatMap, 57f, [59.6f]).Hold(Skill1).UntilEvent(0, FighterEvents.HitLanded);
+        b.Until(x => x.Player.Locomotion == Loco.Idle);
+        Assert.True(MathF.Abs(b.Player.S - b.Enemy.S) >= Spec.PushboxWidth - 0.001f, $"player={b.Player.S} enemy={b.Enemy.S}");
+    }
+
     [Fact]
     public void InAir_OnlyMeteorComesOut_EvenFromAirAttack()
     {
@@ -400,6 +455,116 @@ public class Phase3CombatTests
         });
     }
 
+    [Theory]
+    [InlineData(30.7f)]
+    [InlineData(31.5f)]
+    [InlineData(33.5f)]
+    public void GrandCross_ChargesBetweenHits_WhileTargetStaysInReach(float enemyS)
+    {
+        var move = Moves[MoveId.SkillGrandCross];
+        var second = move.SecondHitbox!.Value;
+        Assert.Equal(100, second.StartTick);
+        Assert.InRange(second.StartTick - move.Hitbox.EndTick - 1, 55, 65);
+
+        // 端の相手も巻き込めるよう、もう1体を射程の先端に置く。
+        var b = new Battle(enemyS, 33.6f).Hold(Skill4).UntilEvent(0, FighterEvents.HitLanded);
+        Assert.Equal((8, 62), (b.Player.HitstopTimer, b.Enemy.HitstopTimer));
+
+        // 溜めている間は当たらず、相手は落ちきらずに浮いたまま。最初の判定ティックで2体とも2段目を受ける。
+        while (b.Player.MoveTick < second.StartTick - 1)
+        {
+            b.Hold(None);
+            Assert.Equal(MoveId.SkillGrandCross, b.Player.ActiveMove);
+            Assert.True(b.Player.IsInvincible);
+            Assert.All(b.Fighters[1..], f => Assert.Equal((EnemySpec.MaxHp - 55, Loco.Launch), (f.Hp, f.Locomotion)));
+        }
+
+        Assert.All(b.Fighters[1..], f => Assert.True(f.Y > 0.1f && f.VelY > 0f));
+        b.Hold(None);
+        Assert.Equal(second.StartTick, b.Player.MoveTick);
+        Assert.All(b.Fighters[1..], f => Assert.Equal((EnemySpec.MaxHp - 160, 36, false), (f.Hp, f.HitstopTimer, f.WillKnockdown)));
+    }
+
+    public static TheoryData<int, float> GrandCrossFirstHits()
+    {
+        // 背中側へ抜けかけた相手から射程の先端の相手まで。
+        var data = new TheoryData<int, float>();
+        var hitbox = Moves[MoveId.SkillGrandCross].Hitbox;
+        for (var tick = hitbox.StartTick; tick <= hitbox.EndTick; tick++)
+        {
+            foreach (var distance in (float[])[-0.9f, -0.5f, 0.7f, 2f, 3.7f])
+            {
+                data.Add(tick, distance);
+            }
+        }
+
+        return data;
+    }
+
+    /// <summary>グランドクロスの1段目を、指定のティックで、プレイヤーから指定の距離へ踏み込んできた相手に当てる。</summary>
+    private static Battle LandGrandCrossFirstHit(int tick, float distance, params float[] otherS)
+    {
+        var b = new Battle([50f, .. otherS]).Hold(Skill4)
+            .Until(x => x.Player.MoveTick == tick - 1 && x.Player.HitstopTimer == 0);
+        b.Enemy.S = b.Player.S + distance;
+        b.Hold(None);
+        Assert.Equal((tick, EnemySpec.MaxHp - 55), (b.Player.MoveTick, b.Enemy.Hp));
+        return b;
+    }
+
+    [Theory]
+    [MemberData(nameof(GrandCrossFirstHits))]
+    public void GrandCross_SecondHitConnects_WhicheverTickTheFirstHitLands(int tick, float distance)
+    {
+        // 長い溜めの間に落ちて立ち直ることなく、2段目の最初の判定ティックで必ず当たる。
+        var b = LandGrandCrossFirstHit(tick, distance);
+        while (b.Enemy.Hp == EnemySpec.MaxHp - 55)
+        {
+            Assert.Equal(Loco.Launch, b.Enemy.Locomotion);
+            b.Hold(None);
+        }
+
+        Assert.Equal((100, EnemySpec.MaxHp - 160, Loco.Launch), (b.Player.MoveTick, b.Enemy.Hp, b.Enemy.Locomotion));
+
+        // 当て終えた後は、相手が止まっているうちに先に動ける。
+        b.Until(x => x.Player.Locomotion == Loco.Idle);
+        Assert.InRange(b.Enemy.HitstopTimer, 1, 36);
+        Assert.Equal((Loco.Launch, false), (b.Enemy.Locomotion, b.Enemy.WillKnockdown));
+    }
+
+    [Fact]
+    public void GrandCross_SecondHitConnects_WhenAnotherTargetProlongsTheCharge()
+    {
+        // 1段目が別々のティックで2体に当たると、攻撃側のヒットストップが2回かかって溜めが延びる。それでも先の相手を逃さない。
+        var b = LandGrandCrossFirstHit(36, 2f, 50f);
+        b.Until(x => x.Player.MoveTick == 39 && x.Player.HitstopTimer == 0);
+        b.Fighters[2].S = b.Player.S + 2f;
+        b.Until(x => x.Player.MoveTick == 100);
+        Assert.All(b.Fighters[1..], f => Assert.Equal((EnemySpec.MaxHp - 160, Loco.Launch), (f.Hp, f.Locomotion)));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    [InlineData(6)]
+    [InlineData(12)]
+    [InlineData(30)]
+    public void Meteor_FromAir_NeverLandsBeforeFreezeEnds(int ticksAfterJump)
+    {
+        // 地面すれすれで出しても、溜め終わる前に着地して暗転中に衝撃波が出ることはない。
+        var b = new Battle(31.5f).Hold(Jump).Hold(None, ticksAfterJump);
+        Assert.False(b.Player.Grounded);
+        b.Hold(Skill3);
+        while (b.World.IsSkillFreezing)
+        {
+            Assert.False(b.Player.Grounded);
+            b.Hold(None);
+        }
+
+        b.UntilEvent(0, FighterEvents.HitLanded);
+        Assert.Equal(EnemySpec.MaxHp - 95, b.Enemy.Hp);
+    }
+
     // ---- 暗転スキルの非対称ヒットストップと追撃 ----
 
     /// <summary>暗転スキルを出し、最後の一撃が当たった瞬間まで進める。</summary>
@@ -410,20 +575,24 @@ public class Phase3CombatTests
     }
 
     [Theory]
-    [InlineData(1, 7, 15)]
-    [InlineData(2, 8, 16)]
-    [InlineData(3, 9, 18)]
-    public void FreezeSkill_HoldsTargetLonger_SoAttackerMovesFirst(int slot, int attackerHitstop, int targetHitstop)
+    [InlineData(1, 31.5f, 7, 30)]
+    [InlineData(2, 33f, 8, 32)]
+    [InlineData(3, 31.5f, 9, 36)]
+    public void FreezeSkill_HoldsTargetLonger_SoAttackerMovesFirst(int slot, float startS, int attackerHitstop, int targetHitstop)
     {
-        var b = LandFreezeSkill(slot, 31.5f);
+        // メテオは真下の相手と重なって着地し、動けるようになると押し離すので、離れた相手で位置を確かめる。
+        var b = LandFreezeSkill(slot, startS);
         Assert.Equal((attackerHitstop, targetHitstop), (b.Player.HitstopTimer, b.Enemy.HitstopTimer));
 
-        // 攻撃側の技が再び進み始めても、相手はまだ当たった位置で止まっている。
+        // 攻撃側は、相手がまだ当たった位置で止まっているうちに技を終えて動き出せる。
         var (moveTick, enemyS, enemyY) = (b.Player.MoveTick, b.Enemy.S, b.Enemy.Y);
         b.Hold(None, attackerHitstop);
         Assert.Equal(moveTick, b.Player.MoveTick);
-        b.Hold(None, targetHitstop - attackerHitstop);
-        Assert.Equal(moveTick + targetHitstop - attackerHitstop, b.Player.MoveTick);
+        b.Hold(None);
+        Assert.Equal(moveTick + 1, b.Player.MoveTick);
+        b.Until(x => x.Player.Locomotion == Loco.Idle);
+        Assert.InRange(b.Enemy.HitstopTimer, 1, targetHitstop);
+        b.Until(x => x.Enemy.HitstopTimer == 0);
         Assert.Equal((0, enemyS, enemyY), (b.Enemy.HitstopTimer, b.Enemy.S, b.Enemy.Y));
         b.Hold(None);
         Assert.True(b.Enemy.Y > enemyY);
@@ -442,9 +611,13 @@ public class Phase3CombatTests
         var b = LandFreezeSkill(slot, enemyS).Until(x => x.Player.Locomotion == Loco.Idle);
         Assert.Equal((Loco.Launch, false), (b.Enemy.Locomotion, b.Enemy.WillKnockdown));
         var combo = b.Player.ComboCount;
+
+        // 先に動けるので、相手が浮き上がるのを待ってから追いかけられる。
+        Assert.True(b.Enemy.HitstopTimer > 0);
+        b.Until(x => x.Enemy.HitstopTimer == 0);
         var toward = b.Enemy.S > b.Player.S ? Right : Left;
 
-        // 動けるようになった時点で、相手が落ちてくるまでに30F以上の余裕がある。
+        // 浮き上がり始めた時点で、相手が落ちてくるまでに30F以上の余裕がある。
         var airborne = b.Save();
         b.Hold(None, 30);
         Assert.Equal(Loco.Launch, b.Enemy.Locomotion);

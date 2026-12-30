@@ -18,6 +18,12 @@ public sealed class SkillTable
         new SkillDef { Slot = 3, MoveId = MoveId.SkillGrandCross, DisplayName = "GRAND CROSS", MpCost = 200f, CooldownTicks = 720 },
     ]);
 
+    /// <summary>ボスの大技。間合いと頻度は <see cref="BossAi"/> が決めるので、MPも再使用待ちも使わない。</summary>
+    public static readonly SkillTable Boss = new(
+    [
+        new SkillDef { Slot = 0, MoveId = MoveId.BossQuake, DisplayName = "GROUND QUAKE", MpCost = 0f, CooldownTicks = 0 },
+    ]);
+
     private readonly SkillDef?[] _skills = new SkillDef?[SlotCount];
 
     public SkillTable(IEnumerable<SkillDef> skills)

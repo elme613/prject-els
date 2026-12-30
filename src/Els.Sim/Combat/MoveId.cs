@@ -39,4 +39,14 @@ public enum MoveId : byte
 
     /// <summary>溜めの間スーパーアーマーが付く、赤く光る大振り。</summary>
     EnemyHeavySa,
+
+    // --- ボス専用 ---
+    /// <summary>大剣の薙ぎ払い。</summary>
+    BossCleaver,
+
+    /// <summary>スーパーアーマー付きの高速突進。</summary>
+    BossCharge,
+
+    /// <summary>跳び上がって叩きつける、全方位の衝撃波。</summary>
+    BossQuake,
 }

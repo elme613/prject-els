@@ -19,14 +19,19 @@ public partial class Aura3D : MeshInstance3D
     private static readonly StringName TintParameter = "tint";
 
     private readonly ShaderMaterial _material = new() { Shader = new Shader { Code = ShaderCode } };
+    private Color _color = Colors.White;
     private float _strength;
+
+    /// <summary>球の直径と、足元から中心までの高さ。</summary>
+    public Vector3 Size { get; init; } = new(1.25f, 1.65f, 1.25f);
+    public float CenterY { get; init; } = 0.66f;
 
     public override void _Ready()
     {
         Mesh = new SphereMesh { Radius = 0.5f, Height = 1f };
         MaterialOverride = _material;
         CastShadow = ShadowCastingSetting.Off;
-        Position = Vector3.Up * 0.66f;
+        Position = Vector3.Up * CenterY;
         Visible = false;
     }
 
@@ -41,12 +46,13 @@ public partial class Aura3D : MeshInstance3D
         }
 
         var pulse = Mathf.Sin(Time.GetTicksMsec() * 0.018f);
-        Scale = new Vector3(1.25f, 1.65f, 1.25f) * (1f + (pulse * 0.04f));
+        Scale = Size * (1f + (pulse * 0.04f));
         if (strength > 0f)
         {
-            _material.SetShaderParameter(TintParameter, color with { A = 1f });
+            _color = color;
         }
 
-        Transparency = 1f - (_strength * (0.85f + (pulse * 0.15f)));
+        // 加算で描くので、弱さは GeometryInstance3D.Transparency ではなくシェーダーの濃さで渡す。
+        _material.SetShaderParameter(TintParameter, _color with { A = _strength * (0.85f + (pulse * 0.15f)) });
     }
 }

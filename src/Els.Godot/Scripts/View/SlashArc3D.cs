@@ -18,7 +18,8 @@ public partial class SlashArc3D : MeshInstance3D
     }
 
     /// <summary>ローカルのYZ平面（-Z が 0°、+Y が 90°）に弧を描く。</summary>
-    public void Draw(float headAngle, float tailAngle, float innerRadius, float outerRadius, Color color, float alpha)
+    /// <param name="halo">刃先の外へにじむ光の幅（<paramref name="outerRadius"/> に対する割合）。0 なら付けない。</param>
+    public void Draw(float headAngle, float tailAngle, float innerRadius, float outerRadius, Color color, float alpha, float halo = 0f)
     {
         Visible = alpha > 0.01f && Mathf.Abs(headAngle - tailAngle) > 0.02f;
         if (!Visible)
@@ -33,6 +34,11 @@ public partial class SlashArc3D : MeshInstance3D
         var core = Colors.White.Lerp(color, 0.2f);
         AddRibbon(
             headAngle, tailAngle, outerRadius - 0.12f, outerRadius + 0.02f, core with { A = alpha }, core with { A = alpha * 0.3f });
+        if (halo > 0f)
+        {
+            AddRibbon(
+                headAngle, tailAngle, outerRadius, outerRadius * (1f + halo), color with { A = 0f }, color with { A = alpha * 0.8f });
+        }
     }
 
     private void AddRibbon(float head, float tail, float inner, float outer, Color outerColor, Color innerColor)

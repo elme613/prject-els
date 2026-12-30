@@ -41,6 +41,9 @@ public sealed record MoveDef
     /// <summary>地上で出したときに跳び上がる初速。0 なら跳ばない。</summary>
     public float GroundLeapVelY { get; init; }
 
+    /// <summary>跳び上がるティック。遅らせると、その手前が地上での溜めになる。</summary>
+    public int GroundLeapStartTick { get; init; } = 1;
+
     /// <summary>着地の衝撃へ移るティック。空中ではその直前で止まって落ち続け、着地した瞬間にこのティックへ飛ぶ。0 なら通常の進行。</summary>
     public int LandingImpactTick { get; init; }
 
@@ -48,6 +51,9 @@ public sealed record MoveDef
     public float StepSpeed { get; init; }
     public int StepStartTick { get; init; }
     public int StepEndTick { get; init; }
+
+    /// <summary>技が続いている間、体の押し出しを無視して相手をすり抜けるか。</summary>
+    public bool PassThrough { get; init; }
 
     public MoveId NextZ { get; init; }
     public MoveId NextX { get; init; }

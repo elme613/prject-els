@@ -21,9 +21,9 @@ internal readonly record struct SwingPose(float From, float To, float RollDegree
     private static readonly Color Cross = new("ff3f9f");
     private static readonly Color EnemySwing = new("e8c9a0");
     private static readonly Color HeavyFinish = new("ff4f3a");
-
-    /// <summary>振り切った後、斬撃の弧が消えるまでのティック数。</summary>
-    private const float SlashFadeTicks = 5f;
+    private static readonly Color BossSwing = new("ffb04a");
+    private static readonly Color BossRush = new("ff5a34");
+    private static readonly Color BossSlam = new("ff9a2e");
 
     /// <summary>振り上げ技の <see cref="WindupPull"/>。刃を下（床の中）へ通さず、頭上から背中側へ担いで溜める。</summary>
     private const float Shoulder = -0.25f;
@@ -33,6 +33,12 @@ internal readonly record struct SwingPose(float From, float To, float RollDegree
 
     /// <summary>振り切った後も判定が続く間、弧をどれだけ残すか（0〜1）。</summary>
     public float HeldArc { get; init; } = 0.4f;
+
+    /// <summary>振り切った後、斬撃の弧が消えるまでのティック数。長いほど残光が尾を引く。</summary>
+    public float SlashFadeTicks { get; init; } = 5f;
+
+    /// <summary>弧の外側へにじむ光の幅（届く距離に対する割合）。</summary>
+    public float Halo { get; init; }
 
     /// <summary>斬撃の弧の内径（届く距離に対する割合）。小さいほど太い三日月になり、決め技ほど太くする。</summary>
     public float ArcInner { get; init; } = 0.45f;
@@ -83,22 +89,33 @@ internal readonly record struct SwingPose(float From, float To, float RollDegree
         MoveId.DashJumpX1 => Big(new(-200f, 14f, 14f, 18f, Heavy), 1.25f, 0.24f) with { WindupPull = Shoulder, SwingTicks = 5 },
         MoveId.DashJumpX2 => Big(new(205f, 8f, 0f, -46f, HeavyFinish), 1.22f, 0.16f) with { HeldArc = 1f },
 
-        // スキルは弧を特大に描く。暗転のある技は、当たりが出る暗転明けに振り切りを合わせる。
+        // スキルは弧を特大に描く。暗転のある技は、溜め切ってから一気に振り抜き、残光を長く引く。
         MoveId.SkillRush => Big(new(200f, -4f, 36f, -34f, Rush), 1.4f, 0.1f) with { SwingLead = 4f, SwingTicks = 3, HeldArc = 0.8f },
-        MoveId.SkillRising => Big(new(-150f, 165f, 0f, 24f, Rising), 1.7f, 0.08f) with
+        MoveId.SkillRising => Big(new(-150f, 165f, 0f, 26f, Rising), 2f, 0.05f) with
         {
-            WindupPull = Shoulder, SwingLead = -1f, SwingTicks = 8, HeldArc = 0.9f,
+            WindupPull = Shoulder, WindupLean = 1.1f, HeldArc = 1f, SlashFadeTicks = 10f, Halo = 0.22f,
         },
 
         // 刃を振りかぶったまま落ち、着地の瞬間に叩きつける。
-        MoveId.SkillMeteor => Big(new(200f, 8f, 0f, -40f, Meteor), 1.7f, 0.1f) with { SwingLead = 2.5f, SwingTicks = 3, HeldArc = 0.8f },
+        MoveId.SkillMeteor => Big(new(178f, 32f, 0f, -42f, Meteor), 2f, 0.06f) with
+        {
+            SwingLead = 2.5f, SwingTicks = 3, HeldArc = 1f, SlashFadeTicks = 10f, Halo = 0.22f,
+        },
 
-        // 横薙ぎ → 縦の叩き割りで十字を描く。
-        MoveId.SkillGrandCross when hitIndex == 0 => Big(new(200f, -30f, 64f, -20f, Cross), 1.6f, 0.1f) with { HeldArc = 0.9f },
-        MoveId.SkillGrandCross => Big(new(215f, 12f, -6f, -38f, Cross), 1.8f, 0.06f) with { HeldArc = 0.9f },
+        // 横薙ぎ → 大上段で溜める → 縦の叩き割り、で十字を描く。
+        MoveId.SkillGrandCross when hitIndex == 0 => Big(new(200f, -30f, 64f, -20f, Cross), 1.7f, 0.08f) with { HeldArc = 0.9f, SlashFadeTicks = 8f, Halo = 0.14f },
+        MoveId.SkillGrandCross => Big(new(138f, 28f, -6f, -38f, Cross), 2.2f, 0.03f) with { WindupLean = 0.6f, HeldArc = 1f, SlashFadeTicks = 12f, Halo = 0.28f },
 
         MoveId.EnemySlash => new(140f, -10f, 24f, -16f, EnemySwing) { SwingTicks = 4 },
         MoveId.EnemyHeavySa => Big(new(142f, 0f, 10f, -34f, HeavyFinish), 1.35f, 0.14f) with { WindupPull = 0.7f },
+
+        // ボスは大剣を担ぐ構えから、横薙ぎ・切っ先を向けた突進・大上段の叩きつけに分ける。
+        MoveId.BossCleaver => Big(new(190f, -8f, 42f, -26f, BossSwing), 1f, 0.16f) with { HeldArc = 0.6f, SlashFadeTicks = 8f, Halo = 0.1f },
+        MoveId.BossCharge => Big(new(168f, 2f, 10f, -38f, BossRush), 1f, 0.2f) with { WindupPull = 0.2f, HeldArc = 0.7f, Halo = 0.12f },
+        MoveId.BossQuake => Big(new(178f, -14f, 0f, -44f, BossSlam), 1f, 0.08f) with
+        {
+            SwingLead = 2.5f, SwingTicks = 3, HeldArc = 0.8f, SlashFadeTicks = 9f, Halo = 0.2f,
+        },
         _ => new(90f, 0f, 0f, 0f, Light),
     };
 
@@ -150,7 +167,7 @@ internal readonly record struct SwingPose(float From, float To, float RollDegree
         var span = Mathf.Min(Mathf.Abs(angle - from), ArcSpan) * fade;
         var reach = GetReach(hitbox);
         slash.Basis = new Basis(Vector3.Forward, Mathf.DegToRad(RollDegrees));
-        slash.Draw(angle, angle + (Mathf.Sign(from - angle) * span), reach * ArcInner, reach, Color, progress >= 0f ? fade : 0f);
+        slash.Draw(angle, angle + (Mathf.Sign(from - angle) * span), reach * ArcInner, reach, Color, progress >= 0f ? fade : 0f, Halo);
     }
 
     /// <summary>進み具合に応じた刃の角度（ラジアン）。</summary>

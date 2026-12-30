@@ -316,7 +316,13 @@ public static partial class FighterSim
             state.Facing = state.MoveDir;
         }
 
-        var move = state.AttackBufferButton == InputButtons.AttackZ ? MoveId.EnemySlash : MoveId.EnemyHeavySa;
+        var move = (spec.IsBoss, state.AttackBufferButton == InputButtons.AttackZ) switch
+        {
+            (true, true) => MoveId.BossCleaver,
+            (true, false) => MoveId.BossCharge,
+            (false, true) => MoveId.EnemySlash,
+            (false, false) => MoveId.EnemyHeavySa,
+        };
         StartAttack(ref state, move, spec, ref events);
         return true;
     }
@@ -362,12 +368,6 @@ public static partial class FighterSim
         }
 
         state.VelY = move.AirOverrideVelY ?? state.VelY;
-        if (move.GroundLeapVelY > 0f && state.Grounded)
-        {
-            LeaveGround(ref state);
-            state.VelY = move.GroundLeapVelY;
-        }
-
         ApplyAttackMovement(ref state, move, spec);
         events |= FighterEvents.AttackStarted;
     }
@@ -382,6 +382,12 @@ public static partial class FighterSim
 
     private static void ApplyAttackMovement(ref FighterState state, MoveDef move, FighterSpec spec)
     {
+        if (move.GroundLeapVelY > 0f && state.MoveTick == move.GroundLeapStartTick && state.Grounded)
+        {
+            LeaveGround(ref state);
+            state.VelY = move.GroundLeapVelY;
+        }
+
         if (move.IsDivingAt(state.MoveTick))
         {
             // 縦の速度は、重力の代わりに Integrate が与える。
@@ -432,7 +438,8 @@ public static partial class FighterSim
                 break;
 
             case FighterLocomotionState.Down when state.IsDefeated:
-                if (--state.DownTimer <= 0)
+                state.DownTimer = Math.Max(state.DownTimer - 1, 0);
+                if (state.DownTimer == 0 && !spec.VanishesOnDefeat)
                 {
                     Respawn(ref state, spec, ref events);
                 }
