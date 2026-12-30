@@ -5,6 +5,9 @@ public sealed record FighterSpec
 {
     public static readonly FighterSpec Default = new();
 
+    private static readonly FighterSpec Bow = new() { Weapon = WeaponKind.Bow };
+    private static readonly FighterSpec Staff = new() { Weapon = WeaponKind.Staff };
+
     /// <summary>敵AIが操作する、プレイヤーより遅くて脆い雑魚。スキルは持たない。</summary>
     public static readonly FighterSpec EnemyDefault = new()
     {
@@ -30,6 +33,20 @@ public sealed record FighterSpec
         PushboxWidth = 1f,
         KdMax = 140f,
     };
+
+    private readonly SkillTable? _skills;
+
+    /// <summary>既定の性能に、武器種だけを変えたもの。</summary>
+    public static FighterSpec ForWeapon(WeaponKind weapon) => weapon switch
+    {
+        WeaponKind.Greatsword => Default,
+        WeaponKind.Bow => Bow,
+        WeaponKind.Staff => Staff,
+        _ => throw new ArgumentOutOfRangeException(nameof(weapon), weapon, null),
+    };
+
+    /// <summary>武器種。敵の攻撃には影響しない。</summary>
+    public WeaponKind Weapon { get; init; } = WeaponKind.Greatsword;
 
     /// <summary>ボスか。攻撃ボタンが <see cref="MoveId.BossCleaver"/> / <see cref="MoveId.BossCharge"/> になる。</summary>
     public bool IsBoss { get; init; }
@@ -71,6 +88,12 @@ public sealed record FighterSpec
 
     /// <summary>足場の端から落ちた後、地上扱いでジャンプできるティック数。</summary>
     public int CoyoteFrames { get; init; } = 4;
+
+    /// <summary>1回の滞空中に出せる空中ジャンプの回数。弓だけが二段ジャンプできる。</summary>
+    public int AirJumps => Weapon == WeaponKind.Bow && !IsEnemy ? 1 : 0;
+
+    /// <summary>空中ジャンプの初速の、<see cref="JumpVelocity"/> に対する倍率。</summary>
+    public float AirJumpVelocityScale { get; init; } = 0.92f;
 
     // --- 空中 ---
     public float Gravity { get; init; } = 34f;
@@ -138,13 +161,21 @@ public sealed record FighterSpec
     /// <summary>叩き落とされて地面に当たったときに跳ね返る初速。</summary>
     public float GroundBounceVelocity { get; init; } = 7f;
 
-    public SkillTable Skills { get; init; } = SkillTable.Default;
+    /// <summary>スキル枠の中身。指定しなければ <see cref="Weapon"/> に応じたものになる。</summary>
+    public SkillTable Skills
+    {
+        get => _skills ?? SkillTable.ForWeapon(Weapon);
+        init => _skills = value;
+    }
 
     public float MaxMp { get; init; } = 300f;
 
     /// <summary>出現・復帰した時点のMP。</summary>
     public float StartingMp { get; init; } = 100f;
-    public float MpRegenPerSecond { get; init; } = 5f;
+    public float MpRegenPerSecond { get; init; } = 1.5f;
+
+    /// <summary>杖の集中モード中の、MP自然回復の倍率。</summary>
+    public float MeditationMpRegenScale { get; init; } = 3f;
     public float MpGainOnHitReceived { get; init; } = 4f;
 
     public int MaxHp { get; init; } = 300;

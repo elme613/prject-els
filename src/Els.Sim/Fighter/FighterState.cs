@@ -9,6 +9,12 @@ public record struct FighterState
     public const byte PlayerTeam = 0;
     public const byte EnemyTeam = 1;
 
+    /// <summary>杖を持って立ち止まってから、集中モードに入るまでのティック数。</summary>
+    public const int MeditationStartTicks = 90;
+
+    /// <summary><see cref="MpGainBuffTimer"/> が残っている間の、MP回収量の倍率。</summary>
+    public const float MpGainBuffScale = 2f;
+
     public int Tick;
 
     /// <summary>陣営（<see cref="PlayerTeam"/> / <see cref="EnemyTeam"/>）。同じ陣営の攻撃は当たらない。</summary>
@@ -45,6 +51,9 @@ public record struct FighterState
 
     /// <summary>反転三角飛びを出せるか。ダッシュジャンプで得て、発動・上昇の減速（<see cref="FighterSpec.ReverseJumpMinVelY"/> 未満）・空中ダッシュ・急降下・着地で失う（1滞空1回）。</summary>
     public bool CanReverseJump;
+
+    /// <summary>この滞空中に使った空中ジャンプの回数。着地で 0 に戻る。</summary>
+    public int AirJumpsUsed;
 
     // --- 入力履歴 ---
     public InputButtons PrevButtons;
@@ -87,6 +96,12 @@ public record struct FighterState
 
     /// <summary>技によらず付いたスーパーアーマーの残りティック。</summary>
     public int SuperArmorTimer;
+
+    /// <summary>今の技を溜めているティック数。</summary>
+    public int ChargeTicks;
+
+    /// <summary>溜めている間に決めた発射角度（度）。上向きが正。技が終わると 0 に戻る。</summary>
+    public float AimAngleDeg;
 
     // --- スキルの再使用待ち（残りティック） ---
     public int SkillCd0;
@@ -134,6 +149,15 @@ public record struct FighterState
     public int ComboTimer;
     public float Mp;
 
+    /// <summary>攻撃を当てたとき・受けたときのMP回収量が増える残りティック。</summary>
+    public int MpGainBuffTimer;
+
+    /// <summary>杖を持って地上で立ち止まっているティック数。<see cref="MeditationStartTicks"/> で止まる。</summary>
+    public int MeditationTicks;
+
+    /// <summary>杖の集中モード中か。MPの自然回復が速くなる。</summary>
+    public readonly bool IsMeditating => MeditationTicks >= MeditationStartTicks;
+
     /// <summary>急降下中か。空中攻撃を出しながらの急降下も含む。</summary>
     public readonly bool IsFastFalling => Locomotion == FighterLocomotionState.FastFall || AttackFastFalling;
 
@@ -155,6 +179,9 @@ public record struct FighterState
     /// <summary>のけぞり〜起き上がりの、操作を受け付けない状態か。</summary>
     public readonly bool IsReacting => Locomotion is FighterLocomotionState.Hitstun or FighterLocomotionState.Launch
         or FighterLocomotionState.Down or FighterLocomotionState.Wakeup;
+
+    /// <summary>今のMP回収量の倍率。</summary>
+    public readonly float MpGainScale => MpGainBuffTimer > 0 ? MpGainBuffScale : 1f;
 
     public readonly int GetSkillCooldown(int slot) => slot switch
     {

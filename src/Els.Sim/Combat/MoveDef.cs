@@ -7,6 +7,9 @@ public sealed record MoveDef
     public required string Name { get; init; }
     public required int TotalTicks { get; init; }
 
+    /// <summary>通常攻撃・強攻撃として出すときに消費するMP。足りなければ発動も派生もできない。0 なら消費しない。スキルの消費は <see cref="SkillDef.MpCost"/> が持つ。</summary>
+    public float MpCost { get; init; }
+
     /// <summary>空中技か。出したら最後のポーズと攻撃判定を着地まで保ち、その間は次段への派生と急降下だけを受け付ける。</summary>
     public bool IsAirMove { get; init; }
 
@@ -63,6 +66,42 @@ public sealed record MoveDef
     /// <summary>2段目の判定。<see cref="Hitbox"/> が消えた後に出て、同じ相手へもう一度当たる。</summary>
     public HitboxDef? SecondHitbox { get; init; }
 
+    /// <summary>発射する飛び道具。当たったときの効果は <see cref="Hitbox"/> から引く。null なら発射しない。</summary>
+    public ProjectileSpawnDef? Projectile { get; init; }
+
+    /// <summary>飛び道具を発射する技でも、<see cref="Hitbox"/> を近接の判定としても出すか。</summary>
+    public bool KeepsMeleeHitbox { get; init; }
+
+    /// <summary>攻撃判定を持たない補助技か。<see cref="Hitbox"/> は演出の位置と時刻だけを表す。</summary>
+    public bool IsSupport { get; init; }
+
+    /// <summary>体や武器で直接当てる判定を持つか。</summary>
+    public bool HasMeleeHitbox => !IsSupport && (Projectile is null || KeepsMeleeHitbox);
+
+    /// <summary>飛び道具を発射した瞬間の反動。S は向きと逆へ下がる速さ、Y は空中で跳ね上がる速さ（0 なら縦の速度を変えない）。</summary>
+    public float RecoilVelS { get; init; }
+    public float RecoilVelY { get; init; }
+
+    /// <summary>当たった直後（ヒットストップ明け）に自動で派生する技。None なら派生しない。</summary>
+    public MoveId NextOnHit { get; init; }
+
+    /// <summary>スキルのボタンを押し続けている間、進行を止めて溜めるティック。0 なら溜められない。</summary>
+    public int ChargeHoldTick { get; init; }
+
+    /// <summary>発動から溜め続けられる最大のティック数。超えると自動で放つ。</summary>
+    public int MaxChargeTicks { get; init; }
+
+    /// <summary>溜めている間、上下キーで1ティックに変わる発射角度と、その上限（度、45 以下）。</summary>
+    public float AimStepDeg { get; init; }
+    public float MaxAimDeg { get; init; }
+
+    /// <summary>発動した瞬間に、入力方向へ瞬間移動する距離。0 なら移動しない。</summary>
+    public float TeleportDistance { get; init; }
+
+    /// <summary>発動した瞬間に、範囲内の味方（自身を含む）のMP回収量を増やすティック数と、その半径。0 なら付けない。</summary>
+    public int AllyMpGainBuffTicks { get; init; }
+    public float AllyMpGainBuffRadius { get; init; }
+
     /// <summary>スキルか。通常攻撃からキャンセルして出せ、スキル自身は別のスキルでキャンセルできない。</summary>
     public bool IsSkill { get; init; }
 
@@ -82,12 +121,12 @@ public sealed record MoveDef
     public bool HasSuperArmorAt(int moveTick) =>
         SuperArmorStartTick > 0 && moveTick >= SuperArmorStartTick && moveTick <= SuperArmorEndTick;
 
-    /// <summary>そのティックに出ている判定を返す。</summary>
+    /// <summary>そのティックに出ている近接の判定を返す。</summary>
     /// <param name="hitIndex">何段目の判定か（0始まり）。</param>
     public bool TryGetHitboxAt(int moveTick, out HitboxDef hitbox, out int hitIndex)
     {
         hitIndex = SecondHitbox is { } second && second.IsActiveAt(moveTick) ? 1 : 0;
         hitbox = hitIndex == 1 ? SecondHitbox!.Value : Hitbox;
-        return hitbox.IsActiveAt(moveTick);
+        return HasMeleeHitbox && hitbox.IsActiveAt(moveTick);
     }
 }

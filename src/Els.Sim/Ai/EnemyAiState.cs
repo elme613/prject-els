@@ -15,6 +15,9 @@ public record struct EnemyAiState
     /// <summary>ダッシュを出すダブルタップの残り手順。0 なら操作中ではない。</summary>
     public int DashStep;
 
+    /// <summary>プレイヤーに気づいているか。一度気づいたら、作り直されるまで追い続ける。</summary>
+    public bool Alerted;
+
     /// <summary>複数の敵が同時に同じ行動を取らないよう、番号ごとに最初の待ち時間と攻撃の順番をずらす。</summary>
     public static EnemyAiState Create(int index) => new()
     {

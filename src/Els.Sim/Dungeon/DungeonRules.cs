@@ -3,7 +3,11 @@ namespace Els.Sim;
 /// <summary>ダンジョンの構成（不変）。エリアの範囲・敵の配置・評価の基準と、各ファイター枠の性能を持つ。</summary>
 public sealed class DungeonRules
 {
-    // --- ファイターの枠。ウェーブごとに増減させず、いない敵は FighterState.IsVanished の状態で置いておく ---
+    /// <summary>一緒に挑める人数の上限。</summary>
+    public const int MaxPlayers = 4;
+
+    // --- 1人用のファイターの枠。ウェーブごとに増減させず、いない敵は FighterState.IsVanished の状態で置いておく。
+    // --- 複数人では敵の枠が人数分だけ後ろへずれるので、BossIndex などのプロパティを使う ---
     public const int Player = 0;
     public const int FirstMinion = 1;
     public const int MinionCount = 3;
@@ -22,6 +26,9 @@ public sealed class DungeonRules
 
     public const int BossIntroTicks = 60;
 
+    /// <summary>複数人で始めるときの、隣のプレイヤーとの間隔。</summary>
+    public const float PlayerSpacing = 1.2f;
+
     /// <summary>撃破された敵が、倒れてから消えるまでのティック数。</summary>
     public const int VanishTicks = 45;
 
@@ -32,16 +39,35 @@ public sealed class DungeonRules
     private readonly FighterSpec[] _specs;
     private readonly LineMap[] _lockedMaps;
 
+    /// <summary>1人用の構成を作る。</summary>
     /// <param name="map">ロックのない、ステージ全体の地形。</param>
     public DungeonRules(LineMap map, FighterSpec playerSpec)
+        : this(map, new ReadOnlySpan<FighterSpec>(in playerSpec))
     {
-        Map = map;
+    }
 
-        // プレイヤーは敗北画面の間、倒れたまま起き上がらない。
-        _specs = new FighterSpec[FighterCount];
+    /// <summary>1〜<see cref="MaxPlayers"/> 人用の構成を作る。</summary>
+    /// <param name="map">ロックのない、ステージ全体の地形。</param>
+    /// <param name="playerSpecs">各プレイヤーの性能。長さがそのまま人数になる。</param>
+    public DungeonRules(LineMap map, ReadOnlySpan<FighterSpec> playerSpecs)
+    {
+        if (playerSpecs.Length is < 1 or > MaxPlayers)
+        {
+            throw new ArgumentException($"プレイヤーは 1〜{MaxPlayers} 人である必要があります: {playerSpecs.Length}", nameof(playerSpecs));
+        }
+
+        Map = map;
+        PlayerCount = playerSpecs.Length;
+
+        // プレイヤーは敗北画面の間や、仲間が戦っている間、倒れたまま起き上がらない。
+        _specs = new FighterSpec[TotalFighterCount];
         Array.Fill(_specs, FighterSpec.EnemyDefault with { VanishesOnDefeat = true, RespawnFrames = VanishTicks });
-        _specs[Player] = playerSpec with { VanishesOnDefeat = true };
-        _specs[Boss] = FighterSpec.BossDefault;
+        for (var i = 0; i < playerSpecs.Length; i++)
+        {
+            _specs[i] = playerSpecs[i] with { VanishesOnDefeat = true };
+        }
+
+        _specs[BossIndex] = FighterSpec.BossDefault;
 
         // ステップ中に確保しないよう、起こり得る範囲をすべて先に作っておく。
         _lockedMaps =
@@ -57,7 +83,19 @@ public sealed class DungeonRules
     /// <summary>ロックのない、ステージ全体の地形。</summary>
     public LineMap Map { get; }
 
-    /// <summary>各枠の性能。並びは <see cref="Player"/>・雑魚・<see cref="Boss"/>。</summary>
+    /// <summary>プレイヤーの人数。プレイヤーの枠は 0 から始まる。</summary>
+    public int PlayerCount { get; }
+
+    /// <summary>最初の雑魚の枠。1人用では <see cref="FirstMinion"/> と同じ。</summary>
+    public int FirstMinionIndex => PlayerCount;
+
+    /// <summary>ボスの枠。1人用では <see cref="Boss"/> と同じ。</summary>
+    public int BossIndex => FirstMinionIndex + MinionCount;
+
+    /// <summary>全ファイターの枠の数。1人用では <see cref="FighterCount"/> と同じ。</summary>
+    public int TotalFighterCount => BossIndex + 1;
+
+    /// <summary>各枠の性能。並びはプレイヤー・雑魚・ボス。</summary>
     public ReadOnlySpan<FighterSpec> Specs => _specs;
 
     /// <summary>今のエリアロックを反映した地形。</summary>

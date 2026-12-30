@@ -12,11 +12,25 @@ public record struct WorldState
     /// <summary>暗転を起こしたスキル。</summary>
     public MoveId SkillFreezeMove;
 
+    /// <summary>デバッグ用。スキルの再使用待ちを常になくすか。</summary>
+    public bool ZeroCooldowns;
+
+    /// <summary>デバッグ用。プレイヤー陣営のHPとMPを常に最大に保つか。</summary>
+    public bool InfiniteHpMp;
+
     public WorldState()
     {
     }
 
     public readonly bool IsSkillFreezing => SkillFreezeTicks > 0;
+
+    /// <summary>暗転を解く。デバッグ用の設定は残す。</summary>
+    public void EndSkillFreeze()
+    {
+        SkillFreezeTicks = 0;
+        SkillFreezeOwnerIndex = -1;
+        SkillFreezeMove = MoveId.None;
+    }
 
     /// <summary>暗転によって、このファイターの時間が止まっているか。</summary>
     public readonly bool IsTimeStopped(int fighterIndex) => IsSkillFreezing && fighterIndex != SkillFreezeOwnerIndex;

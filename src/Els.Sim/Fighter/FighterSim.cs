@@ -31,7 +31,7 @@ public static partial class FighterSim
         var dashDir = UpdateDoubleTap(ref state, held, pressed, spec, frozen);
         var jumpPressed = (pressed & JumpButtons) != 0;
         UpdateBuffers(ref state, pressed, jumpPressed, dashDir, spec, frozen);
-        UpdateSkillCooldowns(ref state);
+        UpdateRealTimeTimers(ref state);
         state.PrevButtons = held;
 
         if (frozen)
@@ -52,7 +52,7 @@ public static partial class FighterSim
         {
             UpdateReaction(ref state, spec, ref events);
         }
-        else if (!TryStartSkill(ref state, spec, ref events) && !UpdateAttack(ref state, ref dashDir, spec, ref events))
+        else if (!TryStartSkill(ref state, spec, map, ref events) && !UpdateAttack(ref state, ref dashDir, spec, ref events))
         {
             if (state.Grounded)
             {
@@ -67,6 +67,9 @@ public static partial class FighterSim
         // 技を出した・派生したのと同じティックに押した↓も拾えるよう、技の処理の後に見る。
         TryStartAttackFastFall(ref state, pressed, spec, ref events);
         Integrate(ref state, spec, map, ref events);
+        state.MeditationTicks = spec.Weapon == WeaponKind.Staff && state is { Grounded: true, Locomotion: FighterLocomotionState.Idle }
+            ? Math.Min(state.MeditationTicks + 1, FighterState.MeditationStartTicks)
+            : 0;
         return state;
     }
 
@@ -241,6 +244,13 @@ public static partial class FighterSim
             state.CoyoteTimer--;
         }
 
+        // 先行入力は押した瞬間にしか入らないので、押しっぱなしでは出ない。
+        if (state.JumpBufferTimer > 0 && CanAirJump(state, spec))
+        {
+            StartAirJump(ref state, spec, ref events);
+            return;
+        }
+
         if (dashDir != 0)
         {
             StartAirDash(ref state, spec, ref events);
@@ -343,11 +353,13 @@ public static partial class FighterSim
             if (!map.IsSupported(state.S, state.Y))
             {
                 // 体の押し出しですでに足場の外へ出ているときは、戻しても宙に浮くだけなのでそのまま落とす。
+                var move = state.ActiveMove != MoveId.None ? spec.Moves[state.ActiveMove] : null;
                 var stopsAtEdge = state.Locomotion is FighterLocomotionState.Down or FighterLocomotionState.Wakeup
-                    || (state.ActiveMove != MoveId.None && spec.Moves[state.ActiveMove].IsSkill);
+                    || move is { IsSkill: true }
+                    || (move is { RecoilVelS: > 0f } && state.VelS * state.Facing < 0f);
                 if (stopsAtEdge && map.IsSupported(previousS, state.Y))
                 {
-                    // 倒れたままの滑りと、MPを払ったスキルでは足場から落ちず、端で止まる。通常攻撃の踏み込みでは、技を打ち切って落ちる。
+                    // 倒れたままの滑り、MPを払ったスキル、撃った反動では足場から落ちず、端で止まる。通常攻撃の踏み込みでは、技を打ち切って落ちる。
                     state.S = previousS;
                     state.VelS = 0f;
                     return;
@@ -421,6 +433,7 @@ public static partial class FighterSim
         state.VelY = 0f;
         state.Grounded = true;
         state.CanReverseJump = false;
+        state.AirJumpsUsed = 0;
         state.CoyoteTimer = 0;
         state.DropThroughTimer = 0;
         state.DropThroughY = 0f;
@@ -542,6 +555,27 @@ public static partial class FighterSim
         }
 
         state.StateTicks = 0;
+    }
+
+    private static bool CanAirJump(in FighterState state, FighterSpec spec) =>
+        !state.Grounded && state.AirJumpsUsed < spec.AirJumps;
+
+    /// <summary>空中ジャンプ。左右を入れていればそちらへ向き直る。進行方向を保つ限り、ダッシュの勢いは残す。</summary>
+    private static void StartAirJump(ref FighterState state, FighterSpec spec, ref FighterEvents events)
+    {
+        LeaveGround(ref state);
+        state.AirJumpsUsed++;
+        state.VelY = spec.JumpVelocity * spec.AirJumpVelocityScale;
+        state.DashMomentum &= state.MoveDir != -state.Facing;
+        if (!state.DashMomentum && state.MoveDir != 0)
+        {
+            state.Facing = state.MoveDir;
+            state.VelS = state.MoveDir * spec.AirSpeed;
+        }
+
+        state.Locomotion = state.DashMomentum ? FighterLocomotionState.DashJump : FighterLocomotionState.Jump;
+        state.StateTicks = 0;
+        events |= FighterEvents.Jumped;
     }
 
     private static void StartDropThrough(ref FighterState state, FighterSpec spec, ref FighterEvents events)

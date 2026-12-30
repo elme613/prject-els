@@ -1,7 +1,7 @@
 namespace Els.Sim;
 
 /// <summary><see cref="MoveId"/> から技定義を引く不変の表。</summary>
-public sealed class MoveTable
+public sealed partial class MoveTable
 {
     public static readonly MoveTable Default = CreateDefault();
 
@@ -31,6 +31,20 @@ public sealed class MoveTable
                 && (second.StartTick <= box.EndTick || second.EndTick < second.StartTick || second.EndTick > move.TotalTicks))
             {
                 throw new ArgumentException($"{move.Id} の2段目の判定は、1段目が消えた後に出す必要があります: {second.StartTick}..{second.EndTick}");
+            }
+
+            if (move.Projectile is { } shot
+                && (shot.SpawnTick < 1 || shot.LastSpawnTick > move.TotalTicks || shot.LifeTicks < 1
+                    || shot.Count is < 1 or > CombatWorld.MaxProjectiles || shot.SpreadAngleDeg * (shot.Count - 1) > 90f))
+            {
+                throw new ArgumentException($"{move.Id} の飛び道具の定義が不正です: {shot}");
+            }
+
+            if (move.ChargeHoldTick > 0
+                && (move.Projectile is not { } aimed || move.ChargeHoldTick >= aimed.SpawnTick
+                    || move.MaxAimDeg + (aimed.SpreadAngleDeg * (aimed.Count - 1) * 0.5f) > 45f))
+            {
+                throw new ArgumentException($"{move.Id} の溜めは、発射より前のティックで、角度を ±45° 以内にする必要があります。");
             }
 
             _moves[(int)move.Id] = move;
@@ -357,6 +371,7 @@ public sealed class MoveTable
             ComboCancelStartTick = 15,
             AirOverrideVelS = 5.5f,
             AirOverrideVelY = 6f,
+            NextZ = MoveId.DashJumpXZ,
             NextX = MoveId.DashJumpX2,
             Hitbox = new HitboxDef
             {
@@ -374,11 +389,11 @@ public sealed class MoveTable
             IsAirMove = true,
             CancelOnLanding = true,
 
-            // 一瞬浮いて構えてから突っ込む。
+            // 一瞬浮いて構えてから、真下へ垂直に突き下ろす。
             AirOverrideVelS = 3f,
             AirOverrideVelY = 3f,
             DiveStartTick = 8,
-            DiveVelS = 8.5f,
+            DiveVelS = 0f,
             DiveVelY = -18.5f,
             Hitbox = new HitboxDef
             {
@@ -387,6 +402,32 @@ public sealed class MoveTable
                 Damage = 34, MpGain = 9f, KnockdownValue = 45f,
                 HitstunTicks = 38, HitstopTicks = 9, KnockbackS = 11.0f, LaunchY = 7.5f,
                 ForceKnockdown = true,
+            },
+        },
+        new MoveDef
+        {
+            Id = MoveId.DashJumpXZ,
+            Name = "ダッシュ空中XZ ローリングアタック",
+            TotalTicks = 40,
+            IsAirMove = true,
+            CancelOnLanding = true,
+
+            // 一瞬だけ浮いて回り始め、前へ進みながら斜めに急降下する。判定は体の周りをぐるりと覆う。
+            AirOverrideVelS = 5.5f,
+            AirOverrideVelY = 2f,
+            DiveStartTick = 5,
+            DiveVelS = 7f,
+            DiveVelY = -22f,
+
+            // 着地を待つ間は最後のティックで止まるので、出した瞬間から着地まで途切れない。
+            SuperArmorStartTick = 1,
+            SuperArmorEndTick = 40,
+            Hitbox = new HitboxDef
+            {
+                StartTick = 6, EndTick = 40,
+                OffsetS = 0.35f, OffsetY = 0.7f, Width = 2.5f, Height = 2.4f,
+                Damage = 26, MpGain = 7f, KnockdownValue = 24f,
+                HitstunTicks = 34, HitstopTicks = 6, KnockbackS = 4.5f, LaunchY = 6f,
             },
         },
 
@@ -412,7 +453,7 @@ public sealed class MoveTable
                 StartTick = 8, EndTick = 19,
                 OffsetS = 0.75f, OffsetY = 0.8f, Width = 2.8f, Height = 1.5f,
                 Damage = 35, KnockdownValue = 14f,
-                HitstunTicks = 36, HitstopTicks = 5, KnockbackS = 3.5f,
+                HitstunTicks = 36, HitstopTicks = 5, TargetHitstopTicks = 8, KnockbackS = 3.5f,
             },
         },
         new MoveDef
@@ -537,15 +578,15 @@ public sealed class MoveTable
         {
             Id = MoveId.BossCleaver,
             Name = "ボス 大剣薙ぎ払い",
-            TotalTicks = 42,
-            SuperArmorStartTick = 8,
-            SuperArmorEndTick = 22,
+            TotalTicks = 62,
+            SuperArmorStartTick = 1,
+            SuperArmorEndTick = 40,
             StepSpeed = 3f,
-            StepStartTick = 10,
-            StepEndTick = 16,
+            StepStartTick = 31,
+            StepEndTick = 39,
             Hitbox = new HitboxDef
             {
-                StartTick = 16, EndTick = 22,
+                StartTick = 34, EndTick = 40,
                 OffsetS = 1.5f, OffsetY = 1f, Width = 2.8f, Height = 2f,
                 Damage = 24, MpGain = 4f, KnockdownValue = 30f,
                 HitstunTicks = 30, HitstopTicks = 6, KnockbackS = 6.5f,
@@ -555,15 +596,15 @@ public sealed class MoveTable
         {
             Id = MoveId.BossCharge,
             Name = "ボス 突進",
-            TotalTicks = 48,
+            TotalTicks = 72,
             SuperArmorStartTick = 1,
-            SuperArmorEndTick = 34,
+            SuperArmorEndTick = 54,
             StepSpeed = 11.5f,
-            StepStartTick = 20,
-            StepEndTick = 34,
+            StepStartTick = 40,
+            StepEndTick = 54,
             Hitbox = new HitboxDef
             {
-                StartTick = 20, EndTick = 34,
+                StartTick = 40, EndTick = 54,
                 OffsetS = 0.9f, OffsetY = 0.95f, Width = 2.2f, Height = 1.9f,
                 Damage = 32, MpGain = 6f, KnockdownValue = 50f,
                 HitstunTicks = 36, HitstopTicks = 7, KnockbackS = 9.5f, LaunchY = 6.5f,
@@ -574,20 +615,21 @@ public sealed class MoveTable
         {
             Id = MoveId.BossQuake,
             Name = "ボス 大地砕き",
-            TotalTicks = 56,
+            TotalTicks = 78,
             IsSkill = true,
             SuperArmorStartTick = 1,
-            SuperArmorEndTick = 36,
+            SuperArmorEndTick = 56,
 
             // 深くかがんで溜め、跳び上がって頂点で構えてから落ちる。判定は着地の衝撃波だけに付く。
-            GroundLeapStartTick = 9,
-            GroundLeapVelY = 11f,
-            DiveStartTick = 23,
-            DiveVelY = -28f,
-            LandingImpactTick = 26,
+            // 頂点は最も低い足場(2.3m)より下に抑え、跳んだ先の足場に乗ってしまわないようにする。
+            GroundLeapStartTick = 29,
+            GroundLeapVelY = 13.2f,
+            DiveStartTick = 43,
+            DiveVelY = -32f,
+            LandingImpactTick = 46,
             Hitbox = new HitboxDef
             {
-                StartTick = 26, EndTick = 34,
+                StartTick = 46, EndTick = 54,
                 OffsetS = 0f, OffsetY = 1f, Width = 5.4f, Height = 2f,
                 Damage = 42, MpGain = 8f, KnockdownValue = 60f,
                 HitstunTicks = 40, HitstopTicks = 9, KnockbackS = 10.5f, LaunchY = 8f,
@@ -595,5 +637,8 @@ public sealed class MoveTable
                 KnockbackAwayFromAttacker = true,
             },
         },
+
+        .. CreateBowMoves(),
+        .. CreateStaffMoves(),
     ]);
 }

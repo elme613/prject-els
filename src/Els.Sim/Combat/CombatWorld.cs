@@ -9,6 +9,9 @@ public static class CombatWorld
     /// <summary>作業領域をスタックに置くための上限。</summary>
     public const int MaxFighters = 16;
 
+    /// <summary>飛び道具の枠の推奨数。連射と矢の雨が重なっても足りる。</summary>
+    public const int MaxProjectiles = 32;
+
     /// <summary>当て続けている間、コンボ数を保持するティック数。</summary>
     public const int ComboTimeoutTicks = 90;
 
@@ -41,19 +44,45 @@ public static class CombatWorld
         ReadOnlySpan<FighterSpec> specs,
         LineMap map,
         Span<FighterEvents> events,
-        ref WorldState world)
+        ref WorldState world) =>
+        Step(fighters, inputs, specs, map, events, ref world, []);
+
+    /// <summary>
+    /// 飛び道具のある対戦用の1ティック。弾の発射・移動・当たりも解決し、スキルの暗転中は弾も止まる。
+    /// </summary>
+    /// <param name="projectiles">飛び道具の枠。その場で次のティックへ更新する。空いている枠がなければ、新しい弾は出ない。</param>
+    /// <inheritdoc cref="Step(Span{FighterState}, ReadOnlySpan{InputFrame}, ReadOnlySpan{FighterSpec}, LineMap, Span{FighterEvents}, ref WorldState)"/>
+    public static void Step(
+        Span<FighterState> fighters,
+        ReadOnlySpan<InputFrame> inputs,
+        ReadOnlySpan<FighterSpec> specs,
+        LineMap map,
+        Span<FighterEvents> events,
+        ref WorldState world,
+        Span<ProjectileState> projectiles)
     {
         Validate(fighters, inputs, specs, events);
+
+        // スキルの発動条件を満たせるよう、進める前にも適用する。
+        ApplyCheats(fighters, specs, world);
         if (world.IsSkillFreezing)
         {
-            StepSkillFreeze(fighters, inputs, specs, map, events, ref world);
+            StepSkillFreeze(fighters, inputs, specs, map, events, ref world, projectiles);
+            ApplyCheats(fighters, specs, world);
             return;
         }
 
-        world = new WorldState();
+        // 今ある弾を先に動かし、このティックに出た弾は発射位置で当たりを見る。
+        Span<bool> stopped = stackalloc bool[projectiles.Length];
+        for (var i = 0; i < projectiles.Length; i++)
+        {
+            stopped[i] = projectiles[i].Active && ProjectileSim.Move(ref projectiles[i], map);
+        }
+
+        world.EndSkillFreeze();
         for (var i = 0; i < fighters.Length; i++)
         {
-            StepFighter(ref fighters[i], inputs[i], specs[i], map, out events[i]);
+            StepFighter(ref fighters[i], i, inputs[i], specs[i], map, out events[i], projectiles);
 
             // 同じティックに複数人が発動したら、番号の若い方の暗転だけを採用する。
             // 押し出されて宙に浮いた瞬間に出したスキルは、そのティックで打ち切られて技が残らない。
@@ -71,8 +100,56 @@ public static class CombatWorld
             }
         }
 
+        ApplyAllyBuffs(fighters, specs, events);
         ResolvePushboxes(fighters, specs, map);
-        ResolveHits(fighters, specs, events, friendlyFire: false);
+        ResolveHits(fighters, specs, events, friendlyFire: false, world.InfiniteHpMp);
+        ResolveProjectiles(fighters, specs, events, projectiles, stopped, world.InfiniteHpMp);
+        ApplyCheats(fighters, specs, world);
+    }
+
+    /// <summary>デバッグ用の設定を反映する。</summary>
+    private static void ApplyCheats(Span<FighterState> fighters, ReadOnlySpan<FighterSpec> specs, in WorldState world)
+    {
+        for (var i = 0; i < fighters.Length; i++)
+        {
+            if (world.ZeroCooldowns)
+            {
+                fighters[i].ResetSkillCooldowns();
+            }
+
+            if (world.InfiniteHpMp && fighters[i] is { Team: FighterState.PlayerTeam, IsDefeated: false })
+            {
+                fighters[i].RefillResources(specs[i]);
+            }
+        }
+    }
+
+    /// <summary>このティックに発動した補助スキルの効果を、範囲内の味方全員（自身を含む）へ付ける。</summary>
+    private static void ApplyAllyBuffs(
+        Span<FighterState> fighters, ReadOnlySpan<FighterSpec> specs, ReadOnlySpan<FighterEvents> events)
+    {
+        for (var i = 0; i < fighters.Length; i++)
+        {
+            var caster = fighters[i];
+            if ((events[i] & FighterEvents.SkillActivated) == 0
+                || caster.ActiveMove == MoveId.None
+                || specs[i].Moves[caster.ActiveMove] is not { AllyMpGainBuffTicks: > 0 } move)
+            {
+                continue;
+            }
+
+            for (var t = 0; t < fighters.Length; t++)
+            {
+                ref var ally = ref fighters[t];
+                var (ds, dy) = (ally.S - caster.S, ally.Y - caster.Y);
+                if (ally.Team == caster.Team
+                    && !ally.IsDefeated
+                    && (ds * ds) + (dy * dy) <= move.AllyMpGainBuffRadius * move.AllyMpGainBuffRadius)
+                {
+                    ally.MpGainBuffTimer = Math.Max(ally.MpGainBuffTimer, move.AllyMpGainBuffTicks);
+                }
+            }
+        }
     }
 
     /// <summary>
@@ -96,7 +173,7 @@ public static class CombatWorld
         }
 
         ResolvePushboxes(fighters, specs, map);
-        ResolveHits(fighters, specs, events, friendlyFire: true);
+        ResolveHits(fighters, specs, events, friendlyFire: true, infinitePlayerHp: false);
     }
 
     private static void Validate(
@@ -119,25 +196,36 @@ public static class CombatWorld
         ReadOnlySpan<FighterSpec> specs,
         LineMap map,
         Span<FighterEvents> events,
-        ref WorldState world)
+        ref WorldState world,
+        Span<ProjectileState> projectiles)
     {
         events.Clear();
         var owner = world.SkillFreezeOwnerIndex;
-        StepFighter(ref fighters[owner], inputs[owner], specs[owner], map, out events[owner]);
+        StepFighter(ref fighters[owner], owner, inputs[owner], specs[owner], map, out events[owner], projectiles);
         if (--world.SkillFreezeTicks == 0)
         {
-            world = new WorldState();
+            world.EndSkillFreeze();
         }
     }
 
     private static void StepFighter(
-        ref FighterState fighter, InputFrame input, FighterSpec spec, LineMap map, out FighterEvents events)
+        ref FighterState fighter,
+        int index,
+        InputFrame input,
+        FighterSpec spec,
+        LineMap map,
+        out FighterEvents events,
+        Span<ProjectileState> projectiles)
     {
+        var (attackId, moveTick) = (fighter.AttackInstanceId, fighter.MoveTick);
         fighter = FighterSim.Step(fighter, input, spec, map, out events);
         if (!fighter.IsDefeated)
         {
-            fighter.Mp = MathF.Min(spec.MaxMp, fighter.Mp + (spec.MpRegenPerSecond * FighterSim.Dt));
+            var regen = spec.MpRegenPerSecond * (fighter.IsMeditating ? spec.MeditationMpRegenScale : 1f);
+            fighter.Mp = MathF.Min(spec.MaxMp, fighter.Mp + (regen * FighterSim.Dt));
         }
+
+        ProjectileSim.Spawn(fighter, index, spec, map, attackId, moveTick, projectiles);
     }
 
     /// <summary>高さの重なる体同士を水平に押し離す。ダウン中・無敵中の相手、頭上を飛び越える相手、すり抜ける技の最中はすり抜ける。</summary>
@@ -193,7 +281,11 @@ public static class CombatWorld
     /// 全組み合わせの当たりを調べてからまとめて適用する。相打ちの結果が配列の並び順で変わらないようにするため。
     /// </summary>
     private static void ResolveHits(
-        Span<FighterState> fighters, ReadOnlySpan<FighterSpec> specs, Span<FighterEvents> events, bool friendlyFire)
+        Span<FighterState> fighters,
+        ReadOnlySpan<FighterSpec> specs,
+        Span<FighterEvents> events,
+        bool friendlyFire,
+        bool infinitePlayerHp)
     {
         var count = fighters.Length;
         Span<Attack> attacks = stackalloc Attack[count];
@@ -247,27 +339,131 @@ public static class CombatWorld
             if (hits[i])
             {
                 var t = i % count;
-                ApplyToTarget(ref fighters[t], attacks[i / count], specs[t], ref events[t]);
+                ApplyToTarget(ref fighters[t], attacks[i / count], specs[t], ref events[t], infinitePlayerHp);
             }
         }
+    }
+
+    /// <summary>飛び道具の当たりを枠の順に解決し、当たった弾・触れた弾・寿命の尽きた弾を消す。</summary>
+    /// <param name="stopped">このティックに壁か床へ触れた弾。</param>
+    private static void ResolveProjectiles(
+        Span<FighterState> fighters,
+        ReadOnlySpan<FighterSpec> specs,
+        Span<FighterEvents> events,
+        Span<ProjectileState> projectiles,
+        ReadOnlySpan<bool> stopped,
+        bool infinitePlayerHp)
+    {
+        for (var i = 0; i < projectiles.Length; i++)
+        {
+            ref var projectile = ref projectiles[i];
+            if (!projectile.Active)
+            {
+                continue;
+            }
+
+            var touched = FindNearestTarget(fighters, specs, projectile);
+            var ends = stopped[i] || --projectile.LifeTicks <= 0 || (touched >= 0 && !projectile.Piercing);
+            if (projectile.Piercing || (ends && projectile.BlastHalfWidth > 0f))
+            {
+                // 貫通と爆発は、範囲内の全員に当たる。
+                var box = ends ? projectile.GetBlastBox() : projectile.GetBox();
+                for (var t = 0; t < fighters.Length; t++)
+                {
+                    if (CanHit(fighters[t], specs[t], t, projectile, box))
+                    {
+                        ApplyProjectile(fighters, specs, events, ref projectile, t, infinitePlayerHp);
+                    }
+                }
+            }
+            else if (touched >= 0)
+            {
+                ApplyProjectile(fighters, specs, events, ref projectile, touched, infinitePlayerHp);
+            }
+
+            projectile.Active = !ends;
+        }
+    }
+
+    /// <summary>弾に触れている相手のうち、最も手前（飛んできた側）の1人。いなければ -1。</summary>
+    private static int FindNearestTarget(
+        ReadOnlySpan<FighterState> fighters, ReadOnlySpan<FighterSpec> specs, in ProjectileState projectile)
+    {
+        var nearest = -1;
+        var box = projectile.GetBox();
+        for (var t = 0; t < fighters.Length; t++)
+        {
+            if (CanHit(fighters[t], specs[t], t, projectile, box)
+                && (nearest < 0 || (fighters[t].S - fighters[nearest].S) * projectile.Facing < 0f))
+            {
+                nearest = t;
+            }
+        }
+
+        return nearest;
+    }
+
+    private static bool CanHit(
+        in FighterState target, FighterSpec spec, int index, in ProjectileState projectile, in CombatBox box) =>
+        index != projectile.OwnerIndex
+        && target.Team != projectile.Team
+        && !target.IsInvincible
+        && !projectile.HasHit(index)
+        && box.Overlaps(CombatBox.GetHurtbox(target, spec));
+
+    private static void ApplyProjectile(
+        Span<FighterState> fighters,
+        ReadOnlySpan<FighterSpec> specs,
+        Span<FighterEvents> events,
+        ref ProjectileState projectile,
+        int target,
+        bool infinitePlayerHp)
+    {
+        projectile.HitTargets |= 1u << target;
+        var owner = projectile.OwnerIndex;
+        var hitbox = specs[owner].Moves[projectile.SourceMove].Hitbox;
+
+        // 離れた相手に当たるたびに射手が固まらないよう、ヒットストップは当てられた側にだけかける。
+        // 別の技に移った後の弾で、今の技がキャンセル可能になることもない。
+        ref var attacker = ref fighters[owner];
+        attacker.MoveHitConnected |= attacker.ActiveMove == projectile.SourceMove && attacker.AttackInstanceId == projectile.AttackInstanceId;
+        CreditHit(ref attacker, hitbox, specs[owner], ref events[owner]);
+
+        // 同じ攻撃者の近接攻撃の記録を消して二重に当たらないよう、弾は別の攻撃者番号で記録する。
+        var record = new HitRecord(MaxFighters + owner, projectile.AttackInstanceId, projectile.ShotIndex);
+        var attack = new Attack(hitbox, projectile.Facing, projectile.S, record);
+        ApplyToTarget(ref fighters[target], attack, specs[target], ref events[target], infinitePlayerHp);
     }
 
     private static void ApplyToAttacker(ref FighterState attacker, in HitboxDef hitbox, FighterSpec spec, ref FighterEvents events)
     {
         attacker.HitstopTimer = Math.Max(attacker.HitstopTimer, hitbox.HitstopTicks);
         attacker.MoveHitConnected = true;
+        CreditHit(ref attacker, hitbox, spec, ref events);
+    }
+
+    /// <summary>当てた側のコンボ数とMPを増やす。</summary>
+    private static void CreditHit(ref FighterState attacker, in HitboxDef hitbox, FighterSpec spec, ref FighterEvents events)
+    {
         attacker.ComboCount++;
         attacker.ComboTimer = ComboTimeoutTicks;
-        attacker.Mp = MathF.Min(spec.MaxMp, attacker.Mp + hitbox.MpGain);
+        attacker.Mp = MathF.Min(spec.MaxMp, attacker.Mp + (hitbox.MpGain * attacker.MpGainScale));
         events |= FighterEvents.HitLanded;
     }
 
-    private static void ApplyToTarget(ref FighterState target, in Attack attack, FighterSpec spec, ref FighterEvents events)
+    /// <param name="infinitePlayerHp">プレイヤー陣営のHPを減らさないか（<see cref="WorldState.InfiniteHpMp"/>）。</param>
+    private static void ApplyToTarget(
+        ref FighterState target, in Attack attack, FighterSpec spec, ref FighterEvents events, bool infinitePlayerHp)
     {
         ref readonly var hitbox = ref attack.Hitbox;
         target.RecentHits.Add(attack.Record);
-        target.Hp = Math.Max(target.Hp - hitbox.Damage, 0);
-        target.Mp = MathF.Min(spec.MaxMp, target.Mp + spec.MpGainOnHitReceived);
+        if (!infinitePlayerHp || target.Team != FighterState.PlayerTeam)
+        {
+            target.Hp = Math.Max(target.Hp - hitbox.Damage, 0);
+        }
+
+        target.Mp = MathF.Min(spec.MaxMp, target.Mp + (spec.MpGainOnHitReceived * target.MpGainScale));
+        target.MeditationTicks = 0;
         if (target.IsSuperArmor && !target.IsDefeated)
         {
             target.HitstopTimer = Math.Max(target.HitstopTimer, Math.Min(hitbox.EffectiveTargetHitstopTicks, SuperArmorHitstopTicks));

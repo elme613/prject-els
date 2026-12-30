@@ -25,8 +25,11 @@ public enum MoveId : byte
     DashJumpZ3,
     DashJumpX1,
 
-    /// <summary>斜め下へ突っ込む急降下攻撃。</summary>
+    /// <summary>真下へ突き下ろす急降下攻撃。</summary>
     DashJumpX2,
+
+    /// <summary>DashJumpX1 からの Z 派生。前転しながら落ちる回転斬り。</summary>
+    DashJumpXZ,
 
     // --- スキル ---
     SkillRush,
@@ -49,4 +52,69 @@ public enum MoveId : byte
 
     /// <summary>跳び上がって叩きつける、全方位の衝撃波。</summary>
     BossQuake,
+
+    // --- 弓（Z は蹴り、X は矢） ---
+    BowZ1,
+    BowZ2,
+
+    /// <summary>左右の脚で続けて蹴る二段蹴り。</summary>
+    BowZ3,
+
+    /// <summary>サマーソルト蹴り。</summary>
+    BowZ4,
+    BowZZX,
+    BowX1,
+    BowX2,
+    BowX3,
+    BowXXZ,
+    BowDashZ,
+    BowDashX,
+    BowJumpZ,
+    BowJumpX,
+    BowDashJumpZ1,
+    BowDashJumpZ2,
+    BowDashJumpZ3,
+    BowDashJumpX1,
+
+    BowDashJumpX2,
+    BowDashJumpX3,
+    BowSkillRailStinger,
+
+    /// <summary>跳びながらの突撃。当たると <see cref="BowSkillAssaultKickFinish"/> へ自動で派生する。</summary>
+    BowSkillAssaultKick,
+    BowSkillAssaultKickFinish,
+    BowSkillArrowRain,
+    BowSkillPhoenixStrike,
+
+    // --- 杖（Z は殴り、X は火球） ---
+    StaffZ1,
+    StaffZ2,
+    StaffZ3,
+    StaffZ4,
+    StaffZZX,
+    StaffX1,
+    StaffX2,
+    StaffX3,
+    StaffXXZ,
+    StaffDashZ,
+    StaffDashX,
+    StaffJumpZ,
+    StaffJumpX,
+    StaffDashJumpZ1,
+    StaffDashJumpZ2,
+    StaffDashJumpZ3,
+    StaffDashJumpX1,
+
+    StaffDashJumpX2,
+
+    /// <summary>着弾すると爆発する大火球。</summary>
+    StaffDashJumpX3,
+
+    /// <summary>入力方向への瞬間移動。</summary>
+    StaffSkillTeleport,
+
+    /// <summary>周囲の味方のMP回収量を増やす魔力の柱。</summary>
+    StaffSkillManaPillar,
+    StaffSkillMeteorDrop,
+    StaffSkillGigaFlare,
 }

@@ -116,6 +116,23 @@ public sealed class LineMap
         return found;
     }
 
+    /// <summary>prevY → nextY の下降で触れる、すり抜けられない床を探す。飛び道具用で、すり抜け足場は無視する。</summary>
+    public bool TryFindSolidFloor(float s, float prevY, float nextY, out float floorY)
+    {
+        var found = nextY <= GroundY;
+        floorY = GroundY;
+        foreach (var p in _platforms)
+        {
+            if (!p.IsOneWay && p.ContainsS(s) && prevY >= p.Y && nextY <= p.Y && (!found || p.Y > floorY))
+            {
+                found = true;
+                floorY = p.Y;
+            }
+        }
+
+        return found;
+    }
+
     /// <summary>足元（s, y）に立てる床があるか。接地中のYは床の高さへ厳密にスナップされている前提。</summary>
     public bool IsSupported(float s, float y)
     {

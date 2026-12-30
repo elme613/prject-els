@@ -287,10 +287,10 @@ public class Phase4DungeonTests
         Assert.True(BossSpec is { IsEnemy: true, IsBoss: true, MaxHp: 900, WalkSpeed: 3f, DashSpeed: 6.5f });
         Assert.True(BossSpec is { HurtboxWidth: 1.15f, HurtboxHeight: 1.95f, PushboxWidth: 1f, KdMax: 140f });
 
-        AssertMove(MoveId.BossCleaver, 42, (8, 22), (16, 22), (2.8f, 2f), 24, 6, (6.5f, 0f), false);
-        AssertMove(MoveId.BossCharge, 48, (1, 34), (20, 34), (2.2f, 1.9f), 32, 7, (9.5f, 6.5f), true);
-        AssertMove(MoveId.BossQuake, 56, (1, 36), (26, 34), (5.4f, 2f), 42, 9, (10.5f, 8f), true);
-        Assert.Equal((11.5f, 20, 34), (Moves[MoveId.BossCharge].StepSpeed, Moves[MoveId.BossCharge].StepStartTick, Moves[MoveId.BossCharge].StepEndTick));
+        AssertMove(MoveId.BossCleaver, 62, (1, 40), (34, 40), (2.8f, 2f), 24, 6, (6.5f, 0f), false);
+        AssertMove(MoveId.BossCharge, 72, (1, 54), (40, 54), (2.2f, 1.9f), 32, 7, (9.5f, 6.5f), true);
+        AssertMove(MoveId.BossQuake, 78, (1, 56), (46, 54), (5.4f, 2f), 42, 9, (10.5f, 8f), true);
+        Assert.Equal((11.5f, 40, 54), (Moves[MoveId.BossCharge].StepSpeed, Moves[MoveId.BossCharge].StepStartTick, Moves[MoveId.BossCharge].StepEndTick));
         Assert.Equal(0f, Moves[MoveId.BossQuake].Hitbox.OffsetS);
 
         static void AssertMove(
@@ -340,11 +340,12 @@ public class Phase4DungeonTests
             d.Hold();
             peak = MathF.Max(peak, d.BossFighter.Y);
             Assert.Equal(tick, d.BossFighter.MoveTick);
-            Assert.Equal(tick is < 9 or >= 26, d.BossFighter.Grounded);
-            Assert.Equal((d.Events[1] & FighterEvents.Landed) != 0, tick == 26);
+            Assert.Equal(tick is < 29 or >= 46, d.BossFighter.Grounded);
+            Assert.Equal((d.Events[1] & FighterEvents.Landed) != 0, tick == 46);
         }
 
-        Assert.InRange(peak, 1f, 2f);
+        // 高く跳ぶが、真上の足場(2.3m)には届かない。
+        Assert.InRange(peak, 1.8f, 2.25f);
         Assert.Equal((30f, 0f), (d.BossFighter.S, d.BossFighter.Y));
     }
 
@@ -478,7 +479,7 @@ public class Phase4DungeonTests
     [Fact]
     public void PlayerDefeat_IsGameOver_AndPlayerStaysDown()
     {
-        var r = new Run { AiEnabled = true };
+        var r = new Run(10f) { AiEnabled = true };
         r.Player.Hp = 1;
         r.UntilPhase(DungeonPhase.GameOver);
         Assert.Equal(1, r.State.DamageTaken);

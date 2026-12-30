@@ -157,7 +157,7 @@ public class Phase3CombatTests
         var b = new Battle();
         b.Player.Mp = 100f;
         b.Hold(None, 120);
-        Assert.Equal(110f, b.Player.Mp, 2);
+        Assert.Equal(103f, b.Player.Mp, 2);
         b.Player.Mp = Spec.MaxMp - 1f;
         b.Hold(None, 60);
         Assert.Equal(Spec.MaxMp, b.Player.Mp);
@@ -292,6 +292,13 @@ public class Phase3CombatTests
 
         // 技が終わった時点で、体が重ならない位置まで反対側へ抜けている。
         Assert.True((b.Player.S - b.Enemy.S) * dir >= Spec.PushboxWidth, $"player={b.Player.S} enemy={b.Enemy.S}");
+    }
+
+    [Fact]
+    public void SonicRush_StopsTargetLongerThanAttacker()
+    {
+        var b = new Battle(32f).Hold(Skill1).UntilEvent(0, FighterEvents.HitLanded);
+        Assert.Equal((5, 8), (b.Player.HitstopTimer, b.Enemy.HitstopTimer));
     }
 
     [Fact]
@@ -699,6 +706,25 @@ public class Phase3CombatTests
     }
 
     [Fact]
+    public void RollingAttack_AbsorbsEnemyHit_AndKeepsDivingUntilLanding()
+    {
+        var b = new Battle(31f).EnemyAttacking(MoveId.EnemySlash, Moves[MoveId.EnemySlash].Hitbox.StartTick - 1);
+        b.Player = b.Player with
+        {
+            Y = 0.9f, VelY = 0f, Grounded = false, Locomotion = Loco.Attack, ActiveMove = MoveId.DashJumpXZ, MoveTick = 1, AttackInstanceId = 1,
+        };
+        b.UntilEvent(0, FighterEvents.SuperArmorAbsorbed);
+        Assert.True(b.Player.Hp < Spec.MaxHp);
+        Assert.Equal((Loco.Attack, MoveId.DashJumpXZ, true), (b.Player.Locomotion, b.Player.ActiveMove, b.Player.IsSuperArmor));
+
+        // 怯まずに急降下を続け、敵へ当てながら着地する。
+        b.UntilEvent(1, FighterEvents.HitReceived);
+        Assert.Equal((MoveId.DashJumpXZ, Moves[MoveId.DashJumpXZ].DiveVelY), (b.Player.ActiveMove, b.Player.VelY));
+        b.Until(x => x.Player.Grounded);
+        Assert.Equal(Loco.Landing, b.Player.Locomotion);
+    }
+
+    [Fact]
     public void SuperArmorTimer_WorksWithoutMove_AndExpires()
     {
         var b = new Battle(31.2f);
@@ -748,6 +774,7 @@ public class Phase3CombatTests
     public void EnemyAi_ApproachesAndLandsBothAttacks(float enemyS)
     {
         var b = new Battle(enemyS) { AiEnabled = true };
+        b.Ai[0].Alerted = true;
         var used = new HashSet<MoveId>();
         var dashed = false;
         for (var i = 0; i < 1500; i++)
@@ -784,9 +811,95 @@ public class Phase3CombatTests
 
         InputFrame Decide(in FighterState self, in WorldState world)
         {
-            var ai = new EnemyAiState();
+            var ai = new EnemyAiState { Alerted = true };
             return EnemyAi.DecideInput(self, player, world, ref ai);
         }
+    }
+
+    [Theory]
+    [InlineData(34.6f, -1)] // 前方だが範囲外
+    [InlineData(25.4f, 1)]
+    [InlineData(33f, 1)] // 範囲内だが背後
+    [InlineData(27f, -1)]
+    [InlineData(31f, 1)] // 攻撃が届く距離でも、背後なら気づかない
+    public void EnemyAi_StaysIdle_WhenPlayerIsOutOfDetection(float enemyS, int facing)
+    {
+        var b = new Battle(enemyS) { AiEnabled = true };
+        b.Enemy.Facing = facing;
+        for (var i = 0; i < 300; i++)
+        {
+            b.Hold(None);
+            Assert.Equal((None, Loco.Idle), (b.Enemy.PrevButtons, b.Enemy.Locomotion));
+        }
+
+        Assert.False(b.Ai[0].Alerted);
+        Assert.Equal((enemyS, facing), (b.Enemy.S, b.Enemy.Facing));
+    }
+
+    [Theory]
+    [InlineData(34.5f, -1, Left)] // ちょうど 4.5m
+    [InlineData(25.5f, 1, Right)]
+    [InlineData(33f, -1, Left)]
+    public void EnemyAi_Chases_WhenPlayerIsInFrontWithinDetection(float enemyS, int facing, InputButtons expected)
+    {
+        var b = new Battle(enemyS) { AiEnabled = true };
+        b.Enemy.Facing = facing;
+        b.Hold(None);
+        Assert.True(b.Ai[0].Alerted);
+        Assert.Equal(expected, b.Enemy.PrevButtons);
+        b.UntilEvent(0, FighterEvents.HitReceived);
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(1)]
+    public void EnemyAi_Notices_WhenOverlapping(int facing)
+    {
+        var b = new Battle(30f) { AiEnabled = true };
+        b.Enemy.Facing = facing;
+        b.Hold(None);
+        Assert.True(b.Ai[0].Alerted);
+    }
+
+    [Fact]
+    public void EnemyAi_DoesNotNotice_DefeatedPlayer()
+    {
+        var b = new Battle(32f) { AiEnabled = true };
+        b.Player.Hp = 0;
+        b.Hold(None);
+        Assert.False(b.Ai[0].Alerted);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void EnemyAi_Notices_WhenHitFromBehind(bool superArmor)
+    {
+        var b = new Battle(31.2f) { AiEnabled = true };
+        b.Enemy.Facing = 1;
+        b.Enemy.SuperArmorTimer = superArmor ? 60 : 0;
+        b.Hold(None, 30);
+        Assert.False(b.Ai[0].Alerted);
+
+        b.Hold(AttackZ).UntilEvent(1, superArmor ? FighterEvents.SuperArmorAbsorbed : FighterEvents.HitReceived);
+        b.Hold(None);
+        Assert.True(b.Ai[0].Alerted);
+        b.UntilEvent(0, FighterEvents.HitReceived);
+        Assert.Equal(-1, b.Enemy.Facing);
+    }
+
+    [Fact]
+    public void EnemyAi_KeepsChasing_AfterPlayerLeavesDetection()
+    {
+        var b = new Battle(34f) { AiEnabled = true };
+        b.Hold(None);
+        Assert.True(b.Ai[0].Alerted);
+
+        // 範囲外の、しかも背後へ離れても追い続ける。
+        b.Player.S = 50f;
+        b.Hold(None);
+        Assert.Equal(Right, b.Enemy.PrevButtons);
+        b.Until(x => MathF.Abs(x.Enemy.S - x.Player.S) <= EnemyAi.AttackRange, limit: 900);
     }
 
     [Fact]
@@ -872,16 +985,28 @@ public class Phase3CombatTests
         var (a, b) = (CreateBattle(), CreateBattle());
         var seen = FighterEvents.None;
         var seenMoves = new HashSet<MoveId>();
+
+        // どのスキルも出るよう、定期的にMPを満たす。
+        static void StepWithRefill(Battle battle, InputFrame input)
+        {
+            if (battle.Player.Tick % 300 == 0)
+            {
+                battle.Player.Mp = Spec.MaxMp;
+            }
+
+            battle.Step(input, InputFrame.Empty);
+        }
+
         foreach (var input in inputs)
         {
-            a.Step(input, InputFrame.Empty);
+            StepWithRefill(a, input);
             seen |= a.Events[0] | a.Events[1] | a.Events[2];
             seenMoves.UnionWith(a.Fighters.Select(f => f.ActiveMove));
         }
 
         foreach (var input in inputs)
         {
-            b.Step(input, InputFrame.Empty);
+            StepWithRefill(b, input);
         }
 
         AssertSame(a.Save(), b);

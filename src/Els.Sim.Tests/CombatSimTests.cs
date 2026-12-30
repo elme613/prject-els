@@ -9,6 +9,10 @@ public class CombatSimTests
 
     private static readonly FighterSpec Spec = FighterSpec.Default;
     private static readonly MoveTable Moves = Spec.Moves;
+
+    /// <summary>大剣と敵の技。弓と杖の技は <see cref="WeaponAndProjectileTests"/> で検証する。</summary>
+    private static IEnumerable<MoveId> GreatswordAndEnemyMoves =>
+        Enum.GetValues<MoveId>().Where(id => id is not MoveId.None and <= MoveId.BossQuake);
     private static readonly LineMap FlatMap = new(0f, 60f, 0f);
 
     private static readonly LineMap CompactMap = new(
@@ -570,24 +574,88 @@ public class CombatSimTests
     }
 
     [Fact]
-    public void DashJumpX2_DivesDiagonally_UntilLanding_WithFastFallLanding()
+    public void DashJumpX2_DivesStraightDown_UntilLanding_WithFastFallLanding()
     {
         var a = new Arena().StartDash().Hold(Right | Jump).Hold(Right, 15).Hold(Right | AttackX).Hold(None, 3).Hold(AttackX);
         a.UntilMove(MoveId.DashJumpX2);
         var move = Moves[MoveId.DashJumpX2];
         Assert.True(a.Player.VelY > 0f);
 
-        // 逆方向を入れていても軌道は変わらない。
-        a.Until(x => x.Player.MoveTick == move.DiveStartTick, Left);
+        // 逆方向を入れていても、前へ流れず真下へ落ちる。
+        a.Until(x => x.Player.MoveTick == move.DiveStartTick - 1, Left);
+        var s = a.Player.S;
+        a.Hold(Left);
         while (!a.Player.Grounded)
         {
-            Assert.Equal((move.DiveVelS, move.DiveVelY, 1), (a.Player.VelS, a.Player.VelY, a.Player.Facing));
+            Assert.Equal((s, 0f, move.DiveVelY, 1), (a.Player.S, a.Player.VelS, a.Player.VelY, a.Player.Facing));
             Assert.True(CombatBox.TryGetHitbox(a.Player, Spec, out _));
             a.Hold(Left);
         }
 
         Assert.True((a.Events[0] & FighterEvents.FastFallLanded) != 0);
         Assert.Equal((MoveId.None, Loco.Landing), (a.Player.ActiveMove, a.Player.Locomotion));
+    }
+
+    [Theory]
+    [InlineData(0.9f)]
+    [InlineData(1.3f)]
+    [InlineData(1.7f)]
+    public void DashJumpXThenZ_RollingAttack_HitsOnce(float distance)
+    {
+        var a = AirDashing(distance).Hold(Right | AttackX);
+        a.Until(x => (x.Events[0] & FighterEvents.HitLanded) != 0, Right, limit: 20);
+        a.Hold(Right | AttackZ).UntilMove(MoveId.DashJumpXZ, Right);
+        a.Until(x => (x.Events[0] & FighterEvents.HitLanded) != 0, Right, limit: 30);
+        var hitbox = Moves[MoveId.DashJumpXZ].Hitbox;
+        Assert.Equal((hitbox.HitstopTicks, hitbox.KnockbackS, hitbox.LaunchY), (a.Dummy.HitstopTimer, a.Dummy.VelS, a.Dummy.VelY));
+        a.Until(x => x.Player.Grounded);
+        Assert.Equal(2, a.Player.ComboCount);
+    }
+
+    [Fact]
+    public void DashJumpXZ_DivesForwardWithSuperArmor_UntilLanding()
+    {
+        var a = new Arena().StartDash().Hold(Right | Jump).Hold(Right, 15).Hold(Right | AttackX).Hold(Right, 3).Hold(Right | AttackZ);
+        a.UntilMove(MoveId.DashJumpXZ, Right);
+        var move = Moves[MoveId.DashJumpXZ];
+        Assert.Equal((1, move.AirOverrideVelS, false), (a.Player.MoveTick, a.Player.VelS, a.Player.DashMomentum));
+        Assert.Equal(move.AirOverrideVelY!.Value - (Spec.Gravity * FighterSim.Dt), a.Player.VelY, 0.001f);
+
+        // 真下へ落ちる X2 と違い、前へ進みながら、↓の急降下に劣らない速さで落ちる。
+        Assert.True(move.DiveVelS > move.AirOverrideVelS);
+        Assert.True(move.DiveVelY <= Spec.FastFallVelocity);
+
+        var (s, y, ticks) = (a.Player.S, a.Player.Y, 1);
+        for (; !a.Player.Grounded; ticks++)
+        {
+            var diving = ticks >= move.DiveStartTick;
+            Assert.Equal((MoveId.DashJumpXZ, diving ? move.DiveVelS : move.AirOverrideVelS), (a.Player.ActiveMove, a.Player.VelS));
+            Assert.Equal(diving, a.Player.VelY == move.DiveVelY);
+            Assert.True(a.Player.IsSuperArmor);
+            Assert.Equal(ticks >= move.Hitbox.StartTick, CombatBox.TryGetHitbox(a.Player, Spec, out _));
+            Assert.True(a.Player.Y < y + 0.1f, "ほとんど浮かずに落ちる。");
+
+            // 逆方向を入れても、前へ進む軌道は変わらない。
+            a.Hold(diving ? Left : Right);
+        }
+
+        Assert.True(ticks > move.Hitbox.StartTick);
+        Assert.True(a.Player.S > s + 1f, $"{s} -> {a.Player.S}");
+        Assert.True((a.Events[0] & FighterEvents.FastFallLanded) != 0);
+        Assert.Equal((MoveId.None, Loco.Landing, false), (a.Player.ActiveMove, a.Player.Locomotion, a.Player.IsSuperArmor));
+    }
+
+    [Fact]
+    public void DashJumpXZ_KeepsSuperArmor_WhileHoldingFinalPose()
+    {
+        var a = Attacking(MoveId.DashJumpXZ).Until(x => x.Player.MoveTick == Moves[MoveId.DashJumpXZ].TotalTicks);
+        for (var tick = 0; !a.Player.Grounded; tick++)
+        {
+            Assert.True(a.Player.IsSuperArmor, $"最終ポーズの{tick}F目");
+            a.Hold(None);
+        }
+
+        Assert.False(a.Player.IsSuperArmor);
     }
 
     /// <summary>空中ダッシュ中のプレイヤーと、その前方で浮いているカカシ。</summary>
@@ -612,6 +680,7 @@ public class CombatSimTests
     [InlineData(MoveId.DashJumpZ3)]
     [InlineData(MoveId.DashJumpX1)]
     [InlineData(MoveId.DashJumpX2)]
+    [InlineData(MoveId.DashJumpXZ)]
     public void AirMoves_LandingCancelsIntoZ1(MoveId id)
     {
         foreach (var held in (InputButtons[])[None, Right])
@@ -664,16 +733,19 @@ public class CombatSimTests
     // ---- 空中攻撃の持続と急降下 ----
 
     public static TheoryData<MoveId> AirMoves() =>
-        [.. Enum.GetValues<MoveId>().Where(id => id != MoveId.None && Moves[id].IsAirMove)];
+        [.. GreatswordAndEnemyMoves.Where(id => Moves[id].IsAirMove)];
 
     /// <summary>自前で突っ込む急降下攻撃以外の空中技。↓で急降下できる。</summary>
     public static TheoryData<MoveId> FastFallableAirMoves() =>
-        [.. Enum.GetValues<MoveId>().Where(id => id != MoveId.None && Moves[id] is { IsAirMove: true, DiveStartTick: 0 })];
+        [.. GreatswordAndEnemyMoves.Where(id => Moves[id] is { IsAirMove: true, DiveStartTick: 0 })];
 
     [Fact]
-    public void AirMoves_AreTheSevenAerials() => Assert.Equal(
-        [MoveId.JumpZ, MoveId.JumpX, MoveId.DashJumpZ1, MoveId.DashJumpZ2, MoveId.DashJumpZ3, MoveId.DashJumpX1, MoveId.DashJumpX2],
-        Enum.GetValues<MoveId>().Where(id => id != MoveId.None && Moves[id].IsAirMove));
+    public void AirMoves_AreTheEightAerials() => Assert.Equal(
+        [
+            MoveId.JumpZ, MoveId.JumpX, MoveId.DashJumpZ1, MoveId.DashJumpZ2, MoveId.DashJumpZ3,
+            MoveId.DashJumpX1, MoveId.DashJumpX2, MoveId.DashJumpXZ,
+        ],
+        GreatswordAndEnemyMoves.Where(id => Moves[id].IsAirMove));
 
     [Theory]
     [MemberData(nameof(AirMoves))]
@@ -702,6 +774,7 @@ public class CombatSimTests
     [InlineData(MoveId.DashJumpZ1, AttackX)] // Z は次段への派生。
     [InlineData(MoveId.DashJumpZ3, AttackZ | AttackX)]
     [InlineData(MoveId.DashJumpX2, AttackZ | AttackX)]
+    [InlineData(MoveId.DashJumpXZ, AttackZ | AttackX)]
     public void AirMove_WhileHoldingFinalPose_AcceptsNoOtherAirAction(MoveId id, InputButtons attacks)
     {
         // ダブルタップ・ジャンプ・逆方向・派生のない攻撃を順に入れ続ける。
@@ -782,6 +855,7 @@ public class CombatSimTests
             [
                 (AttackZ, [MoveId.DashJumpZ1, MoveId.DashJumpZ2, MoveId.DashJumpZ3]),
                 (AttackX, [MoveId.DashJumpX1, MoveId.DashJumpX2]),
+                (AttackZ, [MoveId.DashJumpX1, MoveId.DashJumpXZ]),
             ])
         {
             var a = Attacking(ids[0]);
@@ -965,7 +1039,7 @@ public class CombatSimTests
         var a = new Arena();
         a.Player = a.Player with
         {
-            Y = 14f, VelY = 14f, Grounded = false, Locomotion = Loco.Attack, ActiveMove = id, MoveTick = 1, AttackInstanceId = 1,
+            Y = 20f, VelY = 14f, Grounded = false, Locomotion = Loco.Attack, ActiveMove = id, MoveTick = 1, AttackInstanceId = 1,
         };
         return a;
     }
@@ -1173,7 +1247,7 @@ public class CombatSimTests
     // ---- 足場の端 ----
 
     public static TheoryData<MoveId> GroundMoves() =>
-        [.. Enum.GetValues<MoveId>().Where(id => id != MoveId.None && Moves[id] is { IsAirMove: false, IsSkill: false })];
+        [.. GreatswordAndEnemyMoves.Where(id => Moves[id] is { IsAirMove: false, IsSkill: false })];
 
     [Theory]
     [MemberData(nameof(GroundMoves))]

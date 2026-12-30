@@ -5,6 +5,9 @@ namespace Els.Sim;
 /// </summary>
 public static class EnemyAi
 {
+    /// <summary>向いている方向のこの水平距離までに相手が入ると、気づいて追いかけ始める。</summary>
+    public const float DetectionRange = 4.5f;
+
     /// <summary>この水平距離まで近づいたら足を止めて攻撃する。</summary>
     public const float AttackRange = 2f;
 
@@ -23,6 +26,7 @@ public static class EnemyAi
 
     public static InputFrame DecideInput(in FighterState self, in FighterState target, in WorldState world, ref EnemyAiState ai)
     {
+        ai.Alerted = ai.Alerted || WasHit(self) || IsInSight(self, target);
         if (world.IsSkillFreezing)
         {
             return InputFrame.Empty;
@@ -36,6 +40,11 @@ public static class EnemyAi
         }
 
         if (self.HitstopTimer > 0 || self.Locomotion == FighterLocomotionState.Attack)
+        {
+            return InputFrame.Empty;
+        }
+
+        if (!ai.Alerted)
         {
             return InputFrame.Empty;
         }
@@ -72,6 +81,13 @@ public static class EnemyAi
         var facingTarget = self.Facing == (dx >= 0f ? 1 : -1);
         return facingTarget ? InputFrame.Empty : new InputFrame(toward);
     }
+
+    /// <summary>攻撃を受けたことがあるか。のけぞらないスーパーアーマー中の被弾も、被弾の履歴で拾う。</summary>
+    private static bool WasHit(in FighterState self) => self.IsReacting || self.LastHitAttackId != 0;
+
+    /// <summary>戦える相手が前方の索敵範囲にいるか。ぴったり重なっているときも含む。</summary>
+    private static bool IsInSight(in FighterState self, in FighterState target) =>
+        !target.IsDefeated && (target.S - self.S) * self.Facing is >= 0f and <= DetectionRange;
 
     /// <summary>歩いて近づき、遠いときは一定間隔でダブルタップを入れてダッシュする。</summary>
     private static InputButtons Approach(float distance, InputButtons toward, ref EnemyAiState ai)

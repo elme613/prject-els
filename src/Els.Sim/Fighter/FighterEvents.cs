@@ -45,4 +45,7 @@ public enum FighterEvents : uint
 
     /// <summary>撃破から復帰し、初期位置へ移った。</summary>
     Respawned = 1u << 18,
+
+    /// <summary>瞬間移動した。位置が不連続に変わるので、描画の補間を切る目印にする。</summary>
+    Teleported = 1u << 19,
 }
