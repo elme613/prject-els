@@ -7,7 +7,7 @@ public sealed record MoveDef
     public required string Name { get; init; }
     public required int TotalTicks { get; init; }
 
-    /// <summary>通常攻撃・強攻撃として出すときに消費するMP。足りなければ発動も派生もできない。0 なら消費しない。スキルの消費は <see cref="SkillDef.MpCost"/> が持つ。</summary>
+    /// <summary>通常攻撃・強攻撃として出すときに消費するMP。足りなければMPは減らず、飛び道具が出ないだけでモーションは取る。0 なら消費しない。スキルの消費は <see cref="SkillDef.MpCost"/> が持つ。</summary>
     public float MpCost { get; init; }
 
     /// <summary>空中技か。出したら最後のポーズと攻撃判定を着地まで保ち、その間は次段への派生と急降下だけを受け付ける。</summary>

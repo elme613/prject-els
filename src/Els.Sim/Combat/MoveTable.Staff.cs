@@ -78,7 +78,7 @@ public sealed partial class MoveTable
         // --- 地上X連携（火球） ---
         new MoveDef
         {
-            Id = MoveId.StaffX1, Name = "杖X1 ファイアボール", TotalTicks = 29, MpCost = 15f,
+            Id = MoveId.StaffX1, Name = "杖X1 ファイアボール", TotalTicks = 29, MpCost = 7.5f,
             ComboCancelStartTick = 15, DashCancelStartTick = 16,
             NextX = MoveId.StaffX2,
             RecoilVelS = 4f,
@@ -96,7 +96,7 @@ public sealed partial class MoveTable
         },
         new MoveDef
         {
-            Id = MoveId.StaffX2, Name = "杖X2 中ファイアボール", TotalTicks = 33, MpCost = 15f,
+            Id = MoveId.StaffX2, Name = "杖X2 中ファイアボール", TotalTicks = 33, MpCost = 7.5f,
             ComboCancelStartTick = 18, DashCancelStartTick = 19,
             NextZ = MoveId.StaffXXZ, NextX = MoveId.StaffX3,
             RecoilVelS = 5f,
@@ -114,7 +114,7 @@ public sealed partial class MoveTable
         },
         new MoveDef
         {
-            Id = MoveId.StaffX3, Name = "杖X3 爆裂ファイアボール", TotalTicks = 46, MpCost = 20f,
+            Id = MoveId.StaffX3, Name = "杖X3 爆裂ファイアボール", TotalTicks = 46, MpCost = 10f,
             RecoilVelS = 8f,
             Hitbox = new HitboxDef
             {
@@ -162,7 +162,7 @@ public sealed partial class MoveTable
         },
         new MoveDef
         {
-            Id = MoveId.StaffDashX, Name = "杖→→X 高速ファイアボール", TotalTicks = 32, MpCost = 15f,
+            Id = MoveId.StaffDashX, Name = "杖→→X 高速ファイアボール", TotalTicks = 32, MpCost = 7.5f,
             StepSpeed = 7f, StepStartTick = 1, StepEndTick = 8,
             DashCancelStartTick = 17,
             RecoilVelS = 5f,
@@ -194,7 +194,7 @@ public sealed partial class MoveTable
         },
         new MoveDef
         {
-            Id = MoveId.StaffJumpX, Name = "杖空中X 水平ファイアボール", TotalTicks = 30, MpCost = 15f,
+            Id = MoveId.StaffJumpX, Name = "杖空中X 水平ファイアボール", TotalTicks = 30, MpCost = 7.5f,
             IsAirMove = true, CancelOnLanding = true,
             AirOverrideVelS = 3f, AirOverrideVelY = 4f,
             RecoilVelS = 5f,
@@ -255,7 +255,7 @@ public sealed partial class MoveTable
         // 撃つたびに反動で後ろ上へ跳ね、浮きながら3連射する。
         new MoveDef
         {
-            Id = MoveId.StaffDashJumpX1, Name = "杖ダッシュ空中X1 空中火球", TotalTicks = 28, MpCost = 15f,
+            Id = MoveId.StaffDashJumpX1, Name = "杖ダッシュ空中X1 空中火球", TotalTicks = 28, MpCost = 7.5f,
             IsAirMove = true, CancelOnLanding = true, ComboCancelStartTick = 14,
             AirOverrideVelS = 3f, AirOverrideVelY = 4f,
             RecoilVelS = 3f, RecoilVelY = 6.5f,
@@ -274,7 +274,7 @@ public sealed partial class MoveTable
         },
         new MoveDef
         {
-            Id = MoveId.StaffDashJumpX2, Name = "杖ダッシュ空中X2 反動火球", TotalTicks = 28, MpCost = 15f,
+            Id = MoveId.StaffDashJumpX2, Name = "杖ダッシュ空中X2 反動火球", TotalTicks = 28, MpCost = 7.5f,
             IsAirMove = true, CancelOnLanding = true, ComboCancelStartTick = 14,
             AirOverrideVelS = 1f, AirOverrideVelY = 3f,
             RecoilVelS = 3f, RecoilVelY = 6.5f,
@@ -294,7 +294,7 @@ public sealed partial class MoveTable
 
         new MoveDef
         {
-            Id = MoveId.StaffDashJumpX3, Name = "杖ダッシュ空中X3 反動大火球", TotalTicks = 36, MpCost = 20f,
+            Id = MoveId.StaffDashJumpX3, Name = "杖ダッシュ空中X3 反動大火球", TotalTicks = 36, MpCost = 10f,
             IsAirMove = true, CancelOnLanding = true,
             AirOverrideVelS = 1f, AirOverrideVelY = 3f,
             RecoilVelS = 5f, RecoilVelY = 8f,

@@ -12,4 +12,7 @@ public sealed record SkillDef
 
     /// <summary>空中でも出せるか。</summary>
     public bool AllowAir { get; init; }
+
+    /// <summary>スキルウインドウやツールチップに出す説明。</summary>
+    public string Description { get; init; } = string.Empty;
 }

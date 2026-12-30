@@ -17,7 +17,8 @@ internal static class ProjectileSim
         int previousMoveTick,
         Span<ProjectileState> projectiles)
     {
-        if (projectiles.IsEmpty || owner.ActiveMove == MoveId.None || spec.Moves[owner.ActiveMove].Projectile is not { } def)
+        if (projectiles.IsEmpty || owner.ActiveMove == MoveId.None || owner.MoveProjectileSuppressed
+            || spec.Moves[owner.ActiveMove].Projectile is not { } def)
         {
             return;
         }

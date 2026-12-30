@@ -63,6 +63,7 @@ internal struct StateHasher
         Add(fighter.MoveHitConnected);
         Add(fighter.AttackInstanceId);
         Add(fighter.AttackFastFalling);
+        Add(fighter.MoveProjectileSuppressed);
         Add(fighter.AttackStartY);
         Add(fighter.MoveSuperArmor);
         Add(fighter.SuperArmorTimer);

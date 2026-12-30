@@ -88,6 +88,9 @@ public record struct FighterState
     /// <summary>空中攻撃の動作と判定を保ったまま急降下しているか。次段への派生・着地・被弾で解ける。</summary>
     public bool AttackFastFalling;
 
+    /// <summary>今の技はMP不足で出したため、飛び道具が出ないか。モーションと反動はそのまま取る。</summary>
+    public bool MoveProjectileSuppressed;
+
     /// <summary>今の技を出した高さ。着地の衝撃を持つ技は、これより高い足場をすり抜けて落ちる。</summary>
     public float AttackStartY;
 

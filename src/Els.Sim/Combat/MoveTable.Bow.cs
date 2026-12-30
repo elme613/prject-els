@@ -88,7 +88,7 @@ public sealed partial class MoveTable
         // --- 地上X連携（矢。通常技の矢の射程は VelS * LifeTicks / 60 = 5m に揃える） ---
         new MoveDef
         {
-            Id = MoveId.BowX1, Name = "弓X1 速射", TotalTicks = 26, MpCost = 15f,
+            Id = MoveId.BowX1, Name = "弓X1 速射", TotalTicks = 26, MpCost = 7.5f,
             ComboCancelStartTick = 13, DashCancelStartTick = 14,
             NextX = MoveId.BowX2,
             RecoilVelS = 4f,
@@ -106,7 +106,7 @@ public sealed partial class MoveTable
         },
         new MoveDef
         {
-            Id = MoveId.BowX2, Name = "弓X2 強矢", TotalTicks = 31, MpCost = 15f,
+            Id = MoveId.BowX2, Name = "弓X2 強矢", TotalTicks = 31, MpCost = 7.5f,
             ComboCancelStartTick = 16, DashCancelStartTick = 17,
             NextZ = MoveId.BowXXZ, NextX = MoveId.BowX3,
             RecoilVelS = 5f,
@@ -124,7 +124,7 @@ public sealed partial class MoveTable
         },
         new MoveDef
         {
-            Id = MoveId.BowX3, Name = "弓X3 パワーアロー", TotalTicks = 42, MpCost = 20f,
+            Id = MoveId.BowX3, Name = "弓X3 パワーアロー", TotalTicks = 42, MpCost = 10f,
             RecoilVelS = 8f,
             Hitbox = new HitboxDef
             {
@@ -143,7 +143,7 @@ public sealed partial class MoveTable
         new MoveDef
         {
             // 強矢を当てた間合いからでも届くよう、蹴りではなく矢で打ち上げる。
-            Id = MoveId.BowXXZ, Name = "弓XXZ 打ち上げ矢", TotalTicks = 38, MpCost = 20f,
+            Id = MoveId.BowXXZ, Name = "弓XXZ 打ち上げ矢", TotalTicks = 38, MpCost = 10f,
             JumpCancelStartTick = 15, DashCancelStartTick = 16,
             Hitbox = new HitboxDef
             {
@@ -175,7 +175,7 @@ public sealed partial class MoveTable
         },
         new MoveDef
         {
-            Id = MoveId.BowDashX, Name = "弓→→X ステップ射撃", TotalTicks = 30, MpCost = 15f,
+            Id = MoveId.BowDashX, Name = "弓→→X ステップ射撃", TotalTicks = 30, MpCost = 7.5f,
             StepSpeed = 8f, StepStartTick = 1, StepEndTick = 7,
             DashCancelStartTick = 15,
             RecoilVelS = 5f,
@@ -207,7 +207,7 @@ public sealed partial class MoveTable
         },
         new MoveDef
         {
-            Id = MoveId.BowJumpX, Name = "弓空中X 水平射撃", TotalTicks = 28, MpCost = 15f,
+            Id = MoveId.BowJumpX, Name = "弓空中X 水平射撃", TotalTicks = 28, MpCost = 7.5f,
             IsAirMove = true, CancelOnLanding = true,
             AirOverrideVelS = 3f, AirOverrideVelY = 4f,
             RecoilVelS = 5f,
@@ -268,7 +268,7 @@ public sealed partial class MoveTable
         // 撃つたびに反動で後ろ上へ跳ね、浮きながら3連射する。
         new MoveDef
         {
-            Id = MoveId.BowDashJumpX1, Name = "弓ダッシュ空中X1 空中射撃", TotalTicks = 26, MpCost = 15f,
+            Id = MoveId.BowDashJumpX1, Name = "弓ダッシュ空中X1 空中射撃", TotalTicks = 26, MpCost = 7.5f,
             IsAirMove = true, CancelOnLanding = true, ComboCancelStartTick = 13,
             AirOverrideVelS = 3f, AirOverrideVelY = 4f,
             RecoilVelS = 3f, RecoilVelY = 6.5f,
@@ -287,7 +287,7 @@ public sealed partial class MoveTable
         },
         new MoveDef
         {
-            Id = MoveId.BowDashJumpX2, Name = "弓ダッシュ空中X2 反動連射", TotalTicks = 26, MpCost = 15f,
+            Id = MoveId.BowDashJumpX2, Name = "弓ダッシュ空中X2 反動連射", TotalTicks = 26, MpCost = 7.5f,
             IsAirMove = true, CancelOnLanding = true, ComboCancelStartTick = 13,
             AirOverrideVelS = 1f, AirOverrideVelY = 3f,
             RecoilVelS = 3f, RecoilVelY = 6.5f,
@@ -307,7 +307,7 @@ public sealed partial class MoveTable
 
         new MoveDef
         {
-            Id = MoveId.BowDashJumpX3, Name = "弓ダッシュ空中X3 反動強射", TotalTicks = 34, MpCost = 20f,
+            Id = MoveId.BowDashJumpX3, Name = "弓ダッシュ空中X3 反動強射", TotalTicks = 34, MpCost = 10f,
             IsAirMove = true, CancelOnLanding = true,
             AirOverrideVelS = 1f, AirOverrideVelY = 3f,
             RecoilVelS = 5f, RecoilVelY = 8f,

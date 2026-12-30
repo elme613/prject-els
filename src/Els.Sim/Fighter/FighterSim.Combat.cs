@@ -357,10 +357,9 @@ public static partial class FighterSim
         if (state.AttackBufferTimer > 0 && state.MoveTick >= move.ComboCancelStartTick)
         {
             var next = state.AttackBufferButton == InputButtons.AttackZ ? move.NextZ : move.NextX;
-            if (next != MoveId.None && CanPayMp(state, spec.Moves[next]))
+            if (next != MoveId.None)
             {
-                state.Mp -= spec.Moves[next].MpCost;
-                StartAttack(ref state, next, spec, ref events);
+                StartAttack(ref state, next, spec, ref events, PayMpOrSuppress(ref state, spec.Moves[next]));
                 return true;
             }
         }
@@ -396,24 +395,35 @@ public static partial class FighterSim
             (false, false) => isZ ? MoveId.JumpZ : MoveId.JumpX,
         };
         move = ToWeaponMove(move, spec.Weapon);
-        if (!CanPayMp(state, spec.Moves[move]))
-        {
-            return false;
-        }
-
         if (state.MoveDir == -state.Facing)
         {
             state.Facing = state.MoveDir;
             state.DashMomentum = false;
         }
 
-        state.Mp -= spec.Moves[move].MpCost;
-        StartAttack(ref state, move, spec, ref events);
+        StartAttack(ref state, move, spec, ref events, PayMpOrSuppress(ref state, spec.Moves[move]));
         return true;
     }
 
-    /// <summary>通常攻撃・強攻撃の消費MPが足りているか。</summary>
-    private static bool CanPayMp(in FighterState state, MoveDef move) => move.MpCost <= 0f || state.Mp >= move.MpCost;
+    /// <summary>
+    /// 通常攻撃・強攻撃のMPを払う。足りなければ払わず、飛び道具だけ出ないモーションにする。
+    /// </summary>
+    /// <returns>飛び道具を出さないなら true。</returns>
+    private static bool PayMpOrSuppress(ref FighterState state, MoveDef move)
+    {
+        if (move.MpCost <= 0f)
+        {
+            return false;
+        }
+
+        if (state.Mp < move.MpCost)
+        {
+            return true;
+        }
+
+        state.Mp -= move.MpCost;
+        return false;
+    }
 
     /// <summary>大剣の始動技を、武器種ごとの同じ役割の技へ読み替える。</summary>
     private static MoveId ToWeaponMove(MoveId move, WeaponKind weapon) => (weapon, move) switch
@@ -472,10 +482,12 @@ public static partial class FighterSim
         _ => false,
     };
 
-    private static void StartAttack(ref FighterState state, MoveId id, FighterSpec spec, ref FighterEvents events)
+    private static void StartAttack(
+        ref FighterState state, MoveId id, FighterSpec spec, ref FighterEvents events, bool projectileSuppressed = false)
     {
         ClearAttackBuffer(ref state);
         var move = spec.Moves[id];
+        state.MoveProjectileSuppressed = projectileSuppressed && move.Projectile is not null;
 
         // 急降下中に出した空中攻撃は落ちる勢いを保つ。浮きを伴う技（ダッシュ空中連携の各段）では解いて浮き直す。
         state.AttackFastFalling = state.IsFastFalling && move.AirOverrideVelY is null;
@@ -694,6 +706,7 @@ public static partial class FighterSim
         state.MoveTick = 0;
         state.MoveHitConnected = false;
         state.AttackFastFalling = false;
+        state.MoveProjectileSuppressed = false;
         state.ChargeTicks = 0;
         state.AimAngleDeg = 0f;
     }

@@ -56,7 +56,9 @@ public static partial class FighterSim
         {
             if (state.Grounded)
             {
-                UpdateGrounded(ref state, pressed, dashDir, spec, map, ref events);
+                var dashHeld = (held & InputButtons.Dash) != 0;
+                var dashReleased = (previous.PrevButtons & InputButtons.Dash) != 0 && !dashHeld;
+                UpdateGrounded(ref state, pressed, dashDir, dashHeld, dashReleased, spec, map, ref events);
             }
             else
             {
@@ -145,6 +147,8 @@ public static partial class FighterSim
         ref FighterState state,
         InputButtons pressed,
         int dashDir,
+        bool dashHeld,
+        bool dashReleased,
         FighterSpec spec,
         LineMap map,
         ref FighterEvents events)
@@ -153,6 +157,13 @@ public static partial class FighterSim
         if (dashDir != 0)
         {
             state.Facing = dashDir;
+            state.DashMomentum = true;
+        }
+
+        // ダッシュボタンを押している間は、方向を入れているだけでダッシュ状態になる（切り返しも即ダッシュ）。
+        if (dashHeld && state.MoveDir != 0)
+        {
+            state.Facing = state.MoveDir;
             state.DashMomentum = true;
         }
 
@@ -178,7 +189,26 @@ public static partial class FighterSim
             return;
         }
 
-        if (state.Locomotion == FighterLocomotionState.Dash && state.MoveDir == state.Facing)
+        if (dashHeld && state.MoveDir != 0)
+        {
+            if (state.Locomotion == FighterLocomotionState.Dash && state.MoveDir == state.Facing)
+            {
+                state.VelS = state.Facing * spec.DashSpeed;
+            }
+            else
+            {
+                StartDash(ref state, spec, ref events);
+            }
+
+            return;
+        }
+
+        // ダッシュボタンを離したら、ダッシュの勢いもそこで終わる（歩き・待機へ戻る）。
+        if (dashReleased)
+        {
+            state.DashMomentum = false;
+        }
+        else if (state.Locomotion == FighterLocomotionState.Dash && state.MoveDir == state.Facing)
         {
             state.VelS = state.Facing * spec.DashSpeed;
             return;

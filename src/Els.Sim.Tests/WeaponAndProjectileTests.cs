@@ -405,7 +405,7 @@ public class WeaponAndProjectileTests
         Assert.Empty(lacking.Hold(Skill1).Hold(None, 20).Started);
     }
 
-    /// <summary>MPを使うのは飛び道具を出す強攻撃だけで、最終段は20、それ以外は15。</summary>
+    /// <summary>MPを使うのは飛び道具を出す強攻撃だけで、最終段は10、それ以外は7.5。</summary>
     [Fact]
     public void MpCost_IsSetOnlyOnProjectileHeavyAttacks()
     {
@@ -414,7 +414,7 @@ public class WeaponAndProjectileTests
         foreach (var id in Enum.GetValues<MoveId>().Where(id => id != MoveId.None))
         {
             var move = Moves[id];
-            var expected = move.IsSkill || move.Projectile is null ? 0f : finishers.Contains(id) ? 20f : 15f;
+            var expected = move.IsSkill || move.Projectile is null ? 0f : finishers.Contains(id) ? 10f : 7.5f;
             Assert.True(expected == move.MpCost, $"{id}: {move.MpCost}");
         }
     }
@@ -458,10 +458,10 @@ public class WeaponAndProjectileTests
 
     [Theory]
     [MemberData(nameof(HeavyShots))]
-    public void HeavyShot_ConsumesMp_AndDoesNotStartWithoutIt(WeaponKind weapon, string name)
+    public void HeavyShot_ConsumesMp_AndWithoutItOnlyTheMotionPlays(WeaponKind weapon, string name)
     {
         var id = Of(weapon, name);
-        var cost = name is "X3" or "XXZ" or "DashJumpX3" ? 20f : 15f;
+        var cost = name is "X3" or "XXZ" or "DashJumpX3" ? 10f : 7.5f;
 
         // ちょうど足りていれば、発動した瞬間に一度だけ消費する。
         var (enough, button) = BeforeHeavyShot(weapon, name);
@@ -473,15 +473,19 @@ public class WeaponAndProjectileTests
         enough.Hold(None);
         Assert.Equal(regen * 2f, enough.Player.Mp, 3);
 
-        // 足りなければ発動も派生もせず、MPも減らない。
+        // 足りなければMPは減らず、弾が出ないだけでモーションは取る（派生も同じ）。
         var (lacking, _) = BeforeHeavyShot(weapon, name);
-        var (started, active) = (lacking.Started.Count, lacking.Player.ActiveMove);
         lacking.Player.Mp = cost - 1f;
         lacking.Hold(button);
-        Assert.Equal((started, active), (lacking.Started.Count, lacking.Player.ActiveMove));
+        Assert.Equal(id, lacking.Player.ActiveMove);
+        Assert.True(lacking.Player.MoveProjectileSuppressed);
         Assert.Equal(cost - 1f + regen, lacking.Player.Mp, 3);
-        lacking.Hold(None, 60);
-        Assert.DoesNotContain(id, lacking.Started);
+        var instance = lacking.Player.AttackInstanceId;
+        for (var i = 0; i < 60; i++)
+        {
+            lacking.Hold(None);
+            Assert.DoesNotContain(lacking.Live, p => p.AttackInstanceId == instance && p.OwnerIndex == 0);
+        }
     }
 
     [Theory]

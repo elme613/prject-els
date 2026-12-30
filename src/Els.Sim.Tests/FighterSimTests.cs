@@ -179,6 +179,54 @@ public class FighterSimTests
         Assert.Equal(-Spec.DashSpeed, r.State.VelS);
     }
 
+    [Theory]
+    [InlineData(Right, 1)]
+    [InlineData(Left, -1)]
+    public void DashButton_HeldWithDirection_Dashes_AndReleaseReturnsToWalk(InputButtons button, int dir)
+    {
+        var r = new Runner(FlatMap).Hold(button | Dash);
+        Assert.Equal(FighterLocomotionState.Dash, r.State.Locomotion);
+        Assert.True(r.Had(FighterEvents.DashStarted));
+        Assert.Equal(dir * Spec.DashSpeed, r.State.VelS);
+
+        r.Hold(button | Dash, 30);
+        Assert.Equal(FighterLocomotionState.Dash, r.State.Locomotion);
+
+        // 離したら歩きに戻る。方向だけではダッシュを維持しない。
+        r.Hold(button);
+        Assert.Equal(FighterLocomotionState.Walk, r.State.Locomotion);
+        Assert.Equal(dir * Spec.WalkSpeed, r.State.VelS);
+        Assert.False(r.State.DashMomentum);
+
+        // 押し直せばその場でダッシュに戻り、方向を離せば止まる。
+        r.Hold(button | Dash);
+        Assert.Equal(FighterLocomotionState.Dash, r.State.Locomotion);
+        r.Hold(Dash);
+        Assert.Equal(FighterLocomotionState.Idle, r.State.Locomotion);
+        Assert.Equal(0f, r.State.VelS);
+    }
+
+    [Fact]
+    public void DashButton_TurnsInstantly_AndJumpsIntoDashJump()
+    {
+        var r = new Runner(FlatMap).Hold(Right | Dash, 10).Hold(Left | Dash);
+        Assert.Equal(FighterLocomotionState.Dash, r.State.Locomotion);
+        Assert.Equal(-1, r.State.Facing);
+        Assert.Equal(-Spec.DashSpeed, r.State.VelS);
+
+        r.Hold(Left | Dash | Jump);
+        Assert.Equal(FighterLocomotionState.DashJump, r.State.Locomotion);
+        Assert.True(r.State.DashMomentum);
+    }
+
+    [Fact]
+    public void DashButton_Alone_DoesNotDash()
+    {
+        var r = new Runner(FlatMap).Hold(Dash, 10);
+        Assert.Equal(FighterLocomotionState.Idle, r.State.Locomotion);
+        Assert.Equal(0f, r.State.VelS);
+    }
+
     // ---- 3. ジャンプ / ダッシュジャンプ ----
 
     [Theory]

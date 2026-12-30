@@ -16,4 +16,7 @@ public enum InputButtons : uint
     Skill2 = 1u << 8,
     Skill3 = 1u << 9,
     Skill4 = 1u << 10,
+
+    /// <summary>押し続けている間、方向入力でダッシュする（既定は Shift）。</summary>
+    Dash = 1u << 11,
 }
