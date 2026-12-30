@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using Els.Game.Audio;
 using Els.Game.Character;
 using Els.Game.Data;
+using Els.Game.Net;
 using Els.Game.View;
 using Els.Sim;
 using Godot;
@@ -24,6 +25,7 @@ public partial class BattleRunner : Node3D
         ("move_up", InputButtons.Up),
         ("move_down", InputButtons.Down),
         ("jump", InputButtons.Jump),
+        ("dash", InputButtons.Dash),
         ("attack_z", InputButtons.AttackZ),
         ("attack_x", InputButtons.AttackX),
         ("skill_1", InputButtons.Skill1),
@@ -68,7 +70,9 @@ public partial class BattleRunner : Node3D
     private static readonly StringName RespawnDummyAction = "respawn_dummy";
 
     private readonly KeyBindings _keyBindings = new();
+    private readonly SkillLoadouts _skillLoadouts = new();
     private OptionsHud _options = null!;
+    private SkillWindowHud _skillWindow = null!;
 
     private FighterSpec _spec = FighterSpec.Default;
     private DungeonRules _rules = null!;
@@ -129,7 +133,7 @@ public partial class BattleRunner : Node3D
     private int Boss => FirstEnemy + DungeonRules.MinionCount;
 
     /// <summary>操作を受け付けないウインドウが開いているか。</summary>
-    private bool IsMenuOpen => _options.Visible || _lobby.IsOpen;
+    private bool IsMenuOpen => _options.Visible || _lobby.IsOpen || _skillWindow is { Visible: true };
 
     public override void _Ready()
     {
@@ -142,8 +146,10 @@ public partial class BattleRunner : Node3D
         _keyBindings.Changed += ShowKeyBindings;
         _keyBindings.Load();
         ShowKeyBindings();
+        _skillLoadouts.Load();
 
         _spec = Spec?.ToSpec() ?? FighterSpec.Default;
+        _spec = _spec with { Skills = _skillLoadouts.TableFor(_spec.Weapon) };
         for (var i = 0; i < DungeonRules.MinionCount; i++)
         {
             _enemies[i] = new EnemyView3D(EnemyMeshes.CreateMinion(i)) { Name = $"Minion{i + 1}", StatusHeight = 1.6f + (i % 2 * 0.42f) };
@@ -176,6 +182,7 @@ public partial class BattleRunner : Node3D
         Hud.InfiniteHpMpToggled += ToggleInfiniteHpMp;
         AddOnline();
         AddOptions();
+        AddSkillWindow();
         AddLobby();
         ResetAll();
     }
@@ -247,7 +254,8 @@ public partial class BattleRunner : Node3D
         }
 
         FighterSim.CancelAttack(ref _current[_localPlayer], _localPlayer, _spec, ref _world);
-        _spec = _spec with { Weapon = weapon };
+        _spec = _spec with { Weapon = weapon, Skills = _skillLoadouts.TableFor(weapon) };
+        _skillWindow.SetCurrentWeapon(weapon);
         _rules = new DungeonRules(Stage.Map, _spec);
         _specs = _rules.Specs.ToArray();
         Fighter.SetWeapon(weapon);
@@ -289,6 +297,41 @@ public partial class BattleRunner : Node3D
         };
         ShowSwitches();
         _options.OpenChanged += _ => UpdatePause();
+    }
+
+    /// <summary>スキル配置ウインドウを作る。開いている間の一時停止はオプションと同じ扱いにする。</summary>
+    private void AddSkillWindow()
+    {
+        _skillWindow = new SkillWindowHud { Name = "SkillWindowHud", IsBlocked = () => _options.Visible };
+        AddChild(_skillWindow);
+        _skillWindow.Setup(_skillLoadouts, _keyBindings);
+        _skillWindow.SetCurrentWeapon(_spec.Weapon);
+        _options.IsBlocked = () => _skillWindow.Visible;
+        _skillLoadouts.Changed += OnSkillLoadoutChanged;
+        _skillWindow.OpenChanged += _ => UpdatePause();
+    }
+
+    /// <summary>
+    /// スキル配置の変更を反映する。ソロではその場で、試合中は次の試合から効く（進行中の試合の構成は変えない）。
+    /// 再使用待ちは枠に残るので、入れ替えで待ちを消すことはできない。
+    /// </summary>
+    private void OnSkillLoadoutChanged(WeaponKind weapon)
+    {
+        if (weapon == _spec.Weapon)
+        {
+            _spec = _spec with { Skills = _skillLoadouts.TableFor(weapon) };
+            if (_session is null)
+            {
+                _rules = new DungeonRules(Stage.Map, _spec);
+                _specs = _rules.Specs.ToArray();
+                BattleHud.Setup(_spec);
+            }
+        }
+
+        if (_net.State == NetSessionState.Lobby)
+        {
+            _lobby.RefreshProfile();
+        }
     }
 
     /// <summary>今のキー割り当てを、戦闘HUDの表示へ反映する。</summary>

@@ -98,6 +98,8 @@ public partial class BattleHud : CanvasLayer
                 Name = $"Skill{i + 1}",
                 Key = _slotKeys[i],
                 SkillName = spec.Moves[skill.MoveId].Name,
+                Icon = SkillIcons.GetIcon(skill.MoveId),
+                TooltipText = SkillIcons.Tooltip(skill),
                 MpCost = skill.MpCost,
                 CooldownTicks = skill.CooldownTicks,
                 Accent = SwingPose.Get(skill.MoveId).Color,
@@ -113,7 +115,7 @@ public partial class BattleHud : CanvasLayer
     public void SetKeyLabels(string[] slotKeys, string schemeName)
     {
         _slotKeys = slotKeys;
-        _helpLabel.Text = $"[ESC] オプション   [F6] {schemeName}";
+        _helpLabel.Text = $"[ESC] オプション   [Tab] スキル配置   [F6] {schemeName}";
         for (var i = 0; i < _slots.Length; i++)
         {
             if (_slots[i] is { } slot)

@@ -22,6 +22,7 @@ public sealed class KeyBindings
         new("move_up", "上 / ジャンプ", [Key.W], [Key.Up]),
         new("move_down", "下 / 急降下", [Key.S], [Key.Down]),
         new("jump", "ジャンプ", [Key.Space, Key.C], [Key.Space, Key.C]),
+        new("dash", "ダッシュ（押しっぱなし）", [Key.Shift], [Key.Shift]),
         new("attack_z", "攻撃 Z", [Key.J], [Key.Z]),
         new("attack_x", "攻撃 X", [Key.K], [Key.X]),
         new("skill_1", "スキル 1", [Key.U], [Key.A]),

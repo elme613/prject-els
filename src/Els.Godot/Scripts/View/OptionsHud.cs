@@ -80,6 +80,9 @@ public partial class OptionsHud : CanvasLayer
     /// <summary>武器のボタンが押された。</summary>
     public event Action<WeaponKind>? WeaponSelected;
 
+    /// <summary>スキル配置ウインドウなど、手前の画面が開いていてキーを受け付けないか。</summary>
+    public Func<bool>? IsBlocked { get; set; }
+
     public override void _Ready()
     {
         Layer = FrontLayer;
@@ -168,7 +171,7 @@ public partial class OptionsHud : CanvasLayer
     /// <summary>GUIや他の処理より先に受け取り、キー入力待ちの間はどのキーも割り当てにだけ使う。</summary>
     public override void _Input(InputEvent @event)
     {
-        if (@event is not InputEventKey { Pressed: true, Echo: false } key)
+        if (@event is not InputEventKey { Pressed: true, Echo: false } key || IsBlocked?.Invoke() == true)
         {
             return;
         }

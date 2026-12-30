@@ -30,7 +30,7 @@ public partial class BattleRunner
 
     private void AddOnline()
     {
-        _net = new NetSessionManager { Name = "Net" };
+        _net = new NetSessionManager { Name = "Net", LoadoutProvider = weapon => _skillLoadouts.Get(weapon) };
         AddChild(_net);
         _net.StateChanged += OnNetStateChanged;
         _net.MatchStarted += BeginMatch;
@@ -42,7 +42,7 @@ public partial class BattleRunner
     /// <summary>オプションより後に足し、ESC をロビーが先に受け取れるようにする。</summary>
     private void AddLobby()
     {
-        _lobby = new MultiplayerLobbyHud { Name = "LobbyHud", IsBlocked = () => _options.Visible };
+        _lobby = new MultiplayerLobbyHud { Name = "LobbyHud", IsBlocked = () => _options.Visible || _skillWindow.Visible };
         AddChild(_lobby);
         _lobby.Setup(_net);
         _lobby.OpenChanged += _ => UpdatePause();
@@ -106,7 +106,11 @@ public partial class BattleRunner
         {
             Mode = message.Mode,
             Map = map,
-            PlayerSpecs = Array.ConvertAll(message.Players, player => _spec with { Weapon = player.Weapon }),
+            PlayerSpecs = Array.ConvertAll(message.Players, player => _spec with
+            {
+                Weapon = player.Weapon,
+                Skills = player.Loadout.ApplyTo(SkillTable.ForWeapon(player.Weapon)),
+            }),
             LocalPlayerIndex = _net.LocalPlayerIndex,
             InputDelay = message.InputDelay,
             SpawnS = SpawnS,

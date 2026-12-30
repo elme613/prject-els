@@ -29,19 +29,20 @@ public enum NetMessageType : byte
 }
 
 /// <summary>ロビーの1枠。空き枠は既定値になる。</summary>
-public readonly record struct LobbySlot(bool Occupied, int PeerId, string Name, WeaponKind Weapon, int PresetIndex, bool Ready)
+public readonly record struct LobbySlot(
+    bool Occupied, int PeerId, string Name, WeaponKind Weapon, int PresetIndex, SkillLoadout Loadout, bool Ready)
 {
-    public static readonly LobbySlot Empty = new(false, 0, "", default, 0, false);
+    public static readonly LobbySlot Empty = new(false, 0, "", default, 0, SkillLoadout.Default, false);
 }
 
 /// <summary>試合に参加する1人分の構成。並びがプレイヤー番号になる。</summary>
-public readonly record struct MatchPlayer(WeaponKind Weapon, int PresetIndex, string Name);
+public readonly record struct MatchPlayer(WeaponKind Weapon, int PresetIndex, SkillLoadout Loadout, string Name);
 
-public sealed record HelloMessage(string Name, WeaponKind Weapon, int PresetIndex);
+public sealed record HelloMessage(string Name, WeaponKind Weapon, int PresetIndex, SkillLoadout Loadout);
 
 public sealed record LobbyStateMessage(MatchMode Mode, int InputDelay, int YourSlot, LobbySlot[] Slots);
 
-public sealed record PlayerUpdateMessage(WeaponKind Weapon, int PresetIndex, bool Ready);
+public sealed record PlayerUpdateMessage(WeaponKind Weapon, int PresetIndex, SkillLoadout Loadout, bool Ready);
 
 /// <param name="MatchId">試合ごとに変わる番号。前の試合の入力が遅れて届いたとき、捨てるために使う。</param>
 public sealed record StartMatchMessage(byte MatchId, MatchMode Mode, int InputDelay, MatchPlayer[] Players);
@@ -124,6 +125,7 @@ public static class NetProtocol
         writer.WriteString(message.Name);
         writer.WriteByte((byte)message.Weapon);
         writer.WriteByte((byte)message.PresetIndex);
+        writer.WriteByte((byte)message.Loadout.Packed);
         return writer.Length;
     }
 
@@ -145,6 +147,7 @@ public static class NetProtocol
             writer.WriteString(slot.Name);
             writer.WriteByte((byte)slot.Weapon);
             writer.WriteByte((byte)slot.PresetIndex);
+            writer.WriteByte((byte)slot.Loadout.Packed);
             writer.WriteBool(slot.Ready);
         }
 
@@ -156,6 +159,7 @@ public static class NetProtocol
         var writer = new PacketWriter(destination, NetMessageType.PlayerUpdate);
         writer.WriteByte((byte)message.Weapon);
         writer.WriteByte((byte)message.PresetIndex);
+        writer.WriteByte((byte)message.Loadout.Packed);
         writer.WriteBool(message.Ready);
         return writer.Length;
     }
@@ -171,6 +175,7 @@ public static class NetProtocol
         {
             writer.WriteByte((byte)player.Weapon);
             writer.WriteByte((byte)player.PresetIndex);
+            writer.WriteByte((byte)player.Loadout.Packed);
             writer.WriteString(player.Name);
         }
 
@@ -205,7 +210,7 @@ public static class NetProtocol
     public static bool TryRead(ReadOnlySpan<byte> packet, out HelloMessage message)
     {
         var reader = new PacketReader(packet, NetMessageType.Hello);
-        message = new HelloMessage(reader.ReadString(), reader.ReadWeapon(), reader.ReadPreset());
+        message = new HelloMessage(reader.ReadString(), reader.ReadWeapon(), reader.ReadPreset(), reader.ReadLoadout());
         return reader.IsComplete;
     }
 
@@ -219,7 +224,7 @@ public static class NetProtocol
         for (var i = 0; i < slots.Length; i++)
         {
             slots[i] = reader.ReadBool()
-                ? new LobbySlot(true, reader.ReadInt32(), reader.ReadString(), reader.ReadWeapon(), reader.ReadPreset(), reader.ReadBool())
+                ? new LobbySlot(true, reader.ReadInt32(), reader.ReadString(), reader.ReadWeapon(), reader.ReadPreset(), reader.ReadLoadout(), reader.ReadBool())
                 : LobbySlot.Empty;
         }
 
@@ -230,7 +235,7 @@ public static class NetProtocol
     public static bool TryRead(ReadOnlySpan<byte> packet, out PlayerUpdateMessage message)
     {
         var reader = new PacketReader(packet, NetMessageType.PlayerUpdate);
-        message = new PlayerUpdateMessage(reader.ReadWeapon(), reader.ReadPreset(), reader.ReadBool());
+        message = new PlayerUpdateMessage(reader.ReadWeapon(), reader.ReadPreset(), reader.ReadLoadout(), reader.ReadBool());
         return reader.IsComplete;
     }
 
@@ -243,7 +248,7 @@ public static class NetProtocol
         var players = new MatchPlayer[reader.ReadByte(MaxPlayers)];
         for (var i = 0; i < players.Length; i++)
         {
-            players[i] = new MatchPlayer(reader.ReadWeapon(), reader.ReadPreset(), reader.ReadString());
+            players[i] = new MatchPlayer(reader.ReadWeapon(), reader.ReadPreset(), reader.ReadLoadout(), reader.ReadString());
         }
 
         message = new StartMatchMessage(matchId, mode, inputDelay, players);
@@ -360,6 +365,9 @@ public static class NetProtocol
         }
 
         public int ReadPreset() => ClampPreset(ReadByte());
+
+        /// <summary>スキル配置。不正な配置は初期配置に直す。</summary>
+        public SkillLoadout ReadLoadout() => SkillLoadout.FromPacked(ReadByte());
 
         private bool Require(bool condition)
         {

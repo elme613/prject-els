@@ -3,7 +3,7 @@ using Godot;
 
 namespace Els.Game.View;
 
-/// <summary>スキル枠1つ。キー・技名・消費MPと、使えない理由（MP不足・再使用待ち）を表示する。</summary>
+/// <summary>スキル枠1つ。キー・アイコン・消費MPと、使えない理由（MP不足・再使用待ち）を表示する。カーソルを合わせると説明が出る。</summary>
 public partial class SkillSlotView : Control
 {
     /// <summary>技名を1行に収めるために許す、最も小さい文字。</summary>
@@ -28,6 +28,9 @@ public partial class SkillSlotView : Control
     }
 
     public string SkillName { get; init; } = string.Empty;
+
+    /// <summary>スキルアイコン。なければ技名を文字で出す。</summary>
+    public Texture2D? Icon { get; init; }
 
     public float MpCost { get; init; }
 
@@ -58,7 +61,18 @@ public partial class SkillSlotView : Control
         var font = GetThemeDefaultFont();
         Text(font, 15f, $"[{Key}]", Mathf.Clamp((int)((Size.X - 4f) * 1.6f / (Key.Length + 2)), 8, 14), Colors.White);
 
-        DrawSkillName(font);
+        if (Icon is not null)
+        {
+            // キー表示とMP表示の間に、正方形に切り取ったアイコンを敷く。
+            var side = Mathf.Min(Icon.GetWidth(), Icon.GetHeight());
+            var source = new Rect2((Icon.GetWidth() - side) * 0.5f, (Icon.GetHeight() - side) * 0.5f, side, side);
+            DrawTextureRectRegion(Icon, new Rect2(3f, 21f, Size.X - 6f, Size.Y - 39f), source);
+        }
+        else
+        {
+            DrawSkillName(font);
+        }
+
         Text(font, Size.Y - 6f, $"MP {MpCost:0}", 11, _shown.Enough ? new Color("8fd0ff") : new Color("ff6a5a"));
 
         if (!ready)

@@ -261,6 +261,13 @@ public partial class BattleAudio : Node
             return;
         }
 
+        // MP不足で弾が出ない技は、発射のタイミングで空振りの音だけ鳴らす。
+        if (current.MoveProjectileSuppressed && move.Projectile is { } projectile
+            && MoveCue.Reached(previous, current, projectile.SpawnTick))
+        {
+            Play(SoundId.SwingLight);
+        }
+
         // 弾を放つ技は、振りの音の代わりに PlayShot が鳴る。
         if (move.HasMeleeHitbox && MoveCue.Reached(previous, current, Mathf.Max(move.Hitbox.StartTick - SwingLeadTicks, 1)))
         {

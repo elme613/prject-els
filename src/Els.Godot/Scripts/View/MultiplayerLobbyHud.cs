@@ -316,6 +316,9 @@ public partial class MultiplayerLobbyHud : CanvasLayer
         return false;
     }
 
+    /// <summary>スキル配置など、ロビーの外で変えた自分の設定をホストへ送り直す。</summary>
+    public void RefreshProfile() => _net.UpdateLocalProfile(_weapon, _presetIndex, _ready);
+
     private void ChangeProfile(WeaponKind weapon, int presetIndex, bool ready)
     {
         _weapon = weapon;

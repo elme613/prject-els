@@ -82,6 +82,11 @@ public partial class NetSessionManager : Node
 
     public NetSessionState State { get; private set; } = NetSessionState.Offline;
 
+    /// <summary>自分のスキル配置を武器種から引く。未設定なら初期配置で参加する。</summary>
+    public Func<WeaponKind, SkillLoadout>? LoadoutProvider { get; set; }
+
+    private SkillLoadout LoadoutFor(WeaponKind weapon) => LoadoutProvider?.Invoke(weapon) ?? SkillLoadout.Default;
+
     public bool IsHost { get; private set; }
 
     /// <summary>自分の枠。試合中のプレイヤー番号と同じ。決まっていなければ -1。</summary>
@@ -127,7 +132,7 @@ public partial class NetSessionManager : Node
         }
 
         StartHosting(transport);
-        OpenLobby(new HelloMessage(playerName, weapon, presetIndex), $"ポート {port} で参加者を待っています");
+        OpenLobby(new HelloMessage(playerName, weapon, presetIndex, LoadoutFor(weapon)), $"ポート {port} で参加者を待っています");
         return Error.Ok;
     }
 
@@ -320,7 +325,7 @@ public partial class NetSessionManager : Node
             return;
         }
 
-        var update = new PlayerUpdateMessage(weapon, NetProtocol.ClampPreset(presetIndex), ready);
+        var update = new PlayerUpdateMessage(weapon, NetProtocol.ClampPreset(presetIndex), LoadoutFor(weapon), ready);
         if (IsHost)
         {
             ApplyUpdate(HostSlot, update);
@@ -368,7 +373,7 @@ public partial class NetSessionManager : Node
         }
 
         var message = new StartMatchMessage(
-            (byte)(_matchId + 1), Mode, InputDelay, Array.ConvertAll(occupied, slot => new MatchPlayer(slot.Weapon, slot.PresetIndex, slot.Name)));
+            (byte)(_matchId + 1), Mode, InputDelay, Array.ConvertAll(occupied, slot => new MatchPlayer(slot.Weapon, slot.PresetIndex, slot.Loadout, slot.Name)));
         SendToClients(NetProtocol.Write(_sendBuffer, message));
         _transport.Flush();
         BeginMatch(message);
@@ -394,10 +399,11 @@ public partial class NetSessionManager : Node
         BroadcastLobby();
     }
 
-    private static LobbySlot CreateSlot(int peerId, int slot, string name, WeaponKind weapon, int presetIndex)
+    private static LobbySlot CreateSlot(int peerId, int slot, string name, WeaponKind weapon, int presetIndex, SkillLoadout loadout)
     {
         name = NetProtocol.SanitizeName(name);
-        return new LobbySlot(true, peerId, name.Length > 0 ? name : $"Player {slot + 1}", weapon, NetProtocol.ClampPreset(presetIndex), false);
+        return new LobbySlot(
+            true, peerId, name.Length > 0 ? name : $"Player {slot + 1}", weapon, NetProtocol.ClampPreset(presetIndex), loadout, false);
     }
 
     private int FindSlot(int peerId) => Array.FindIndex(_slots, slot => slot.Occupied && slot.PeerId == peerId);
@@ -455,14 +461,14 @@ public partial class NetSessionManager : Node
             return;
         }
 
-        _slots[slot] = CreateSlot(peerId, slot, hello.Name, hello.Weapon, hello.PresetIndex);
+        _slots[slot] = CreateSlot(peerId, slot, hello.Name, hello.Weapon, hello.PresetIndex, hello.Loadout);
         StatusMessage = $"{_slots[slot].Name} が参加しました";
         BroadcastLobby();
     }
 
     private void ApplyUpdate(int slot, PlayerUpdateMessage update)
     {
-        _slots[slot] = _slots[slot] with { Weapon = update.Weapon, PresetIndex = update.PresetIndex, Ready = update.Ready };
+        _slots[slot] = _slots[slot] with { Weapon = update.Weapon, PresetIndex = update.PresetIndex, Loadout = update.Loadout, Ready = update.Ready };
         BroadcastLobby();
     }
 
@@ -624,14 +630,14 @@ public partial class NetSessionManager : Node
     private void OpenLobby(HelloMessage profile, string status)
     {
         LocalPlayerIndex = HostSlot;
-        _slots[HostSlot] = CreateSlot(HostPeerId, HostSlot, profile.Name, profile.Weapon, profile.PresetIndex);
+        _slots[HostSlot] = CreateSlot(HostPeerId, HostSlot, profile.Name, profile.Weapon, profile.PresetIndex, profile.Loadout);
         SetStatus(status);
         SetState(NetSessionState.Lobby);
     }
 
     private void BeginConnecting(string status, string playerName, WeaponKind weapon, int presetIndex)
     {
-        _pendingHello = new HelloMessage(playerName, weapon, NetProtocol.ClampPreset(presetIndex));
+        _pendingHello = new HelloMessage(playerName, weapon, NetProtocol.ClampPreset(presetIndex), LoadoutFor(weapon));
         SetStatus(status);
         SetState(NetSessionState.Connecting);
     }
