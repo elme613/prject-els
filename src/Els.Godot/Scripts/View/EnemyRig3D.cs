@@ -55,6 +55,9 @@ internal sealed record EnemyBody
     /// <summary>スーパーアーマー中の赤い輪郭線の太さ(m)。大きな体は太くする。</summary>
     public float OutlineWidth { get; init; } = 0.026f;
 
+    /// <summary>攻撃の溜めを大げさな姿勢と床の警告エリアで予告するか。</summary>
+    public bool Telegraphs { get; init; }
+
     // --- メッシュ（胴・頭は足元が原点、手足は付け根から -Y へ伸びる） ---
     public required Mesh Torso { get; init; }
     public required Mesh Head { get; init; }
@@ -81,8 +84,10 @@ internal sealed record EnemyBody
 /// <param name="WalkWeight">歩きの動きの強さ（0〜1）。</param>
 /// <param name="Stance">足を前後に開いて踏ん張る度合い（0〜1）。</param>
 /// <param name="Tuck">空中で脚を引き上げる度合い（0〜1）。</param>
+/// <param name="Raise">武器と両腕を頭上へ掲げる度合い（0〜1）。</param>
 internal readonly record struct EnemyPose(
-    float TorsoPitch, float Crouch, float Walk, float WalkWeight, float Stance, float Tuck, float WeaponAngle, float WeaponRollDegrees, float WeaponScale);
+    float TorsoPitch, float Crouch, float Walk, float WalkWeight, float Stance, float Tuck, float WeaponAngle, float WeaponRollDegrees, float WeaponScale,
+    float Raise);
 
 /// <summary>手足を関節で曲げる、ローポリの敵の体。大きさや形の違いはすべて <see cref="EnemyBody"/> が持つ。</summary>
 public partial class EnemyRig3D : Node3D
@@ -109,6 +114,10 @@ public partial class EnemyRig3D : Node3D
     private MeshInstance3D _leftFoot = null!;
     private MeshInstance3D _rightFoot = null!;
     private float _breath;
+
+    /// <summary>両腕を掲げたとき、武器の高さを上げる量(m)と、左手を肩より上へ伸ばす量(m)。</summary>
+    private const float RaiseWeaponY = 0.4f;
+    private const float RaiseHandY = 0.66f;
 
     internal EnemyRig3D(EnemyBody body) => _body = body;
 
@@ -163,7 +172,7 @@ public partial class EnemyRig3D : Node3D
         PlaceFoot(_rightLeg, _rightFoot, 1, -cos, sin, pose);
 
         // 武器は体と一緒に沈み、手は柄に付いてくる。待機中は歩みに合わせて軽く揺らす。
-        var center = _body.SwingCenter + (Vector3.Down * pose.Crouch) + (Vector3.Up * ((breath * 0.01f) + bob));
+        var center = _body.SwingCenter + (Vector3.Down * pose.Crouch) + (Vector3.Up * ((breath * 0.01f) + bob + (pose.Raise * RaiseWeaponY)));
         _weapon.Transform = ViewParts.GetSwungWeapon(
             pose.WeaponAngle + (sway * 0.6f), pose.WeaponRollDegrees, center, _body.SwingRadius, 0f, pose.WeaponScale, out var grip, out var blade);
 
@@ -172,6 +181,12 @@ public partial class EnemyRig3D : Node3D
         var left = _body.TwoHanded
             ? toTorso * (grip - (blade * (_body.SwingRadius * 0.5f)))
             : _body.LeftHand + (Vector3.Down * _body.HipY) + new Vector3(0f, breath * 0.01f, cos * _body.Stride * 0.5f * pose.WalkWeight);
+        if (pose.Raise > 0f && !_body.TwoHanded)
+        {
+            var raised = (_body.Shoulder with { X = -_body.Shoulder.X }) + (Vector3.Up * (RaiseHandY - _body.HipY));
+            left = left.Lerp(raised, pose.Raise);
+        }
+
         PlaceHand(_leftArm, _leftHand, left, -1);
     }
 

@@ -16,6 +16,13 @@ internal static class MoveCue
     /// <summary>2段技の1段目の、演出上の重さの上限。溜めの間ずっと相手を縫い止める長いヒットストップで、決め手の2段目より派手になるのを防ぐ。</summary>
     private const int MaxOpeningHitWeight = 22;
 
+    /// <summary>2段の間隔がこれ以上ある技だけを、溜め直しのある技とみなす。続けて当てる連撃は含めない。</summary>
+    private const int MinRechargeTicks = 30;
+
+    /// <summary>1段目の後に、2段目へ向けて長く溜め直す暗転スキルか。</summary>
+    public static bool HasRecharge(MoveDef move) =>
+        move.SkillFreezeTicks > 0 && move.SecondHitbox is { } second && second.StartTick - move.Hitbox.EndTick >= MinRechargeTicks;
+
     /// <summary>このティックで技が <paramref name="tick"/> に達したか。着地で経過ティックが飛ぶ技も取りこぼさない。</summary>
     public static bool Reached(in FighterState previous, in FighterState current, int tick)
     {
@@ -43,7 +50,7 @@ internal static class MoveCue
 
     /// <summary>2段技の溜め直しで見せ場へ寄る強さ（0〜1）。1段目の判定が出てから2段目が炸裂するまで途切れず、それ以外は 0。</summary>
     public static float GetRechargeFocus(MoveDef move, int moveTick) =>
-        move.SkillFreezeTicks > 0 && move.SecondHitbox is { } second && moveTick >= move.Hitbox.StartTick && moveTick < second.StartTick
+        HasRecharge(move) && move.SecondHitbox is { } second && moveTick >= move.Hitbox.StartTick && moveTick < second.StartTick
             ? Mathf.Remap(moveTick, move.Hitbox.StartTick, second.StartTick, RechargeFocusStart, RechargeFocusEnd)
             : 0f;
 
@@ -56,5 +63,5 @@ internal static class MoveCue
 
     /// <summary>1段目を振り終え、2段目へ向けて溜め直しているか。</summary>
     private static bool IsRecharging(MoveDef move, float moveTime) =>
-        move.SecondHitbox is { } second && moveTime > move.Hitbox.EndTick && moveTime < second.StartTick;
+        HasRecharge(move) && move.SecondHitbox is { } second && moveTime > move.Hitbox.EndTick && moveTime < second.StartTick;
 }

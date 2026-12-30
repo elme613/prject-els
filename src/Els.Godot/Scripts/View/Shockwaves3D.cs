@@ -96,12 +96,62 @@ public partial class Shockwaves3D : Node3D
             case MoveId.SkillGrandCross:
                 SpawnCrossFinish(color, radius);
                 break;
+            case MoveId.BowSkillAssaultKick:
+                SpawnBurst(Vector3.Up * hitbox.OffsetY, color, 1.3f);
+                break;
+            case MoveId.BowSkillAssaultKickFinish:
+                SpawnRising(color, radius, attacker.Facing);
+                break;
+            case MoveId.StaffZ4:
+                SpawnBurst(Vector3.Up * hitbox.OffsetY, new Color("ff9ae0"), hitbox.Width * 0.6f);
+                break;
+            case MoveId.StaffXXZ:
+                SpawnFlames(color, hitbox.Width * 0.5f, hitbox.Height, attacker.Facing);
+                break;
+            case MoveId.StaffSkillManaPillar:
+                SpawnFlames(color, hitbox.Width * 0.5f, hitbox.Height * 1.25f, attacker.Facing);
+                SpawnBeam(color, 0f, 2.1f, 6.4f, 0f, 0.7f);
+                SpawnBeam(new Color("ffc23a"), 0f, 1.3f, 6f, 0.04f, 0.6f);
+                SpawnBeam(Core, 0f, 0.55f, 6.8f, 0f, 0.5f);
+                SpawnFloorRing(color, radius * 1.3f, 0.1f);
+                break;
             case MoveId.BossQuake:
                 SpawnQuake(color, hitbox.Width * 0.5f);
                 break;
             default:
+                if (move.Projectile is { } shot)
+                {
+                    // 弾を放った手元の閃光。
+                    SetFrame(stage, attacker.S + (attacker.Facing * 0.8f), attacker.Y);
+                    SpawnBurst(Vector3.Up * Mathf.Min(shot.OffsetY, 1.6f), color, 1.5f);
+                    SpawnFloorRing(color, 2f, 0f);
+                    break;
+                }
+
                 SpawnFloorRing(color, radius, 0f);
                 break;
+        }
+    }
+
+    /// <summary>飛び道具が爆発した演出を出す。</summary>
+    /// <param name="y">爆心の高さ。</param>
+    /// <param name="floorY">爆心の真下の床の高さ。</param>
+    public void SpawnExplosion(Stage3D stage, float s, float y, float floorY, Color color, float radius)
+    {
+        SetFrame(stage, s, y);
+        var hot = color.Lerp(new Color("ffd040"), 0.5f);
+        SpawnBurst(Vector3.Zero, color, radius);
+        SpawnFlash(new Vector3(0f, 0f, FrontZ * 0.5f), hot, radius * 0.95f, 0.36f);
+        if (y - floorY > radius)
+        {
+            return;
+        }
+
+        SetFrame(stage, s, floorY);
+        SpawnFloorRing(hot, radius * 1.25f, 0.04f);
+        for (var i = -1; i <= 1; i++)
+        {
+            SpawnBeam(hot, i * radius * 0.5f, radius * 0.24f, radius * (i == 0 ? 1.7f : 1.15f), Mathf.Abs(i) * 0.05f, 0.4f);
         }
     }
 
@@ -132,6 +182,49 @@ public partial class Shockwaves3D : Node3D
         SpawnFloorRing(color, radius * 1.5f, 0.1f);
         SpawnBeam(color, 0f, radius * 0.6f, radius * 3f, 0f, 0.5f);
         SpawnShards(Vector3.Up * 0.3f, color, 8, radius * 1.1f, upperHalfOnly: true);
+    }
+
+    /// <summary>瞬間移動の、消えた場所・現れた場所に光を弾けさせる。</summary>
+    public void SpawnTeleport(Stage3D stage, float s, float y, Color color)
+    {
+        SetFrame(stage, s, y);
+        SpawnFloorRing(color, 1.5f, 0f);
+        SpawnBeam(color, 0f, 0.75f, 3.2f, 0f, 0.45f);
+        SpawnBeam(Core, 0f, 0.28f, 3.6f, 0f, 0.35f);
+        SpawnBurst(Vector3.Up * 0.8f, color, 1.25f);
+    }
+
+    /// <summary>味方を強化する範囲いっぱいまで、魔法の輪を床に広げる。</summary>
+    /// <param name="radius">効果の届く距離(m)。</param>
+    public void SpawnBuffRing(Stage3D stage, float s, float y, Color color, float radius)
+    {
+        const float duration = 0.95f;
+        SetFrame(stage, s, y);
+        for (var i = 0; i < 3; i++)
+        {
+            Emit(new Glow(i == 0 ? _ring : _thinRing, i == 1 ? color.Lerp(Colors.White, 0.55f) : color, duration)
+            {
+                From = Vector3.Up * (FloorY + (i * 0.02f)),
+                To = Vector3.Up * (FloorY + (i * 0.02f)),
+                ScaleFrom = Vector3.One * (radius * 0.05f),
+                ScaleTo = Vector3.One * radius,
+                Delay = i * 0.12f,
+            });
+        }
+
+        // 真横に近いカメラでも広がりが分かるよう、輪の左右の縁に光の柱を走らせる。
+        foreach (var side in (System.ReadOnlySpan<float>)[-1f, 1f])
+        {
+            Emit(new Glow(_beam, color.Lerp(Colors.White, 0.35f), duration)
+            {
+                From = Vector3.Zero,
+                To = Vector3.Right * (side * radius),
+                ScaleFrom = new Vector3(0.6f, 2.6f, 1f),
+                ScaleTo = new Vector3(0.3f, 1.3f, 1f),
+            });
+        }
+
+        SpawnFacingRing(Vector3.Up * 0.8f, color, 2.4f, 0f);
     }
 
     private void SetFrame(Stage3D stage, float s, float y)
@@ -249,6 +342,30 @@ public partial class Shockwaves3D : Node3D
         }
 
         SpawnShards(Vector3.Up * 0.3f, dust, 10, reach * 0.9f, upperHalfOnly: true);
+    }
+
+    /// <summary>その場で弾ける、小さな閃光と輪と破片。</summary>
+    private void SpawnBurst(Vector3 center, Color color, float radius)
+    {
+        center += Vector3.Back * FrontZ;
+        SpawnFlash(center, Core, radius * 0.6f, 0.16f);
+        SpawnFacingRing(center, color, radius, 0f);
+        SpawnShards(center, color, 8, radius * 1.1f, upperHalfOnly: false);
+    }
+
+    /// <summary>手前から奥へ順に噴き上がる炎の柱。</summary>
+    /// <param name="reach">中心から判定の端までの距離。</param>
+    private void SpawnFlames(Color color, float reach, float height, int facing)
+    {
+        var hot = color.Lerp(new Color("ffd040"), 0.45f);
+        SpawnFloorRing(color, reach, 0f);
+        for (var i = 0; i < 5; i++)
+        {
+            var x = facing * Mathf.Lerp(-0.85f, 0.85f, i / 4f) * reach;
+            SpawnBeam(i % 2 == 0 ? color : hot, x, 0.55f, height * (i % 2 == 0 ? 1f : 0.8f), i * 0.03f, 0.42f);
+        }
+
+        SpawnShards(Vector3.Up * 0.3f, hot, 9, height * 0.8f, upperHalfOnly: true);
     }
 
     /// <summary>グランドクロス1段目: 溜めの前触れになる、横一文字の閃光。</summary>

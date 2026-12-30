@@ -9,8 +9,20 @@ public partial class GaugeBar : Control
 
     private float _value;
     private float _max = 1f;
+    private string _caption = string.Empty;
 
-    public string Caption { get; init; } = string.Empty;
+    public string Caption
+    {
+        get => _caption;
+        set
+        {
+            if (_caption != value)
+            {
+                _caption = value;
+                QueueRedraw();
+            }
+        }
+    }
 
     public Color FillColor { get; init; } = Colors.White;
 

@@ -4,6 +4,13 @@ using Godot;
 
 namespace Els.Game.Audio;
 
+/// <summary>BGMの曲。</summary>
+public enum BgmTrack
+{
+    Stage,
+    Boss,
+}
+
 /// <summary>
 /// BGMを流し、Simの出来事を効果音にする。Simへは一切書き戻さないので、鳴っても鳴らなくても対戦の結果は変わらない。
 /// </summary>
@@ -26,7 +33,16 @@ public partial class BattleAudio : Node
     /// <summary>これ以下の音量は無音とみなす。</summary>
     private const float SilentVolume = 0.001f;
 
-    private const string BgmPath = "res://Audio/stage_bgm.mp3";
+    /// <summary>曲を切り替えるとき、前の曲が消えるまでと、次の曲が立ち上がるまでの秒数。</summary>
+    private const float BgmFadeOutSeconds = 0.9f;
+    private const float BgmFadeInSeconds = 0.35f;
+
+    /// <summary><see cref="BgmTrack"/> 順の、曲のファイルと、曲どうしの録音レベルを揃える補正。</summary>
+    private static readonly (string Path, float TrimDb)[] BgmTracks =
+    [
+        ("res://Audio/stage_bgm.mp3", 0f),
+        ("res://Audio/boss_bgm.mp3", 0f),
+    ];
 
     private static readonly StringName BusName = "SE";
     private static readonly StringName BgmBusName = "BGM";
@@ -38,7 +54,9 @@ public partial class BattleAudio : Node
     private uint _playedThisTick;
     private int _bus = -1;
     private int _bgmBus = -1;
-    private AudioStreamPlayer? _bgm;
+    private readonly AudioStreamPlayer?[] _bgmPlayers = new AudioStreamPlayer?[BgmTracks.Length];
+    private BgmTrack? _bgmTrack;
+    private Tween? _bgmFade;
     private bool _muted;
     private float _bgmVolume = 1f;
     private float _seVolume = 1f;
@@ -94,13 +112,55 @@ public partial class BattleAudio : Node
             AddChild(_voices[i]);
         }
 
-        StartBgm();
+        PrepareBgm();
+    }
+
+    /// <summary>指定した曲へクロスフェードし、頭からループ再生する。すでにその曲なら何もしない。</summary>
+    public void PlayBgm(BgmTrack track)
+    {
+        if (_bgmTrack == track)
+        {
+            return;
+        }
+
+        var isFirst = _bgmTrack is null;
+        _bgmTrack = track;
+        _bgmFade?.Kill();
+
+        // オプションで一時停止しても、切替の途中で止めない。音量設定とミュートはバスに掛かるので、フェードとは干渉しない。
+        _bgmFade = CreateTween().SetParallel().SetPauseMode(Tween.TweenPauseMode.Process);
+        _bgmFade.TweenInterval(BgmFadeOutSeconds);
+        for (var i = 0; i < _bgmPlayers.Length; i++)
+        {
+            if (_bgmPlayers[i] is not { } player)
+            {
+                continue;
+            }
+
+            if (i == (int)track)
+            {
+                var volume = Mathf.DbToLinear(BgmTracks[i].TrimDb);
+                player.VolumeLinear = isFirst ? volume : 0f;
+                player.Play();
+                _bgmFade.TweenProperty(player, "volume_linear", volume, BgmFadeInSeconds);
+            }
+            else if (player.Playing)
+            {
+                _bgmFade.TweenProperty(player, "volume_linear", 0f, BgmFadeOutSeconds);
+                _bgmFade.TweenCallback(Callable.From(player.Stop)).SetDelay(BgmFadeOutSeconds);
+            }
+        }
     }
 
     /// <summary>鳴っている音を止めてから終わる。再生中のまま終了すると、リソースの解放漏れが報告される。</summary>
     public override void _ExitTree()
     {
-        _bgm?.Stop();
+        _bgmFade?.Kill();
+        foreach (var player in _bgmPlayers)
+        {
+            player?.Stop();
+        }
+
         foreach (var voice in _voices)
         {
             voice.Stop();
@@ -162,7 +222,7 @@ public partial class BattleAudio : Node
                 Play(SoundId.SkillFreeze);
             }
 
-            if (move.SecondHitbox is not null && MoveCue.Reached(previous, current, move.Hitbox.EndTick + 1))
+            if (MoveCue.HasRecharge(move) && MoveCue.Reached(previous, current, move.Hitbox.EndTick + 1))
             {
                 Play(SoundId.SkillCharge);
             }
@@ -179,7 +239,13 @@ public partial class BattleAudio : Node
             }
         }
 
-        // ボスの大技は、溜めの音で予告する。叩きつけは振りの音の代わりに炸裂音を鳴らす。
+        // ボスの技は、溜めに入った瞬間に警告音を鳴らす。
+        if (move.Id is MoveId.BossCleaver or MoveId.BossCharge or MoveId.BossQuake && (events & FighterEvents.AttackStarted) != 0)
+        {
+            Play(SoundId.BossTelegraph);
+        }
+
+        // 大技は、力を溜める音も重ねる。叩きつけは振りの音の代わりに炸裂音を鳴らす。
         if (move.Id is MoveId.BossCharge or MoveId.BossQuake && (events & FighterEvents.AttackStarted) != 0)
         {
             Play(SoundId.SkillCharge);
@@ -195,13 +261,20 @@ public partial class BattleAudio : Node
             return;
         }
 
-        if (MoveCue.Reached(previous, current, Mathf.Max(move.Hitbox.StartTick - SwingLeadTicks, 1)))
+        // 弾を放つ技は、振りの音の代わりに PlayShot が鳴る。
+        if (move.HasMeleeHitbox && MoveCue.Reached(previous, current, Mathf.Max(move.Hitbox.StartTick - SwingLeadTicks, 1)))
         {
             Play(move.DiveStartTick > 0 ? SoundId.SwingDive
                 : move.Hitbox.HitstopTicks >= MediumHitstopTicks ? SoundId.SwingHeavy
                 : SoundId.SwingLight);
         }
     }
+
+    /// <summary>飛び道具を放った音を鳴らす。</summary>
+    public void PlayShot(ProjectileKind kind) =>
+        Play(kind <= ProjectileKind.PhoenixArrow ? SoundId.BowShot : SoundId.MagicCast);
+
+    public void PlayExplosion() => Play(SoundId.Explosion);
 
     /// <summary>ボスが降り立つ地響きを鳴らす。</summary>
     public void PlayBossLanding() => Play(SoundId.HitHeavy);
@@ -259,7 +332,7 @@ public partial class BattleAudio : Node
         }
     }
 
-    private void StartBgm()
+    private void PrepareBgm()
     {
         _bgmBus = AudioServer.GetBusIndex(BgmBusName);
         if (_bgmBus < 0)
@@ -271,18 +344,22 @@ public partial class BattleAudio : Node
 
         ApplyBgmVolume();
 
-        if (!ResourceLoader.Exists(BgmPath))
+        for (var i = 0; i < BgmTracks.Length; i++)
         {
-            return;
+            var path = BgmTracks[i].Path;
+            if (!ResourceLoader.Exists(path))
+            {
+                continue;
+            }
+
+            var stream = ResourceLoader.Load<AudioStreamMP3>(path);
+            stream.Loop = true;
+
+            // オプションで一時停止している間も流し続け、音量を聞きながら調整できるようにする。
+            var player = new AudioStreamPlayer { Name = $"Bgm{(BgmTrack)i}", Stream = stream, Bus = BgmBusName, ProcessMode = ProcessModeEnum.Always };
+            AddChild(player);
+            _bgmPlayers[i] = player;
         }
-
-        var stream = ResourceLoader.Load<AudioStreamMP3>(BgmPath);
-        stream.Loop = true;
-
-        // オプションで一時停止している間も流し続け、音量を聞きながら調整できるようにする。
-        _bgm = new AudioStreamPlayer { Name = "BgmPlayer", Stream = stream, Bus = BgmBusName, ProcessMode = ProcessModeEnum.Always };
-        AddChild(_bgm);
-        _bgm.Play();
     }
 
     /// <summary>効果音専用のバスを用意する。同時に多く鳴っても割れないよう、最後にリミッターを通す。</summary>

@@ -25,6 +25,19 @@ internal readonly record struct SwingPose(float From, float To, float RollDegree
     private static readonly Color BossRush = new("ff5a34");
     private static readonly Color BossSlam = new("ff9a2e");
 
+    // --- 弓と杖 ---
+    private static readonly Color Kick = new("7dffb2");
+    private static readonly Color Shot = new("8ff0c0");
+    private static readonly Color Rail = new("5affd8");
+    private static readonly Color Assault = new("a8ff4a");
+    private static readonly Color Rain = new("6cc4ff");
+    private static readonly Color Phoenix = new("ff7a24");
+    private static readonly Color Magic = new("ff9ae0");
+    private static readonly Color Fire = new("ff8a30");
+    private static readonly Color Arcane = new("b98aff");
+    private static readonly Color Flame = new("ff5a24");
+    private static readonly Color Giga = new("d060ff");
+
     /// <summary>振り上げ技の <see cref="WindupPull"/>。刃を下（床の中）へ通さず、頭上から背中側へ担いで溜める。</summary>
     private const float Shoulder = -0.25f;
 
@@ -61,6 +74,9 @@ internal readonly record struct SwingPose(float From, float To, float RollDegree
     /// <summary>振り抜きの緩急。大きいほど出だしが速く、振り切りで重く止まる。</summary>
     public float Snap { get; init; } = 2.2f;
 
+    /// <summary>斬撃の弧を描くか。矢や魔法を放つだけの技では描かない。</summary>
+    public bool ShowsArc { get; init; } = true;
+
     /// <param name="hitIndex">何段目の振りか（0始まり）。</param>
     public static SwingPose Get(MoveId id, int hitIndex = 0) => id switch
     {
@@ -89,6 +105,9 @@ internal readonly record struct SwingPose(float From, float To, float RollDegree
         MoveId.DashJumpX1 => Big(new(-200f, 14f, 14f, 18f, Heavy), 1.25f, 0.24f) with { WindupPull = Shoulder, SwingTicks = 5 },
         MoveId.DashJumpX2 => Big(new(205f, 8f, 0f, -46f, HeavyFinish), 1.22f, 0.16f) with { HeldArc = 1f },
 
+        // 刃を前へ突き出したまま体ごと前転するので、弧も体と一緒に回って車輪のように見える。回転は ActionPose が決める。
+        MoveId.DashJumpXZ => Big(new(225f, 10f, 0f, -12f, Heavy), 1.2f, 0.2f) with { SwingTicks = 4, HeldArc = 0.95f, Halo = 0.12f },
+
         // スキルは弧を特大に描く。暗転のある技は、溜め切ってから一気に振り抜き、残光を長く引く。
         MoveId.SkillRush => Big(new(200f, -4f, 36f, -34f, Rush), 1.4f, 0.1f) with { SwingLead = 4f, SwingTicks = 3, HeldArc = 0.8f },
         MoveId.SkillRising => Big(new(-150f, 165f, 0f, 26f, Rising), 2f, 0.05f) with
@@ -110,14 +129,72 @@ internal readonly record struct SwingPose(float From, float To, float RollDegree
         MoveId.EnemyHeavySa => Big(new(142f, 0f, 10f, -34f, HeavyFinish), 1.35f, 0.14f) with { WindupPull = 0.7f },
 
         // ボスは大剣を担ぐ構えから、横薙ぎ・切っ先を向けた突進・大上段の叩きつけに分ける。
-        MoveId.BossCleaver => Big(new(190f, -8f, 42f, -26f, BossSwing), 1f, 0.16f) with { HeldArc = 0.6f, SlashFadeTicks = 8f, Halo = 0.1f },
-        MoveId.BossCharge => Big(new(168f, 2f, 10f, -38f, BossRush), 1f, 0.2f) with { WindupPull = 0.2f, HeldArc = 0.7f, Halo = 0.12f },
-        MoveId.BossQuake => Big(new(178f, -14f, 0f, -44f, BossSlam), 1f, 0.08f) with
+        MoveId.BossCleaver => Big(new(200f, -8f, 42f, -30f, BossSwing), 1f, 0.16f) with { WindupLean = 1.25f, HeldArc = 0.6f, SlashFadeTicks = 8f, Halo = 0.1f },
+        // 突進は反らずに、溜めの間から深く前へかがむ（WindupLean が負）。
+        MoveId.BossCharge => Big(new(168f, 2f, 10f, -38f, BossRush), 1f, 0.2f) with { WindupPull = 0.2f, WindupLean = -0.95f, HeldArc = 0.7f, Halo = 0.12f },
+
+        // 低い位置から頭上まで振り上げ、掲げたまま跳んで叩きつける。
+        MoveId.BossQuake => Big(new(112f, -14f, 0f, -44f, BossSlam), 1f, 0.08f) with
         {
+            WindupPull = 0.9f, WindupLean = 0.5f,
             SwingLead = 2.5f, SwingTicks = 3, HeldArc = 0.8f, SlashFadeTicks = 9f, Halo = 0.2f,
         },
+
+        // --- 弓の蹴り。弧は足先の軌道に沿わせる。体の動きは ActionPose が決める ---
+        MoveId.BowZ1 => new(-75f, 8f, 8f, 9f, Kick) { SwingTicks = 3 },
+        MoveId.BowZ2 => new(165f, -15f, 64f, 7f, Kick) { SwingTicks = 5 },
+        MoveId.BowZ3 when hitIndex == 0 => new(-70f, 0f, 8f, 6f, Kick) { SwingTicks = 2, SwingLead = 3f },
+        MoveId.BowZ3 => new(-60f, 35f, -20f, 12f, Kick) { SwingTicks = 3, SwingLead = 3f },
+        MoveId.BowZ4 => new(-85f, 215f, 0f, 0f, Finish) { SwingTicks = 9, ArcInner = 0.3f, ArcSpan = 3.6f, Snap = 1.6f },
+        MoveId.BowZZX => new(-85f, 80f, 0f, 14f, Launcher) { SwingTicks = 4 },
+        MoveId.BowDashZ => new(-40f, 4f, 0f, 24f, Kick) { SwingTicks = 4, HeldArc = 0.7f },
+        MoveId.BowJumpZ => new(-80f, -8f, 0f, 14f, Kick) { SwingTicks = 3 },
+        MoveId.BowDashJumpZ1 => new(-75f, 4f, 0f, 12f, Kick) { SwingTicks = 3 },
+        MoveId.BowDashJumpZ2 => new(190f, -15f, 66f, 4f, Kick) { SwingTicks = 5 },
+        MoveId.BowDashJumpZ3 => new(210f, -35f, 0f, 0f, Finish) { SwingTicks = 6, ArcInner = 0.25f, ArcSpan = 3.4f },
+        MoveId.BowSkillAssaultKick => new(190f, -15f, 60f, 5f, Assault) { SwingTicks = 4, Halo = 0.12f, HeldArc = 0.8f },
+        MoveId.BowSkillAssaultKickFinish => new(-85f, 190f, 0f, 0f, Assault) { SwingTicks = 10, ArcInner = 0.12f, ArcSpan = 4f, HeldArc = 0.9f, SlashFadeTicks = 9f, Halo = 0.2f, Snap = 1.7f },
+
+        // --- 弓の射撃。狙いを保ったまま、反動でわずかに反る ---
+        MoveId.BowSkillRailStinger => Aim(Rail, 8f),
+        MoveId.BowSkillArrowRain => Aim(Rain, 10f),
+        MoveId.BowSkillPhoenixStrike => Aim(Phoenix, 10f),
+        MoveId.BowX1 or MoveId.BowJumpX or MoveId.BowDashJumpX1 or MoveId.BowDashJumpX2 => Aim(Shot, 3f),
+        MoveId.BowX2 or MoveId.BowX3 or MoveId.BowXXZ or MoveId.BowDashX or MoveId.BowDashJumpX3 => Aim(Heavy, 6f),
+
+        // --- 杖の殴り。小さな振り幅で、軽く跳ねるように止める ---
+        MoveId.StaffZ1 => new(112f, 2f, 40f, -7f, Magic) { SwingTicks = 3 },
+        MoveId.StaffZ2 => new(-30f, 98f, -38f, -2f, Magic) { SwingTicks = 3 },
+        MoveId.StaffZ3 => new(150f, 0f, 68f, -5f, Magic) { SwingTicks = 5 },
+        MoveId.StaffZ4 => new(158f, 4f, 8f, -18f, Finish) { SwingTicks = 4, WindupLean = 0.9f, ArcInner = 0.3f },
+        MoveId.StaffZZX => new(-45f, 128f, 0f, 10f, Launcher) { SwingTicks = 4 },
+        MoveId.StaffDashZ => new(38f, 2f, 0f, -20f, Magic) { SwingTicks = 3, WindupLean = 0.2f },
+        MoveId.StaffJumpZ => new(135f, -12f, 14f, -12f, Magic) { SwingTicks = 3 },
+        MoveId.StaffDashJumpZ1 => new(130f, -10f, 24f, -14f, Magic) { SwingTicks = 3 },
+        MoveId.StaffDashJumpZ2 => new(-65f, 62f, -24f, 4f, Magic) { SwingTicks = 3 },
+        MoveId.StaffDashJumpZ3 => new(255f, 0f, 24f, -18f, Finish) { SwingTicks = 4, ArcInner = 0.25f },
+
+        // --- 杖の魔法。振りかぶってから、杖先を飛ばす向きへ突き出す ---
+        MoveId.StaffX1 or MoveId.StaffX2 or MoveId.StaffDashX => Cast(4f, -10f, Fire),
+        MoveId.StaffX3 => Cast(4f, -16f, Flame) with { WindupLean = 1f },
+        MoveId.StaffXXZ => new(-50f, 105f, 0f, 12f, Fire) { ShowsArc = false },
+        MoveId.StaffJumpX => Cast(4f, -12f, Fire),
+        MoveId.StaffDashJumpX1 or MoveId.StaffDashJumpX2 => Cast(-22f, -12f, Fire),
+        MoveId.StaffDashJumpX3 => Cast(-22f, -20f, Flame),
+        MoveId.StaffSkillTeleport => Cast(6f, -8f, Arcane),
+        MoveId.StaffSkillManaPillar => new(-55f, 108f, 0f, 14f, Flame) { ShowsArc = false, WindupLean = 1.2f },
+        MoveId.StaffSkillMeteorDrop => Cast(-25f, -24f, Meteor) with { WindupLean = 0.9f },
+        MoveId.StaffSkillGigaFlare => Cast(4f, -16f, Giga) with { WindupLean = 1f },
         _ => new(90f, 0f, 0f, 0f, Light),
     };
+
+    /// <summary>弓で狙う構え。</summary>
+    private static SwingPose Aim(Color color, float recoilDegrees) =>
+        new(0f, 0f, 0f, recoilDegrees, color) { ShowsArc = false, WindupLean = 0.4f, SwingLead = 0.5f, SwingTicks = 3 };
+
+    /// <summary>杖を立てて唱え、<paramref name="to"/> の角度へ突き出す。</summary>
+    private static SwingPose Cast(float to, float leanDegrees, Color color) =>
+        new(112f, to, 0f, leanDegrees, color) { ShowsArc = false, SwingLead = 3f, SwingTicks = 2 };
 
     /// <summary>X系の大振り。大剣と弧を大きく描き、深く反って振りかぶってから、一気に振り抜く。</summary>
     private static SwingPose Big(SwingPose pose, float swordScale, float arcInner) => pose with

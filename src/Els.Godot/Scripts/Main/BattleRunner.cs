@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using Els.Game.Audio;
+using Els.Game.Character;
 using Els.Game.Data;
 using Els.Game.View;
 using Els.Sim;
@@ -10,6 +12,7 @@ namespace Els.Game.Main;
 /// <summary>
 /// 入力収集 → 60Hz固定のSim更新 → 補間描画、の順に全体を駆動する。
 /// Simの状態を持つのはこのクラスだけで、各Viewは渡された状態を表示するだけにする。
+/// ここではソロの進行と、ソロ・オンライン共通の描画を受け持つ。オンラインの試合は BattleRunner.Online.cs にある。
 /// </summary>
 [GlobalClass]
 public partial class BattleRunner : Node3D
@@ -35,13 +38,14 @@ public partial class BattleRunner : Node3D
 
     private static readonly StringName ToggleAiAction = "toggle_ai";
     private static readonly StringName ToggleDebugHudAction = "toggle_debug_hud";
-    private static readonly StringName ToggleCustomizerAction = "toggle_customizer";
     private static readonly StringName ResetCooldownsAction = "reset_cooldowns";
     private static readonly StringName ToggleInfiniteResourcesAction = "toggle_infinite_resources";
     private static readonly StringName ToggleControlsAction = "toggle_controls";
 
-    private const int Player = DungeonRules.Player;
-    private const int Boss = DungeonRules.Boss;
+    /// <summary>武器を持ち替えるアクション。並びは <see cref="WeaponKind"/> と同じ。</summary>
+    private static readonly StringName[] WeaponActions = ["weapon_1", "weapon_2", "weapon_3"];
+
+    private const int EnemyCount = DungeonRules.MinionCount + 1;
 
     /// <summary>ボスが登場演出で空から降りてくる高さ(m)と、着地するまでのティック数。</summary>
     private const float BossEntranceHeight = 9f;
@@ -54,7 +58,11 @@ public partial class BattleRunner : Node3D
     private const int BossQuakeShake = 20;
     private const int BossLandingShake = 26;
 
+    /// <summary>試合中に、これより離れた場所の衝撃では画面を揺らさない距離(m)。</summary>
+    private const float MatchShakeRange = 14f;
+
     private static readonly Color MinionArrivalColor = new("9be06a");
+    private static readonly Color MpGainBuffColor = new("2f8cff");
     private static readonly Color BossArrivalColor = new("ffb04a");
 
     private static readonly StringName RespawnDummyAction = "respawn_dummy";
@@ -64,26 +72,41 @@ public partial class BattleRunner : Node3D
 
     private FighterSpec _spec = FighterSpec.Default;
     private DungeonRules _rules = null!;
-    private readonly FighterState[] _previous = new FighterState[DungeonRules.FighterCount];
-    private readonly FighterState[] _current = new FighterState[DungeonRules.FighterCount];
-    private readonly FighterEvents[] _events = new FighterEvents[DungeonRules.FighterCount];
+
+    // --- 今の戦闘。並びはプレイヤー・雑魚・ボスで、対戦に敵の枠はない。長さは戦闘ごとに変わる ---
+    private FighterSpec[] _specs = [];
+    private FighterState[] _previous = [];
+    private FighterState[] _current = [];
+    private FighterEvents[] _events = [];
+    private ProjectileState[] _previousProjectiles = [];
+    private ProjectileState[] _projectiles = [];
+    private int _playerCount = 1;
+    private int _localPlayer;
+    private bool _hasEnemies = true;
+
+    /// <summary>カメラが追うプレイヤー。</summary>
+    private int _focusPlayer;
+
     private readonly EnemyAiState[] _ai = new EnemyAiState[DungeonRules.MinionCount];
     private BossAiState _bossAi;
     private WorldState _world = new();
     private DungeonState _dungeon;
 
+    /// <summary>プレイヤーの表示。先頭は <see cref="Fighter"/> で、残りは必要になったときに作る。</summary>
+    private readonly List<FighterView3D> _fighters = [];
+
     /// <summary>敵の表示。並びは <see cref="_current"/> からプレイヤーを除いたもの。</summary>
-    private readonly EnemyView3D[] _enemies = new EnemyView3D[DungeonRules.FighterCount - 1];
+    private readonly EnemyView3D[] _enemies = new EnemyView3D[EnemyCount];
     private AreaBarrier3D[] _barriers = [];
     private HitSparks3D _sparks = null!;
     private Shockwaves3D _shockwaves = null!;
+    private Projectiles3D _projectileView = null!;
 
     [Export] public Stage3D Stage { get; set; } = null!;
     [Export] public FighterView3D Fighter { get; set; } = null!;
     [Export] public LineCameraRig CameraRig { get; set; } = null!;
     [Export] public DebugHud Hud { get; set; } = null!;
     [Export] public BattleHud BattleHud { get; set; } = null!;
-    [Export] public CharacterCustomizerHud Customizer { get; set; } = null!;
     [Export] public BattleAudio Audio { get; set; } = null!;
 
     /// <summary>移動・戦闘性能。未設定なら <see cref="FighterSpec.Default"/> を使う。</summary>
@@ -94,8 +117,19 @@ public partial class BattleRunner : Node3D
     /// <summary>敵が自分で動くか。false なら動かない練習用のカカシになる。</summary>
     [Export] public bool EnemyAiEnabled { get; set; } = true;
 
-    /// <summary>デバッグ用に、プレイヤーのHPとMPを毎ティック最大まで戻すか。</summary>
+    /// <summary>デバッグ用に、プレイヤーのHPとMPを常に最大に保つか。やり直しても残る。</summary>
     [Export] public bool InfiniteHpMp { get; set; } = false;
+
+    /// <summary>デバッグ用に、スキルの再使用待ちをなくすか。やり直しても残る。</summary>
+    [Export] public bool ZeroCooldowns { get; set; } = false;
+
+    private int FirstEnemy => _playerCount;
+
+    /// <summary>ボスの枠。<see cref="_hasEnemies"/> のときだけ使える。</summary>
+    private int Boss => FirstEnemy + DungeonRules.MinionCount;
+
+    /// <summary>操作を受け付けないウインドウが開いているか。</summary>
+    private bool IsMenuOpen => _options.Visible || _lobby.IsOpen;
 
     public override void _Ready()
     {
@@ -115,7 +149,7 @@ public partial class BattleRunner : Node3D
             _enemies[i] = new EnemyView3D(EnemyMeshes.CreateMinion(i)) { Name = $"Minion{i + 1}", StatusHeight = 1.6f + (i % 2 * 0.42f) };
         }
 
-        _enemies[Boss - 1] = new EnemyView3D(BossMeshes.Create()) { Name = "Boss" };
+        _enemies[^1] = new EnemyView3D(BossMeshes.Create()) { Name = "Boss" };
         _barriers =
         [
             new AreaBarrier3D { Name = "Area1Exit", S = DungeonRules.Area1MaxS },
@@ -132,17 +166,35 @@ public partial class BattleRunner : Node3D
         Stage.AddChild(_sparks);
         _shockwaves = new Shockwaves3D { Name = "Shockwaves" };
         Stage.AddChild(_shockwaves);
+        _projectileView = new Projectiles3D { Name = "Projectiles" };
+        Stage.AddChild(_projectileView);
         BattleHud.Setup(_spec);
-        Customizer.Setup(Fighter.Appearance);
-        Customizer.AppearanceChanged += Fighter.ApplyAppearance;
+        _fighters.Add(Fighter);
+        _soloAppearance = ChibiAppearance.CreateRandom(new Random());
+        Fighter.ApplyAppearance(_soloAppearance);
         Hud.CooldownResetRequested += ResetCooldowns;
         Hud.InfiniteHpMpToggled += ToggleInfiniteHpMp;
+        AddOnline();
         AddOptions();
+        AddLobby();
         ResetAll();
     }
 
     public override void _PhysicsProcess(double delta)
     {
+        if (_session is { } session)
+        {
+            StepMatch(session);
+            return;
+        }
+
+        if (IsMenuOpen)
+        {
+            // オンライン中はツリーを止められないので、ロビーの裏のソロはここで止める。
+            HoldFrame();
+            return;
+        }
+
         if (Input.IsActionJustPressed(ResetAction))
         {
             ResetAll();
@@ -157,16 +209,65 @@ public partial class BattleRunner : Node3D
             ResetCooldowns();
         }
 
-        // 更新の前にも戻し、ONにしたティックからスキルを出せるようにする。
-        RefillPlayerIfInfinite();
+        for (var i = 0; i < WeaponActions.Length; i++)
+        {
+            if (Input.IsActionJustPressed(WeaponActions[i]))
+            {
+                SetWeapon((WeaponKind)i);
+            }
+        }
 
-        _current.CopyTo(_previous, 0);
-        DungeonSim.Step(_rules, ReadInput(), EnemyAiEnabled, _current, _ai, ref _bossAi, _events, ref _world, ref _dungeon);
-        RefillPlayerIfInfinite();
+        ApplyDebugSettings();
+        HoldFrame();
+        DungeonSim.Step(_rules, ReadInput(), EnemyAiEnabled, _current, _ai, ref _bossAi, _events, ref _world, ref _dungeon, _projectiles);
         PlayEvents();
+        UpdateBgm();
     }
 
-    /// <summary>オプションウインドウを作る。開いている間はツリーごと一時停止し、Simも演出も効果音も止める。</summary>
+    /// <summary>前回の状態を今の状態に揃える。続けて進めなければ、描画はその場で止まる。</summary>
+    private void HoldFrame()
+    {
+        _current.CopyTo(_previous, 0);
+        _projectiles.CopyTo(_previousProjectiles, 0);
+    }
+
+    /// <summary>ソロの武器を持ち替える。出している技は安全に打ち切り、すでに放った弾と再使用待ちはそのまま残す。試合中は変えられない。</summary>
+    private void SetWeapon(WeaponKind weapon)
+    {
+        if (_session is not null)
+        {
+            _options.SetWeapon(_spec.Weapon);
+            return;
+        }
+
+        _options.SetWeapon(weapon);
+        if (_spec.Weapon == weapon)
+        {
+            return;
+        }
+
+        FighterSim.CancelAttack(ref _current[_localPlayer], _localPlayer, _spec, ref _world);
+        _spec = _spec with { Weapon = weapon };
+        _rules = new DungeonRules(Stage.Map, _spec);
+        _specs = _rules.Specs.ToArray();
+        Fighter.SetWeapon(weapon);
+        BattleHud.Setup(_spec);
+    }
+
+    /// <summary>道中とボス戦で曲を替え、対戦ではボス戦の曲を使う。決着後は、直前の曲を流し続ける。</summary>
+    private void UpdateBgm()
+    {
+        if (!_hasEnemies)
+        {
+            Audio.PlayBgm(BgmTrack.Boss);
+        }
+        else if (!_dungeon.IsFinished)
+        {
+            Audio.PlayBgm(_dungeon.Phase is DungeonPhase.BossIntro or DungeonPhase.BossFight ? BgmTrack.Boss : BgmTrack.Stage);
+        }
+    }
+
+    /// <summary>オプションウインドウを作る。オフラインなら、開いている間はツリーごと一時停止し、Simも演出も効果音も止める。</summary>
     private void AddOptions()
     {
         _options = new OptionsHud { Name = "OptionsHud" };
@@ -175,7 +276,19 @@ public partial class BattleRunner : Node3D
         _options.BgmVolumeChanged += volume => Audio.BgmVolume = volume;
         _options.SeVolumeChanged += volume => Audio.SeVolume = volume;
         _options.MuteToggled += ToggleMute;
-        _options.OpenChanged += open => GetTree().Paused = open;
+        _options.SetAppearance(Fighter.Appearance);
+        _options.SetWeapon(_spec.Weapon);
+        _options.AppearanceChanged += SetAppearance;
+        _options.WeaponSelected += SetWeapon;
+        _options.ZeroCooldownsChanged += on => ZeroCooldowns = on;
+        _options.InfiniteHpMpChanged += on => InfiniteHpMp = on;
+        _options.EnemyAiChanged += on =>
+        {
+            EnemyAiEnabled = on;
+            BattleHud.ShowEnemyAi(on);
+        };
+        ShowSwitches();
+        _options.OpenChanged += _ => UpdatePause();
     }
 
     /// <summary>今のキー割り当てを、戦闘HUDの表示へ反映する。</summary>
@@ -189,69 +302,87 @@ public partial class BattleRunner : Node3D
         _options.SetMuted(Audio.Muted);
     }
 
-    private void ToggleInfiniteHpMp() => InfiniteHpMp = !InfiniteHpMp;
-
-    private void ResetCooldowns() => _current[Player].ResetSkillCooldowns();
-
-    private void RefillPlayerIfInfinite()
+    private void ToggleInfiniteHpMp()
     {
-        if (InfiniteHpMp && !_dungeon.IsFinished)
+        InfiniteHpMp = !InfiniteHpMp;
+        ShowSwitches();
+    }
+
+    /// <summary>今のスイッチの状態を、オプションウインドウへ反映する。</summary>
+    private void ShowSwitches() => _options.SetSwitches(ZeroCooldowns, InfiniteHpMp, EnemyAiEnabled);
+
+    private void ResetCooldowns()
+    {
+        if (_session is null)
         {
-            _current[Player].RefillResources(_spec);
+            _current[_localPlayer].ResetSkillCooldowns();
         }
+    }
+
+    /// <summary>デバッグ用の設定をSimへ渡す。<see cref="DungeonSim.Start"/> で消えるので、毎ティック渡し直す。</summary>
+    private void ApplyDebugSettings()
+    {
+        _world.ZeroCooldowns = ZeroCooldowns;
+        _world.InfiniteHpMp = InfiniteHpMp;
     }
 
     public override void _Process(double delta)
     {
-        if (Input.IsActionJustPressed(ToggleDebugAction))
+        if (_session is null)
         {
-            Fighter.BoxesVisible = !Fighter.BoxesVisible;
-            foreach (var enemy in _enemies)
-            {
-                enemy.BoxesVisible = Fighter.BoxesVisible;
-            }
+            _net.Poll();
         }
 
-        if (Input.IsActionJustPressed(ToggleMuteAction))
+        // オンライン中はオプションを開いてもツリーが止まらないので、ウインドウと同じキーに二重に反応しないようにする。
+        if (!IsMenuOpen)
         {
-            ToggleMute();
-        }
-
-        if (Input.IsActionJustPressed(ToggleAiAction))
-        {
-            EnemyAiEnabled = !EnemyAiEnabled;
-        }
-
-        if (Input.IsActionJustPressed(ToggleInfiniteResourcesAction))
-        {
-            ToggleInfiniteHpMp();
-        }
-
-        if (Input.IsActionJustPressed(ToggleDebugHudAction))
-        {
-            Hud.Visible = !Hud.Visible;
-        }
-
-        if (Input.IsActionJustPressed(ToggleCustomizerAction))
-        {
-            Customizer.Visible = !Customizer.Visible;
-        }
-
-        if (Input.IsActionJustPressed(ToggleControlsAction))
-        {
-            _keyBindings.ToggleScheme();
+            HandleShortcuts();
         }
 
         var alpha = (float)Engine.GetPhysicsInterpolationFraction();
         var dt = (float)delta;
-        ref readonly var previous = ref _previous[Player];
-        ref readonly var current = ref _current[Player];
-        Fighter.Render(previous, current, alpha, Stage, _spec, dt);
-        for (var i = DungeonRules.FirstMinion; i < DungeonRules.FighterCount; i++)
+        for (var i = 0; i < _playerCount; i++)
+        {
+            // 暗転中は、時間の止まった仲間の姿勢の補間も止める。
+            _fighters[i].Render(_previous[i], _current[i], alpha, Stage, _specs[i], _session is not null && _world.IsTimeStopped(i) ? 0f : dt);
+        }
+
+        if (_hasEnemies)
+        {
+            RenderEnemies(alpha, dt);
+        }
+
+        _projectileView.Render(_previousProjectiles, _projectiles, alpha, Stage);
+        UpdateFocus();
+        ref readonly var previous = ref _previous[_focusPlayer];
+        ref readonly var focus = ref _current[_focusPlayer];
+        var skillFocus = _world.IsSkillFreezing ? 1f
+            : focus.ActiveMove != MoveId.None ? MoveCue.GetRechargeFocus(_specs[_focusPlayer].Moves[focus.ActiveMove], focus.MoveTick)
+            : 0f;
+        CameraRig.Follow(
+            Stage,
+            Mathf.Lerp(previous.S, focus.S, alpha),
+            Mathf.Lerp(previous.Y, focus.Y, alpha),
+            Mathf.Clamp(focus.VelS / _specs[_focusPlayer].AirDashSpeed, -1f, 1f),
+            skillFocus,
+            _fighters[_focusPlayer].Charge,
+            dt);
+        ref readonly var local = ref _current[_localPlayer];
+        Hud.Render(local, _specs[_localPlayer], FindNearestEnemy(), _world);
+        BattleHud.Render(local, _specs[_localPlayer], skillFocus, EnemyAiEnabled, dt);
+        if (_session is not null)
+        {
+            RenderMatchHud(dt);
+        }
+    }
+
+    private void RenderEnemies(float alpha, float dt)
+    {
+        for (var i = FirstEnemy; i < _current.Length; i++)
         {
             // 暗転中は、時間の止まった敵の姿勢の補間も止める。
-            _enemies[i - 1].Render(
-                _previous[i], _current[i], alpha, Stage, _rules.Specs[i], _world.IsTimeStopped(i) ? 0f : dt,
+            _enemies[i - FirstEnemy].Render(
+                _previous[i], _current[i], alpha, Stage, _specs[i], _world.IsTimeStopped(i) ? 0f : dt,
                 enraged: i == Boss && _dungeon.IsBossEnraged,
                 entranceY: i == Boss ? GetBossEntranceHeight(alpha) : 0f);
         }
@@ -261,20 +392,88 @@ public partial class BattleRunner : Node3D
             barrier.Render(Stage, barrier.S == (barrier.Outward > 0 ? _dungeon.ActiveMaxS : _dungeon.ActiveMinS), dt);
         }
 
-        var skillFocus = _world.IsSkillFreezing ? 1f
-            : current.ActiveMove != MoveId.None ? MoveCue.GetRechargeFocus(_spec.Moves[current.ActiveMove], current.MoveTick)
-            : 0f;
-        CameraRig.Follow(
-            Stage,
-            Mathf.Lerp(previous.S, current.S, alpha),
-            Mathf.Lerp(previous.Y, current.Y, alpha),
-            Mathf.Clamp(current.VelS / _spec.AirDashSpeed, -1f, 1f),
-            skillFocus,
-            Fighter.Charge,
-            dt);
-        Hud.Render(current, _spec, FindNearestEnemy(), _world, InfiniteHpMp);
-        BattleHud.Render(current, _spec, skillFocus, EnemyAiEnabled, dt);
-        BattleHud.Dungeon.Render(_dungeon, _current[Boss], _rules.Specs[Boss], dt);
+        BattleHud.Dungeon.Render(_dungeon, _current[Boss], _specs[Boss], dt);
+    }
+
+    /// <summary>自分が倒れた後の協力プレイでは、最も近い生存中の仲間へカメラを移す。それ以外は自分を追う。</summary>
+    private void UpdateFocus()
+    {
+        if (!_hasEnemies || !_current[_localPlayer].IsDefeated)
+        {
+            _focusPlayer = _localPlayer;
+            return;
+        }
+
+        if (!_current[_focusPlayer].IsDefeated)
+        {
+            return;
+        }
+
+        var from = _current[_focusPlayer].S;
+        var nearestDistance = float.MaxValue;
+        for (var i = 0; i < _playerCount; i++)
+        {
+            var distance = Mathf.Abs(_current[i].S - from);
+            if (!_current[i].IsDefeated && distance < nearestDistance)
+            {
+                nearestDistance = distance;
+                _focusPlayer = i;
+            }
+        }
+    }
+
+    private void HandleShortcuts()
+    {
+        if (Input.IsActionJustPressed(ToggleDebugAction))
+        {
+            SetBoxesVisible(!Fighter.BoxesVisible);
+        }
+
+        if (Input.IsActionJustPressed(ToggleMuteAction))
+        {
+            ToggleMute();
+        }
+
+        if (Input.IsActionJustPressed(ToggleDebugHudAction))
+        {
+            Hud.Visible = !Hud.Visible;
+        }
+
+        if (Input.IsActionJustPressed(ToggleControlsAction))
+        {
+            _keyBindings.ToggleScheme();
+        }
+
+        // ここから先は、全員の結果が揃わなくなるので試合中は使えない。
+        if (_session is not null)
+        {
+            return;
+        }
+
+        if (Input.IsActionJustPressed(ToggleAiAction))
+        {
+            EnemyAiEnabled = !EnemyAiEnabled;
+            ShowSwitches();
+        }
+
+        if (Input.IsActionJustPressed(ToggleInfiniteResourcesAction))
+        {
+            ToggleInfiniteHpMp();
+        }
+    }
+
+    private void SetBoxesVisible(bool visible)
+    {
+        _projectileView.BoxesVisible = visible;
+        foreach (var fighter in _fighters)
+        {
+            fighter.BoxesVisible = visible;
+        }
+
+        foreach (var enemy in _enemies)
+        {
+            enemy.BoxesVisible = visible;
+        }
     }
 
     /// <summary>登場演出中のボスを、実際の位置よりどれだけ上に描くか。加速しながら落ちてくる。</summary>
@@ -307,22 +506,26 @@ public partial class BattleRunner : Node3D
     /// <summary>このティックの出来事を、各Viewとカメラ・ヒット演出・効果音へ伝える。</summary>
     private void PlayEvents()
     {
-        Fighter.OnEvents(_events[Player]);
-        for (var i = DungeonRules.FirstMinion; i < DungeonRules.FighterCount; i++)
+        for (var i = 0; i < _playerCount; i++)
         {
-            _enemies[i - 1].OnEvents(_events[i]);
+            _fighters[i].OnEvents(_events[i]);
+            PlayTeleport(i);
+            PlaySkillEffects(i);
+        }
+
+        for (var i = FirstEnemy; i < _current.Length; i++)
+        {
+            _enemies[i - FirstEnemy].OnEvents(_events[i]);
             if (_previous[i].IsVanished && !_current[i].IsVanished)
             {
                 ShowArrival(i);
             }
         }
 
-        PlaySkillEffects();
-
         Audio.BeginTick();
         for (var i = 0; i < _current.Length; i++)
         {
-            Audio.OnFighterTick(_previous[i], _current[i], _events[i], _rules.Specs[i]);
+            Audio.OnFighterTick(_previous[i], _current[i], _events[i], _specs[i]);
             if ((_events[i] & (FighterEvents.HitReceived | FighterEvents.SuperArmorAbsorbed)) == 0)
             {
                 continue;
@@ -330,10 +533,55 @@ public partial class BattleRunner : Node3D
 
             var contact = FindContact(i, out var hitstop);
             _sparks.Spawn(Stage, contact.CenterS, contact.CenterY, hitstop);
-            CameraRig.AddHitShake(hitstop);
+            Shake(contact.CenterS, hitstop);
         }
 
-        PlayBossEffects();
+        PlayProjectileEffects();
+        if (_hasEnemies)
+        {
+            PlayBossEffects();
+        }
+
+        for (var i = 0; i < _playerCount; i++)
+        {
+            if ((_events[i] & FighterEvents.Teleported) != 0)
+            {
+                // 演出を出し終えてから前回の状態を揃え、移動先まで滑って見えないようにする。
+                _previous[i] = _current[i];
+            }
+        }
+    }
+
+    /// <summary>当たりの重さに応じて画面を揺らす。試合中は、離れた仲間の戦いでは揺らさない。</summary>
+    /// <param name="s">衝撃の起きた位置。</param>
+    private void Shake(float s, int hitstopTicks)
+    {
+        if (_session is null || Mathf.Abs(s - _current[_focusPlayer].S) <= MatchShakeRange)
+        {
+            CameraRig.AddHitShake(hitstopTicks);
+        }
+    }
+
+    /// <summary>飛び道具の発射音と、爆発の演出を出す。</summary>
+    private void PlayProjectileEffects()
+    {
+        for (var i = 0; i < _projectiles.Length; i++)
+        {
+            ref readonly var shot = ref _projectiles[i];
+            var spawned = shot.SourceMove != MoveId.None && !shot.IsSameShot(_previousProjectiles[i]);
+            if (spawned)
+            {
+                Audio.PlayShot(shot.Kind);
+            }
+
+            if (!shot.Active && shot.BlastHalfWidth > 0f && (spawned || _previousProjectiles[i].Active))
+            {
+                _shockwaves.SpawnExplosion(
+                    Stage, shot.S, shot.Y, Stage.Map.GetFloorBelow(shot.S, shot.Y), Projectiles3D.GetColor(shot.Kind), shot.BlastHalfWidth);
+                Shake(shot.S, _specs[shot.OwnerIndex].Moves[shot.SourceMove].Hitbox.EffectiveTargetHitstopTicks);
+                Audio.PlayExplosion();
+            }
+        }
     }
 
     /// <summary>敵が現れた瞬間の演出。前の位置から滑って見えないよう、補間せずに移す。</summary>
@@ -343,11 +591,11 @@ public partial class BattleRunner : Node3D
         ref readonly var state = ref _current[index];
         if (index == Boss)
         {
-            _enemies[index - 1].Snap(state);
+            _enemies[index - FirstEnemy].Snap(state);
             return;
         }
 
-        _enemies[index - 1].Appear(state);
+        _enemies[index - FirstEnemy].Appear(state);
         _shockwaves.SpawnArrival(Stage, state.S, state.Y, MinionArrivalColor, 1.1f);
     }
 
@@ -357,47 +605,70 @@ public partial class BattleRunner : Node3D
         ref readonly var boss = ref _current[Boss];
         if (_dungeon is { Phase: DungeonPhase.BossIntro, PhaseTicks: BossLandingTick })
         {
-            _enemies[Boss - 1].OnEvents(FighterEvents.Landed);
+            _enemies[^1].OnEvents(FighterEvents.Landed);
             _shockwaves.SpawnArrival(Stage, boss.S, boss.Y, BossArrivalColor, 2.6f);
-            CameraRig.AddHitShake(BossLandingShake);
+            Shake(boss.S, BossLandingShake);
             Audio.PlayBossLanding();
         }
 
-        if (boss.ActiveMove == MoveId.BossQuake && MoveCue.Reached(_previous[Boss], boss, _rules.Specs[Boss].Moves[MoveId.BossQuake].Hitbox.StartTick))
+        if (boss.ActiveMove == MoveId.BossQuake && MoveCue.Reached(_previous[Boss], boss, _specs[Boss].Moves[MoveId.BossQuake].Hitbox.StartTick))
         {
-            _shockwaves.Spawn(Stage, boss, _rules.Specs[Boss].Moves[MoveId.BossQuake], hitIndex: 0);
-            CameraRig.AddHitShake(BossQuakeShake);
+            _shockwaves.Spawn(Stage, boss, _specs[Boss].Moves[MoveId.BossQuake], hitIndex: 0);
+            Shake(boss.S, BossQuakeShake);
         }
 
         if (boss is { ActiveMove: MoveId.BossCharge, HitstopTimer: 0 })
         {
-            var move = _rules.Specs[Boss].Moves[MoveId.BossCharge];
+            var move = _specs[Boss].Moves[MoveId.BossCharge];
             if (boss.MoveTick >= move.StepStartTick && boss.MoveTick <= move.StepEndTick && (boss.MoveTick - move.StepStartTick) % ChargeTrailInterval == 0)
             {
                 _shockwaves.SpawnChargeTrail(Stage, boss);
-                CameraRig.AddHitShake(5);
+                Shake(boss.S, 5);
             }
         }
     }
 
-    /// <summary>プレイヤーのスキルの、カットインと各段の衝撃波を出す。</summary>
-    private void PlaySkillEffects()
+    /// <summary>瞬間移動の、移動元と移動先の光を出す。</summary>
+    private void PlayTeleport(int index)
     {
-        ref readonly var player = ref _current[Player];
+        if ((_events[index] & FighterEvents.Teleported) == 0)
+        {
+            return;
+        }
+
+        var color = SwingPose.Get(MoveId.StaffSkillTeleport).Color;
+        _shockwaves.SpawnTeleport(Stage, _previous[index].S, _previous[index].Y, color);
+        _shockwaves.SpawnTeleport(Stage, _current[index].S, _current[index].Y, color);
+    }
+
+    /// <summary>プレイヤーのスキルの、カットインと各段の衝撃波を出す。</summary>
+    private void PlaySkillEffects(int index)
+    {
+        ref readonly var player = ref _current[index];
         if (player.ActiveMove == MoveId.None)
         {
             return;
         }
 
-        var move = _spec.Moves[player.ActiveMove];
+        var move = _specs[index].Moves[player.ActiveMove];
         if (move.SkillFreezeTicks == 0)
         {
+            // 杖の締めと打ち上げ、暗転を挟まない蹴り上げは、ここで炸裂を見せる。
+            if (move.Id is MoveId.StaffZ4 or MoveId.StaffXXZ or MoveId.BowSkillAssaultKickFinish && MoveCue.Reached(_previous[index], player, move.Hitbox.StartTick))
+            {
+                _shockwaves.Spawn(Stage, player, move, hitIndex: 0);
+            }
+
             return;
         }
 
-        if ((_events[Player] & FighterEvents.SkillActivated) != 0 && _spec.Skills.Find(move.Id) is { } skill)
+        if ((_events[index] & FighterEvents.SkillActivated) != 0 && _specs[index].Skills.Find(move.Id) is { } skill)
         {
             BattleHud.ShowCutIn(skill);
+            if (move.AllyMpGainBuffTicks > 0)
+            {
+                _shockwaves.SpawnBuffRing(Stage, player.S, player.Y, MpGainBuffColor, move.AllyMpGainBuffRadius);
+            }
         }
 
         if (_world.IsSkillFreezing)
@@ -405,15 +676,15 @@ public partial class BattleRunner : Node3D
             BattleHud.HoldCutIn();
         }
 
-        if (move.SecondHitbox is not null && MoveCue.Reached(_previous[Player], player, move.Hitbox.StartTick))
+        if (move.SecondHitbox is not null && MoveCue.Reached(_previous[index], player, move.Hitbox.StartTick))
         {
             _shockwaves.Spawn(Stage, player, move, hitIndex: 0);
         }
 
-        if (MoveCue.Reached(_previous[Player], player, MoveCue.GetBurstTick(move)))
+        if (MoveCue.Reached(_previous[index], player, MoveCue.GetBurstTick(move)))
         {
             _shockwaves.Spawn(Stage, player, move, move.SecondHitbox is null ? 0 : 1);
-            CameraRig.AddHitShake((move.SecondHitbox ?? move.Hitbox).EffectiveTargetHitstopTicks);
+            Shake(player.S, (move.SecondHitbox ?? move.Hitbox).EffectiveTargetHitstopTicks);
             BattleHud.Flash(SwingPose.Get(move.Id).Color);
         }
     }
@@ -422,16 +693,26 @@ public partial class BattleRunner : Node3D
     private CombatBox FindContact(int target, out int hitstop)
     {
         ref readonly var state = ref _current[target];
-        var hurtbox = CombatBox.GetHurtbox(state, _rules.Specs[target]);
+        var hurtbox = CombatBox.GetHurtbox(state, _specs[target]);
         hitstop = state.HitstopTimer;
+        for (var i = 0; i < _projectiles.Length; i++)
+        {
+            ref readonly var shot = ref _projectiles[i];
+            if (shot.HasHit(target) && !(shot.IsSameShot(_previousProjectiles[i]) && _previousProjectiles[i].HasHit(target)))
+            {
+                hitstop = _specs[shot.OwnerIndex].Moves[shot.SourceMove].Hitbox.EffectiveTargetHitstopTicks;
+                return hurtbox.Intersect(shot.Active ? shot.GetBox() : shot.GetBlastBox());
+            }
+        }
+
         for (var i = 0; i < _current.Length; i++)
         {
             if (_current[i].Team != state.Team
                 && (_events[i] & FighterEvents.HitLanded) != 0
-                && CombatBox.TryGetHitbox(_current[i], _rules.Specs[i], out var hitbox, out _, out var hitIndex)
+                && CombatBox.TryGetHitbox(_current[i], _specs[i], out var hitbox, out _, out var hitIndex)
                 && hitbox.Overlaps(hurtbox))
             {
-                hitstop = MoveCue.GetHitWeight(_rules.Specs[i].Moves[_current[i].ActiveMove], hitIndex);
+                hitstop = MoveCue.GetHitWeight(_specs[i].Moves[_current[i].ActiveMove], hitIndex);
                 return hurtbox.Intersect(hitbox);
             }
         }
@@ -441,14 +722,18 @@ public partial class BattleRunner : Node3D
 
     private void SnapView(int index)
     {
-        if (index == Player)
+        if (index < _playerCount)
         {
-            Fighter.Snap(_current[Player]);
-            CameraRig.Snap(Stage, _current[Player].S, _current[Player].Y);
+            _fighters[index].Snap(_current[index]);
         }
         else
         {
-            _enemies[index - 1].Snap(_current[index]);
+            _enemies[index - FirstEnemy].Snap(_current[index]);
+        }
+
+        if (index == _localPlayer)
+        {
+            CameraRig.Snap(Stage, _current[index].S, _current[index].Y);
         }
     }
 
@@ -456,10 +741,10 @@ public partial class BattleRunner : Node3D
     {
         FighterState? nearest = null;
         var nearestDistance = float.MaxValue;
-        for (var i = Player + 1; i < _current.Length; i++)
+        for (var i = 0; i < _current.Length; i++)
         {
-            var distance = Mathf.Abs(_current[i].S - _current[Player].S);
-            if (!_current[i].IsVanished && distance < nearestDistance)
+            var distance = Mathf.Abs(_current[i].S - _current[_localPlayer].S);
+            if (_current[i].Team != _current[_localPlayer].Team && !_current[i].IsVanished && distance < nearestDistance)
             {
                 nearestDistance = distance;
                 nearest = _current[i];
@@ -469,19 +754,52 @@ public partial class BattleRunner : Node3D
         return nearest;
     }
 
-    /// <summary>ダンジョンを最初からやり直す。</summary>
+    /// <summary>ソロのダンジョンを最初からやり直す。</summary>
     private void ResetAll()
     {
         _rules = new DungeonRules(Stage.Map, _spec);
+        SetUpBattle(_rules.Specs, playerCount: 1, localPlayer: 0, CombatWorld.MaxProjectiles);
         DungeonSim.Start(_rules, SpawnS, _current, _ai, out _bossAi, out _world, out _dungeon);
-        _current.CopyTo(_previous, 0);
-        Array.Clear(_events);
+        ApplyDebugSettings();
+        ResetViews();
+    }
+
+    /// <summary>これから始める戦闘の人数に合わせて、状態の入れ物を作り直す。</summary>
+    /// <param name="specs">各ファイターの性能。プレイヤーより後があれば、敵のいる戦闘とみなす。</param>
+    private void SetUpBattle(ReadOnlySpan<FighterSpec> specs, int playerCount, int localPlayer, int projectileCount)
+    {
+        _specs = specs.ToArray();
+        _playerCount = playerCount;
+        _localPlayer = _focusPlayer = localPlayer;
+        _hasEnemies = specs.Length > playerCount;
+        _previous = new FighterState[specs.Length];
+        _current = new FighterState[specs.Length];
+        _events = new FighterEvents[specs.Length];
+        _previousProjectiles = new ProjectileState[projectileCount];
+        _projectiles = new ProjectileState[projectileCount];
+    }
+
+    /// <summary>今の状態を開始時点として、前の戦闘の演出を片付け、全員を補間せずに置き直す。</summary>
+    private void ResetViews()
+    {
+        HoldFrame();
         _sparks.Clear();
         _shockwaves.Clear();
         BattleHud.Clear();
+        UpdateBgm();
         for (var i = 0; i < _current.Length; i++)
         {
             SnapView(i);
+        }
+
+        // 敵のいる戦闘では、敵とバリアの表示は毎フレームの描画が決める。
+        BattleHud.Dungeon.Visible = _hasEnemies;
+        if (!_hasEnemies)
+        {
+            foreach (var node in (ReadOnlySpan<Node3D>)[.. _enemies, .. _barriers])
+            {
+                node.Visible = false;
+            }
         }
     }
 
@@ -494,17 +812,17 @@ public partial class BattleRunner : Node3D
         }
 
         var map = _rules.GetActiveMap(_dungeon);
-        var player = _current[Player];
+        var player = _current[_localPlayer];
         var floorY = map.GetFloorBelow(player.S, player.Y);
         var distance = 1.6f;
-        for (var i = DungeonRules.FirstMinion; i < DungeonRules.FighterCount; i++)
+        for (var i = FirstEnemy; i < _current.Length; i++)
         {
             if (_current[i].IsDefeated)
             {
                 continue;
             }
 
-            var state = FighterState.CreateGrounded(map, player.S + (player.Facing * distance), _rules.Specs[i], -player.Facing, FighterState.EnemyTeam);
+            var state = FighterState.CreateGrounded(map, player.S + (player.Facing * distance), _specs[i], -player.Facing, FighterState.EnemyTeam);
             state.Y = state.SpawnY = map.GetFloorBelow(state.S, floorY);
             state.AttackInstanceId = _current[i].AttackInstanceId;
             _current[i] = state;

@@ -8,8 +8,10 @@ TestResults/
 # Godot（*.import と *.uid はコミット対象）
 .godot/
 .mono/
-export_presets.cfg
 *.translation
+
+# ビルド成果物（エクスポート結果・ZIP）
+dist/
 
 # IDE / OS
 .vs/
@@ -17,3 +19,6 @@ export_presets.cfg
 .vscode/
 Thumbs.db
 .DS_Store
+
+# Godot generated solution (tracked one is root ProjectEls.sln)
+src/Els.Godot/*.sln

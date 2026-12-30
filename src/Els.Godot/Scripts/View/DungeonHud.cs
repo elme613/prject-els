@@ -14,9 +14,6 @@ public partial class DungeonHud : Control
     /// <summary>決着の瞬間を見せるため、結果画面を出すまで待つティック数。</summary>
     private const int ResultDelayTicks = 75;
 
-    /// <summary>画面下端の、HPバーとスキル欄が占める高さ(px)。</summary>
-    private const float BottomHudHeight = 116f;
-
     /// <summary>ボスバーの、削れた分が遅れて縮み始めるまでの速さ。</summary>
     private const float TrailSharpness = 2.6f;
 
@@ -33,6 +30,9 @@ public partial class DungeonHud : Control
     private Label _resultRank = null!;
     private Label _resultStats = null!;
     private Label _resultPrompt = null!;
+    /// <summary>結果画面の案内。null なら、ソロ用のやり直しのキーを出す。</summary>
+    public string? ResultPrompt { get; set; }
+
     private (int Area, int Tenths) _shownProgress = (-1, -1);
     private DungeonPhase? _shownResult;
     private float _time;
@@ -162,7 +162,7 @@ public partial class DungeonHud : Control
         _resultStats.Text = clear
             ? $"クリアタイム　{FormatTime(dungeon.ElapsedTicks)}\n最大コンボ　{dungeon.MaxCombo} HIT\n被ダメージ　{dungeon.DamageTaken}"
             : $"到達　{(dungeon.Area == 3 ? "BOSS" : $"AREA {dungeon.Area}/3")}　　撃破数　{dungeon.TotalEnemiesDefeated}";
-        _resultPrompt.Text = clear ? "Rキーで再挑戦" : "Rキーでリトライ";
+        _resultPrompt.Text = ResultPrompt ?? (clear ? "Rキーで再挑戦" : "Rキーでリトライ");
     }
 
     private void BuildWarning()
@@ -192,9 +192,6 @@ public partial class DungeonHud : Control
         rows.AddThemeConstantOverride("separation", 6);
         shade.AddChild(rows);
         rows.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
-
-        // 下端のHPバーとスキル欄に重ならないよう、その上の範囲で中央に揃える。
-        rows.OffsetBottom = -BottomHudHeight;
         _resultTitle = AddLabel(rows, "Title", 76, Gold, 18);
         _resultRankCaption = AddLabel(rows, "RankCaption", 22, new Color("dfe6f0"), 6, "RANK");
         _resultRank = AddLabel(rows, "Rank", 150, Gold, 26);

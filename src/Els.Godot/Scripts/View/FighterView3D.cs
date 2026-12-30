@@ -7,7 +7,7 @@ namespace Els.Game.View;
 
 /// <summary>
 /// プレイヤーキャラの描画。Simの前回・現在状態を補間して表示するだけで、ゲームロジックには影響しない。
-/// 体は <see cref="ChibiRig3D"/> が組み立て、ここでは姿勢・大剣・演出を決める。
+/// 体は <see cref="ChibiRig3D"/> が組み立て、ここでは姿勢・武器・演出を決める。
 /// </summary>
 [GlobalClass]
 public partial class FighterView3D : Node3D
@@ -16,11 +16,14 @@ public partial class FighterView3D : Node3D
     private const float PoseSharpness = 20f;
     private const float SquashRecoverySharpness = 14f;
 
-    /// <summary>反転三角飛びの宙返り1周にかける秒数。</summary>
+    /// <summary>反転三角飛びの宙返り1周にかける秒数。前転斬りの着地で、残りを回り切る速さにも使う。</summary>
     private const float FlipDuration = 0.28f;
 
     /// <summary>宙返りの回転中心の高さ（体の中心）。</summary>
     private const float FlipPivotY = 0.75f;
+
+    /// <summary>前転斬りで逆さになったとき、大きな頭が床に埋まらないよう体を持ち上げる高さ。</summary>
+    private const float RollLift = 0.2f;
 
     /// <summary>真横では顔が隠れるため、常にこの角度だけカメラ側へ向ける。</summary>
     private const float TowardCameraDegrees = 28f;
@@ -69,6 +72,7 @@ public partial class FighterView3D : Node3D
     private static readonly Color HitColor = new("ff2a1a");
     private static readonly Color SuperArmorColor = new("ff2a18");
     private static readonly Color InvincibleColor = new("fff0c4");
+    private static readonly Color MeditationColor = new("7fdcff");
 
     /// <summary>背負っているときの姿勢。大きな帽子に当たらないよう、刃の面を真横へ向けて柄を後ろへ倒す。左右どちらを向いても同じシルエットで見える。</summary>
     private static readonly Transform3D SheathedSword = new(
@@ -77,16 +81,58 @@ public partial class FighterView3D : Node3D
     /// <summary>倒れている間は、背中の下に平たく敷く。</summary>
     private static readonly Transform3D LyingSword = new(Basis.FromScale(Vector3.One * 1.1f), new Vector3(0f, 0.61f, 0.13f));
 
+    /// <summary>杖は飾りを上に、弓は弦を背中側にして背負う。倒れている間はどちらも平たく敷く。</summary>
+    private static readonly Transform3D SheathedStaff = new(
+        Basis.FromEuler(new Vector3(Mathf.DegToRad(24f), 0f, 0f)) * new Basis(Vector3.Back, Mathf.Pi), new Vector3(0f, 0.7f, 0.3f));
+    private static readonly Transform3D LyingStaff = new(new Basis(Vector3.Back, Mathf.Pi), new Vector3(0f, 0.61f, 0.13f));
+    private static readonly Transform3D SheathedBow = new(
+        Basis.FromEuler(new Vector3(Mathf.DegToRad(16f), 0f, 0f)) * new Basis(Vector3.Up, Mathf.Pi), new Vector3(0f, 0.74f, 0.36f));
+    private static readonly Transform3D LyingBow = new(new Basis(Vector3.Up, Mathf.Pi * 0.5f), new Vector3(0f, 0.68f, 0.14f));
+
+    /// <summary>弓を構える腕の付け根の高さと、弓を持つ手・弦を引き切った手までの距離。</summary>
+    private const float AimCenterY = 0.77f;
+    private const float BowHandReach = 0.36f;
+
+    /// <summary>構えている間、弓を大きく見せる倍率。</summary>
+    private const float DrawnBowScale = 1.3f;
+    private const float BowPullLength = 0.17f;
+
+    /// <summary>杖を振る腕の長さと、殴る・唱える姿勢へ移る速さ。</summary>
+    private const float StaffHandRadius = 0.27f;
+    private const float ActionSharpness = 45f;
+
+    /// <summary>名前を出す高さ。帽子の耳に重ならない位置にする。</summary>
+    private const float NameTagHeight = 2.05f;
+    private const float NameTagRowHeight = 0.27f;
+
     private Node3D _pose = null!;
     private ChibiRig3D _rig = null!;
     private Node3D _sword = null!;
     private MeshInstance3D _swordHilt = null!;
     private MeshInstance3D _swordBlade = null!;
+    private Node3D _bow = null!;
+    private MeshInstance3D _bowMesh = null!;
+    private MeshInstance3D _bowUpperString = null!;
+    private MeshInstance3D _bowLowerString = null!;
+    private MeshInstance3D _nockedArrow = null!;
+    private Node3D _staff = null!;
+    private MeshInstance3D _staffHead = null!;
+
+    /// <summary>今持っている武器の、溜めで光らせる部分。</summary>
+    private MeshInstance3D _glowPart = null!;
+
+    /// <summary>最後に出した技の体の動きと、まだその技の最中か。</summary>
+    private ActionPose _action;
+    private bool _acting;
     private SlashArc3D _slash = null!;
 
     /// <summary>2連斬りの2段目の間、1段目の軌跡を残して十字に見せる弧。</summary>
     private SlashArc3D _afterSlash = null!;
     private Aura3D _aura = null!;
+
+    /// <summary>杖の集中モード中に、体を大きく包む淡い光。</summary>
+    private Aura3D _meditationAura = null!;
+    private AimGuide3D _aimGuide = null!;
     private SkillCharge3D _chargeView = null!;
 
     /// <summary>溜めと振り抜きの間、刃に重ねて光らせる。</summary>
@@ -94,11 +140,13 @@ public partial class FighterView3D : Node3D
     private float _bladeGlow;
     private DropShadow3D _shadow = null!;
     private CombatBoxView3D _boxes = null!;
+    private Label3D _nameTag = null!;
 
     private float _yaw;
     private float _lean;
     private float _stretch = 1f;
     private float _impact;
+    private readonly ShaderMaterial _steel = LowPolyShader.CreateMaterial();
     private float _heat;
     private float _flash;
 
@@ -133,6 +181,8 @@ public partial class FighterView3D : Node3D
     /// <summary>スキルの溜めの進み具合（0〜1）。溜めていなければ 0。</summary>
     public float Charge { get; private set; }
 
+    public WeaponKind Weapon { get; private set; }
+
     public bool BoxesVisible
     {
         get => _boxes.Visible;
@@ -150,25 +200,99 @@ public partial class FighterView3D : Node3D
         _pose.AddChild(_rig);
         _sword = new Node3D { Name = "GreatSword" };
         _pose.AddChild(_sword);
-        var steel = LowPolyShader.CreateMaterial();
-        _swordHilt = AddMesh(_sword, "Hilt", ChibiBodyMeshes.BuildSwordHilt(), steel, Vector3.Zero);
-        _swordBlade = AddMesh(_sword, "Blade", ChibiBodyMeshes.BuildSwordBlade(), steel, Vector3.Zero);
+        _swordHilt = AddMesh(_sword, "Hilt", ChibiBodyMeshes.BuildSwordHilt(), _steel, Vector3.Zero);
+        _swordBlade = AddMesh(_sword, "Blade", ChibiBodyMeshes.BuildSwordBlade(), _steel, Vector3.Zero);
         _bladeGlowMaterial.VertexColorUseAsAlbedo = false;
         _bladeGlowMaterial.Grow = true;
         _bladeGlowMaterial.GrowAmount = 0.02f;
+        _glowPart = _swordBlade;
         SetSwordScale(1f);
+        AddBow();
+        AddStaff();
+        SetWeapon(WeaponKind.Greatsword);
         _slash = new SlashArc3D { Name = "SlashArc", Position = Vector3.Up * SwingCenterY };
         _pose.AddChild(_slash);
         _afterSlash = new SlashArc3D { Name = "AfterSlashArc", Position = _slash.Position };
         _pose.AddChild(_afterSlash);
         _aura = new Aura3D { Name = "Aura" };
         AddChild(_aura);
+        _meditationAura = new Aura3D { Name = "MeditationAura", Size = new Vector3(1.75f, 2.1f, 1.75f), CenterY = 0.8f };
+        AddChild(_meditationAura);
+        _aimGuide = new AimGuide3D { Name = "AimGuide" };
+        AddChild(_aimGuide);
         _chargeView = new SkillCharge3D { Name = "SkillCharge" };
         AddChild(_chargeView);
         _shadow = new DropShadow3D { Name = "DropShadow" };
         AddChild(_shadow);
         _boxes = new CombatBoxView3D { Name = "CombatBoxes", Visible = false };
         AddChild(_boxes);
+
+        // 宙返りやダウンで傾かないよう、姿勢ではなくルートに付ける。
+        _nameTag = new Label3D
+        {
+            Name = "NameTag",
+            Position = Vector3.Up * NameTagHeight,
+            Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
+            NoDepthTest = true,
+            FontSize = 44,
+            OutlineSize = 14,
+            PixelSize = 0.005f,
+            Visible = false,
+        };
+        AddChild(_nameTag);
+    }
+
+    /// <summary>頭上に出すプレイヤーの名前。null なら何も出さない。</summary>
+    /// <param name="row">何段目に出すか。並んで立っても名前が重ならないよう、プレイヤーごとにずらす。</param>
+    public void SetNameTag(string? text, Color color, int row = 0)
+    {
+        _nameTag.Position = Vector3.Up * (NameTagHeight + (row * NameTagRowHeight));
+        _nameTag.Visible = text is not null;
+        _nameTag.Text = text ?? string.Empty;
+        _nameTag.Modulate = color;
+    }
+
+    /// <summary>武器のモデルを持ち替える。出している途中の動きは打ち切る。</summary>
+    public void SetWeapon(WeaponKind weapon)
+    {
+        _glowPart.MaterialOverlay = null;
+        Weapon = weapon;
+        _glowPart = weapon switch
+        {
+            WeaponKind.Bow => _bowMesh,
+            WeaponKind.Staff => _staffHead,
+            _ => _swordBlade,
+        };
+        _sword.Visible = weapon == WeaponKind.Greatsword;
+        _bow.Visible = weapon == WeaponKind.Bow;
+        _staff.Visible = weapon == WeaponKind.Staff;
+        _drawnRemaining = 0f;
+        _bladeGlow = 0f;
+        _action = default;
+        _acting = false;
+
+        // 一時停止中のオプション画面で持ち替えても、すぐ背負った姿で見えるようにする。
+        Sheathe();
+    }
+
+    private void AddBow()
+    {
+        _bow = new Node3D { Name = "Bow" };
+        _pose.AddChild(_bow);
+        _bowMesh = AddMesh(_bow, "Mesh", WeaponMeshes.BuildBow(), _steel, Vector3.Zero);
+        var cord = WeaponMeshes.BuildBowString();
+        _bowUpperString = AddMesh(_bow, "UpperString", cord, _steel, Vector3.Zero);
+        _bowLowerString = AddMesh(_bow, "LowerString", cord, _steel, Vector3.Zero);
+        _nockedArrow = AddMesh(_bow, "NockedArrow", WeaponMeshes.BuildArrow(new Color("dfe9f2"), new Color("7fd6a2")), _steel, Vector3.Zero);
+        SetBowPull(0f);
+    }
+
+    private void AddStaff()
+    {
+        _staff = new Node3D { Name = "Staff" };
+        _pose.AddChild(_staff);
+        AddMesh(_staff, "Shaft", WeaponMeshes.BuildStaffShaft(), _steel, Vector3.Zero);
+        _staffHead = AddMesh(_staff, "Head", WeaponMeshes.BuildStaffHead(), _steel, Vector3.Zero);
     }
 
     /// <summary>着せ替える。動作の途中でも、姿勢を保ったまま見た目だけが変わる。</summary>
@@ -192,8 +316,11 @@ public partial class FighterView3D : Node3D
         _flipRemaining = 0f;
         _drawnRemaining = 0f;
         _bladeGlow = 0f;
+        _action = default;
+        _acting = false;
         Charge = 0f;
         _chargeView.Clear();
+        _aimGuide.Clear();
         _rig.Snap();
     }
 
@@ -261,19 +388,22 @@ public partial class FighterView3D : Node3D
         UpdateSwing(previous, current, alpha, spec, delta);
         UpdateGlow(current, delta);
         UpdateCharge(current, spec, delta);
+        UpdateAimGuide(previous, current, alpha, spec, delta);
 
         // 常に +s 向きを基準に置き、振り向きはカメラ側を通るヨー回転で表す。
         Transform = stage.SampleTransform(s, y, 1);
         var scaleY = Mathf.Max(_stretch + _impact, 0.3f);
         var scaleXZ = 1f / Mathf.Sqrt(scaleY);
-        var upright = new Basis(Vector3.Up, _yaw) * new Basis(Vector3.Right, _lean);
-        var rotation = upright * new Basis(Vector3.Right, GetFlipAngle());
+        var upright = new Basis(Vector3.Up, _yaw + _action.Spin) * new Basis(Vector3.Right, _lean);
+        var flip = GetFlipAngle() + _action.Flip;
+        var rotation = upright * new Basis(Vector3.Right, flip);
+        var rollLift = _action.RollsOut && (_acting || current.Grounded) ? RollLift * (1f - Mathf.Cos(flip)) * 0.5f : 0f;
 
         // 原点は足元なので、宙返り中は体の中心が動かないように位置をずらす。
         var pivot = Vector3.Up * (FlipPivotY * scaleY);
         var leanPivot = Vector3.Up * (LeanPivotY * _body.Plant * scaleY);
         var origin = leanPivot - (upright * leanPivot) + (upright * pivot) - (rotation * pivot)
-            + (Vector3.Up * (LyingLift * _body.Lying))
+            + (Vector3.Up * ((LyingLift * _body.Lying) + _action.Lift + rollLift))
             + GetHitstopShake(current, current.IsReacting ? 0.07f : 0.015f);
         _pose.Transform = new Transform3D(rotation.ScaledLocal(new Vector3(scaleXZ, scaleY, scaleXZ)), origin);
 
@@ -283,18 +413,36 @@ public partial class FighterView3D : Node3D
         _boxes.Update(current, spec);
     }
 
-    /// <summary>急降下・被弾・スーパーアーマーを体の発光で、スーパーアーマーと無敵をオーラで示す。</summary>
+    /// <summary>急降下・被弾を体の発光で、スーパーアーマーを赤い輪郭線とオーラで、無敵をオーラで示す。</summary>
     private void UpdateGlow(in FighterState state, float delta)
     {
         _flash = Mathf.Lerp(_flash, 0f, Damp(12f, delta));
         var superArmor = state.IsSuperArmor;
-        var glow = superArmor ? Mathf.Max(_heat, 0.55f) : _heat;
-        _rig.SetGlow(superArmor ? SuperArmorColor : FastFallColor, glow, HitColor, _flash);
+        _rig.SetGlow(FastFallColor, _heat, HitColor, _flash);
+        var outline = superArmor ? 1f : 0f;
+        _rig.SetOutline(outline);
+        LowPolyShader.SetOutline(_steel, outline);
 
         // 倒れている間の無敵は姿勢で分かるので、動ける間の無敵だけを光らせる。
         var invincible = state.IsInvincible && !state.IsReacting;
-        _aura.Render(superArmor ? SuperArmorColor : InvincibleColor, superArmor ? 1f : invincible ? 0.4f : 0f, delta);
+        _aura.Render(superArmor ? SuperArmorColor : InvincibleColor, superArmor ? 0.38f : invincible ? 0.4f : 0f, delta);
+        _meditationAura.Render(MeditationColor, state.IsMeditating ? 0.6f : 0f, delta);
     }
+
+    /// <summary>レールスティンガーを引き絞っている間だけ、矢の飛ぶ向きを線で示す。</summary>
+    private void UpdateAimGuide(in FighterState previous, in FighterState current, float alpha, FighterSpec spec, float delta)
+    {
+        // 溜めのティック数は放った後も残るので、技が溜めの位置を過ぎたら消す。
+        var move = current.ActiveMove == MoveId.BowSkillRailStinger ? spec.Moves[current.ActiveMove] : null;
+        var aiming = move is not null && current.ChargeTicks > 0 && current.MoveTick <= move.ChargeHoldTick;
+        var origin = move?.Projectile is { } shot ? new Vector3(0f, shot.OffsetY, -current.Facing * shot.OffsetS) : Vector3.Zero;
+        _aimGuide.Render(aiming, origin, current.Facing, GetAimDegrees(previous, current, alpha), _swing.Color, delta);
+    }
+
+    private static float GetAimDegrees(in FighterState previous, in FighterState current, float alpha) =>
+        previous.AttackInstanceId == current.AttackInstanceId
+            ? Mathf.Lerp(previous.AimAngleDeg, current.AimAngleDeg, alpha)
+            : current.AimAngleDeg;
 
     /// <summary>溜めの光と、溜めてから振り切るまでの刃の光を出す。</summary>
     private void UpdateCharge(in FighterState state, FighterSpec spec, float delta)
@@ -307,7 +455,7 @@ public partial class FighterView3D : Node3D
         var target = Charge > 0f ? 0.2f + (0.6f * Charge) : charged ? 0.8f : 0f;
         _bladeGlow = Mathf.Lerp(_bladeGlow, target, Damp(18f, delta));
         var glowing = _bladeGlow > 0.02f;
-        _swordBlade.MaterialOverlay = glowing ? _bladeGlowMaterial : null;
+        _glowPart.MaterialOverlay = glowing ? _bladeGlowMaterial : null;
         if (glowing)
         {
             _bladeGlowMaterial.AlbedoColor = _swing.Color with { A = _bladeGlow };
@@ -351,8 +499,13 @@ public partial class FighterView3D : Node3D
 
         _flipRemaining = Mathf.Max(_flipRemaining - delta, 0f);
 
-        UpdateRun(state, delta);
-        _body = BodyPose.Lerp(_body, BodyPose.Get(state), pose);
+        // 宙返りは着地で打ち切るので、床の上で回っているのは前転斬りの続きだけ。回り切るまで足を床へ着けない。
+        var rollingOut = _flipRemaining > 0f && state.Grounded;
+        UpdateRun(state, rollingOut, delta);
+        if (!_acting || _action.Body is null)
+        {
+            _body = BodyPose.Lerp(_body, rollingOut ? BodyPose.Tuck : BodyPose.Get(state), pose);
+        }
 
         // 臨界減衰のばね。フレームレートによらず同じ深さまで沈んで戻る。
         var decay = Mathf.Exp(-_crouchRate * delta);
@@ -361,9 +514,9 @@ public partial class FighterView3D : Node3D
         _crouch = (_crouch + push) * decay;
     }
 
-    private void UpdateRun(in FighterState state, float delta)
+    private void UpdateRun(in FighterState state, bool rollingOut, float delta)
     {
-        var running = state.Locomotion is FighterLocomotionState.Walk or FighterLocomotionState.Dash && state.VelS != 0f;
+        var running = !rollingOut && state.Locomotion is FighterLocomotionState.Walk or FighterLocomotionState.Dash && state.VelS != 0f;
         if (running)
         {
             // 立ち止まった状態からは、片足がちょうど振り出される位置から始める。
@@ -386,6 +539,13 @@ public partial class FighterView3D : Node3D
             _slash.Visible = false;
             _afterSlash.Visible = false;
             Charge = 0f;
+            if (_acting && _action.RollsOut && current is { Grounded: true, IsReacting: false })
+            {
+                RollOut();
+            }
+
+            _acting = false;
+            _action = _action with { Spin = 0f, Flip = 0f, Lift = 0f, Pull = 0f };
             return;
         }
 
@@ -411,15 +571,31 @@ public partial class FighterView3D : Node3D
         }
 
         _swordAngle += Mathf.Sin(Time.GetTicksMsec() * 0.09f) * ChargeTremble * Charge;
-        _drawnRemaining = SheatheDelay;
+        _acting = true;
+        var elapsed = Mathf.Lerp(sameAttack ? previous.StateTicks + 1 : 0f, current.StateTicks + 1, alpha);
+        _action = ActionPose.Get(move, time, elapsed, progress, secondSwing ? 1 : 0, current.Grounded);
+        _action = _action with { Aim = _action.Aim + Mathf.DegToRad(GetAimDegrees(previous, current, alpha)) };
+        if (_action.Body is { } body)
+        {
+            _body = BodyPose.Lerp(_body, body, Damp(ActionSharpness, delta));
+        }
+
+        _drawnRemaining = _action.Hold == WeaponHold.Sheathed ? 0f : SheatheDelay;
         _windingUp = progress < 0f;
         _lean = _swing.GetLean(progress);
 
         // 刃先と弧の届く距離を、攻撃判定の先端に合わせる。X系とスキルはさらに大きく描いて重さを見せる。
         _swordScale = Mathf.Clamp(SwingPose.GetReach(hitbox) - SwingHandRadius, 1f, 1.5f) * _swing.SwordScale;
-        _swing.DrawArc(_slash, hitbox, time, progress, hitbox.IsActiveAt(current.MoveTick));
+        if (_swing.ShowsArc)
+        {
+            _swing.DrawArc(_slash, hitbox, time, progress, hitbox.IsActiveAt(current.MoveTick));
+        }
+        else
+        {
+            _slash.Visible = false;
+        }
 
-        var showsCross = secondSwing && current.MoveTick <= hitbox.EndTick;
+        var showsCross = secondSwing && MoveCue.HasRecharge(move) && current.MoveTick <= hitbox.EndTick;
         _afterSlash.Visible = showsCross;
         if (showsCross)
         {
@@ -430,34 +606,127 @@ public partial class FighterView3D : Node3D
         }
     }
 
-    /// <summary>手足・頭の姿勢を決めてリグへ渡す。大剣は、振っている間は手元に、それ以外は背中に置く。</summary>
+    /// <summary>前転斬りで着地したとき、今の向きから続けて1周の残りを回り切らせる。</summary>
+    private void RollOut()
+    {
+        // GetFlipAngle の角度が、今の角度とちょうど繋がる残り秒数にする。
+        var turned = Mathf.PosMod(-_action.Flip, Mathf.Tau) / Mathf.Tau;
+        _flipRemaining = FlipDuration * Mathf.Sqrt(1f - turned);
+        _body = BodyPose.Tuck;
+    }
+
+    /// <summary>手足・頭の姿勢を決めてリグへ渡す。武器は、振っている間は手元に、それ以外は背中に置く。</summary>
     private void UpdateRig(float delta)
     {
         var pose = GetLocomotionPose();
-        if (_drawnRemaining > 0f)
+        if (_acting)
         {
-            var overhead = Mathf.Max(Mathf.Sin(_swordAngle), 0f);
-            var center = new Vector3(SwingSideOffset + (OverheadSideOffset * overhead), SwingCenterY, 0f);
-            _sword.Transform = GetSwungWeapon(
-                _swordAngle, _swordRollDegrees, center, SwingHandRadius, ChibiBodyMeshes.SwordGripY, _swordScale, out var hand, out var blade);
+            pose = pose with { TorsoTwist = _action.Twist };
+        }
 
-            SetSwordScale(_swordScale);
-
-            // 両手で柄を握る。上半身は、手のある側へひねる。足の踏ん張りは BodyPose が決める。
-            pose = pose with
-            {
-                RightHand = hand + (blade * 0.05f),
-                LeftHand = hand - (blade * 0.06f),
-                Gripping = true,
-                TorsoTwist = Mathf.Clamp(-hand.Z, -0.25f, 0.25f) * 1.2f,
-            };
+        if (_drawnRemaining > 0f && Weapon == WeaponKind.Bow)
+        {
+            pose = AimBow(pose);
+        }
+        else if (_drawnRemaining > 0f)
+        {
+            pose = Weapon == WeaponKind.Staff ? SwingStaff(pose) : SwingSword(pose);
         }
 
         _rig.ApplyPose(pose, delta);
         if (_drawnRemaining <= 0f)
         {
-            SetSwordScale(1f);
-            _sword.Transform = _rig.TorsoMotion * SheathedSword.InterpolateWith(LyingSword, _body.Lying);
+            Sheathe();
+        }
+    }
+
+    /// <summary>大剣を両手で振る姿勢。</summary>
+    private ChibiPose SwingSword(in ChibiPose pose)
+    {
+        var overhead = Mathf.Max(Mathf.Sin(_swordAngle), 0f);
+        var center = new Vector3(SwingSideOffset + (OverheadSideOffset * overhead), SwingCenterY, 0f);
+        _sword.Transform = GetSwungWeapon(
+            _swordAngle, _swordRollDegrees, center, SwingHandRadius, ChibiBodyMeshes.SwordGripY, _swordScale, out var hand, out var blade);
+
+        SetSwordScale(_swordScale);
+
+        // 両手で柄を握る。上半身は、手のある側へひねる。足の踏ん張りは BodyPose が決める。
+        return pose with
+        {
+            RightHand = hand + (blade * 0.05f),
+            LeftHand = hand - (blade * 0.06f),
+            Gripping = true,
+            TorsoTwist = Mathf.Clamp(-hand.Z, -0.25f, 0.25f) * 1.2f,
+        };
+    }
+
+    /// <summary>杖を右手で振る姿勢。唱えている間は、空いた左手も前へかざす。</summary>
+    private ChibiPose SwingStaff(in ChibiPose pose)
+    {
+        // 頭上を通る間は、大きな頭と帽子を避けて外へ逃がす。
+        var overhead = Mathf.Max(Mathf.Sin(_swordAngle), 0f);
+        var center = new Vector3(0.09f + (0.17f * overhead), 0.79f, 0f);
+        _staff.Transform = GetSwungWeapon(
+            _swordAngle, _swordRollDegrees, center, StaffHandRadius, WeaponMeshes.StaffGripY, 1f, out var hand, out _);
+        return pose with
+        {
+            RightHand = hand,
+            LeftHand = _swing.ShowsArc ? new Vector3(-0.2f, 0.78f, -0.12f) : new Vector3(-0.13f, 0.84f, -0.24f),
+            Gripping = true,
+            TorsoTwist = Mathf.Clamp(-hand.Z, -0.25f, 0.25f) * 1.6f,
+        };
+    }
+
+    /// <summary>左手で弓を狙う向きへ突き出し、右手で弦を引く姿勢。</summary>
+    private ChibiPose AimBow(in ChibiPose pose)
+    {
+        var direction = new Vector3(0f, Mathf.Sin(_action.Aim), -Mathf.Cos(_action.Aim));
+        var center = new Vector3(0.02f, AimCenterY, -0.02f);
+        var bowHand = center + (direction * BowHandReach);
+        _bow.Transform = new Transform3D(
+            new Basis(Vector3.Right, (-direction).Cross(Vector3.Right), -direction).Scaled(Vector3.One * DrawnBowScale), bowHand);
+        SetBowPull(_action.Pull);
+
+        // 放した瞬間は、弦を引いていた手が反動で後ろへ流れる。
+        var pullHand = _action.Pull > 0f
+            ? bowHand - (direction * ((WeaponMeshes.BowTip.Z + (BowPullLength * _action.Pull)) * DrawnBowScale))
+            : center - (direction * 0.1f) + new Vector3(0.14f, 0f, 0f);
+        return pose with { LeftHand = bowHand, RightHand = pullHand, Gripping = true, TorsoTwist = -0.55f };
+    }
+
+    /// <summary>弦を引いた形にする。引いている間だけ、つがえた矢を見せる。</summary>
+    private void SetBowPull(float pull)
+    {
+        var tip = WeaponMeshes.BowTip;
+        var nock = new Vector3(0f, 0f, tip.Z + (BowPullLength * pull));
+        StretchString(_bowUpperString, tip, nock);
+        StretchString(_bowLowerString, tip with { Y = -tip.Y }, nock);
+        _nockedArrow.Visible = pull > 0.02f;
+        _nockedArrow.Position = nock;
+
+        static void StretchString(MeshInstance3D cord, Vector3 from, Vector3 to)
+        {
+            var along = to - from;
+            cord.Transform = new Transform3D(new Basis(Vector3.Right, along, Vector3.Right.Cross(along.Normalized())), from);
+        }
+    }
+
+    /// <summary>武器を背負う。</summary>
+    private void Sheathe()
+    {
+        switch (Weapon)
+        {
+            case WeaponKind.Bow:
+                SetBowPull(0f);
+                _bow.Transform = _rig.TorsoMotion * SheathedBow.InterpolateWith(LyingBow, _body.Lying);
+                break;
+            case WeaponKind.Staff:
+                _staff.Transform = _rig.TorsoMotion * SheathedStaff.InterpolateWith(LyingStaff, _body.Lying);
+                break;
+            default:
+                SetSwordScale(1f);
+                _sword.Transform = _rig.TorsoMotion * SheathedSword.InterpolateWith(LyingSword, _body.Lying);
+                break;
         }
     }
 
@@ -512,7 +781,7 @@ public partial class FighterView3D : Node3D
         var length = pitch < 0f ? -ToeLength : HeelLength;
         var tip = new Vector3(0f, 0f, length);
         var planted = foot + tip - (new Basis(Vector3.Right, pitch) * tip);
-        var onGround = _pose.Transform.AffineInverse() * (new Basis(Vector3.Up, _yaw) * planted);
+        var onGround = _pose.Transform.AffineInverse() * (new Basis(Vector3.Up, _yaw + _action.Spin) * planted);
         return foot.Lerp(onGround, plant);
     }
 

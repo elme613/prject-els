@@ -42,10 +42,13 @@ internal sealed class SoundBank
     private static float GetMixVolumeDb(SoundId id) => id switch
     {
         SoundId.HitHeavy or SoundId.SkillBurst => 0f,
-        SoundId.SkillFreeze => -3f,
+        SoundId.SkillFreeze => -2f,
         SoundId.SkillCharge => -6f,
-        SoundId.SuperArmorHit => -2f,
+        SoundId.BossTelegraph => -9f,
+        SoundId.SuperArmorHit => -1f,
         SoundId.HitMedium => -2f,
+        SoundId.Explosion => -3f,
+        SoundId.BowShot or SoundId.MagicCast => -9f,
         SoundId.HitLight => -4f,
         SoundId.SwingDive => -7f,
         SoundId.SwingHeavy => -8f,
@@ -54,14 +57,21 @@ internal sealed class SoundBank
         _ => -14f,
     };
 
-    /// <summary>同梱のMP3は録音レベルがばらばらなので、合成音（ピーク約-1dB）に近づける。</summary>
+    /// <summary>
+    /// 同梱のMP3は録音レベルがばらばらなので、聞こえる大きさを揃える。
+    /// 単独で鳴らしてもリミッターで潰れないよう、<see cref="GetMixVolumeDb"/> を足したピークが -1dB を超えない範囲に収める。
+    /// </summary>
     private static float GetMp3TrimDb(SoundId id) => id switch
     {
-        SoundId.SwingLight => 16f,
-        SoundId.Wakeup => 16f,
-        SoundId.SwingHeavy => 9f,
-        SoundId.SkillBurst => -4f,
-        SoundId.SkillFreeze => -2f,
+        SoundId.SwingLight or SoundId.BowShot => 11f,
+        SoundId.Wakeup => 9f,
+        SoundId.MagicCast => 8.5f,
+        SoundId.SkillFreeze => 6f,
+        SoundId.HitLight => 4f,
+        SoundId.Explosion => 3f,
+        SoundId.HitMedium => 2f,
+        SoundId.SwingHeavy => 1f,
+        SoundId.SkillBurst => -0.5f,
         _ => 0f,
     };
 

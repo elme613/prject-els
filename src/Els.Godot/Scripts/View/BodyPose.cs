@@ -105,6 +105,19 @@ internal readonly record struct BodyPose
         RightFoot = new(0.125f, 0.17f, 0.19f),
     };
 
+    /// <summary>前転する間の、膝を抱え込んで背中を丸めた姿勢。</summary>
+    public static BodyPose Tuck { get; } = new()
+    {
+        Hip = new(0f, 0.02f, 0.03f),
+        TorsoPitch = -0.4f,
+        LeftHand = new(-0.2f, 0.75f, -0.18f),
+        RightHand = new(0.2f, 0.75f, -0.18f),
+        LeftFoot = new(-0.11f, 0.33f, -0.13f),
+        RightFoot = new(0.11f, 0.29f, -0.07f),
+        LeftFootPitch = -0.45f,
+        RightFootPitch = -0.6f,
+    };
+
     private static readonly BodyPose Hitstun = Idle with
     {
         Hip = new(0f, -0.06f, 0f),

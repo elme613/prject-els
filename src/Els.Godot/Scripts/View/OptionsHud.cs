@@ -1,12 +1,14 @@
 using System;
 using System.Collections.Generic;
+using Els.Game.Character;
 using Els.Game.Data;
+using Els.Sim;
 using Godot;
 
 namespace Els.Game.View;
 
 /// <summary>
-/// ESC で開閉する、画面中央のオプションウインドウ（音量とキー設定）。開閉は <see cref="OpenChanged"/> で伝え、ゲームの一時停止は受け取った側が行う。
+/// ESC で開閉するオプションウインドウ（音量・キー設定、着せ替え、練習・デバッグ）。開閉は <see cref="OpenChanged"/> で伝え、ゲームの一時停止は受け取った側が行う（オンライン中は止めない）。
 /// </summary>
 /// <remarks>一時停止中も操作できるよう常に動く。ボタンもスライダーもフォーカスを取らず、キー入力は割り当ての変更にだけ使う。</remarks>
 [GlobalClass]
@@ -15,10 +17,20 @@ public partial class OptionsHud : CanvasLayer
     /// <summary>他のどのHUDよりも手前に出す。</summary>
     private const int FrontLayer = 50;
 
-    private const float PanelWidth = 640f;
-    private const float KeyTitleWidth = 104f;
-    private const float KeyLabelWidth = 96f;
+    /// <summary>右寄せにして、画面中央のキャラクターを隠さない幅にする。着せ替えた姿をその場で確かめられる。</summary>
+    private const float PanelWidth = 580f;
+    private const float PanelMargin = 12f;
+    private const float PageHeight = 452f;
+    private const float KeyTitleWidth = 98f;
+    private const float KeyLabelWidth = 88f;
+
+    /// <summary>背景の幕の濃さ。着せ替え中は、キャラクターの色が分かるよう薄くする。</summary>
+    private const float OverlayAlpha = 0.6f;
+    private const float CustomizerOverlayAlpha = 0.12f;
     private const int FontSize = 15;
+
+    /// <summary>着せ替えのタブの番号。</summary>
+    private const int CustomizerTab = 1;
     private const string IdleHint = "「変更」を押してから、割り当てたいキーを押してください。";
 
     private static readonly StringName ToggleAction = "toggle_options";
@@ -32,6 +44,10 @@ public partial class OptionsHud : CanvasLayer
     private HSlider _bgmSlider = null!;
     private HSlider _seSlider = null!;
     private Button _muteButton = null!;
+    private CharacterCustomizerHud _customizer = null!;
+    private CheckButton _zeroCooldowns = null!;
+    private CheckButton _infiniteHpMp = null!;
+    private CheckButton _enemyAi = null!;
     private Label _keyHeading = null!;
     private Label _hint = null!;
 
@@ -49,6 +65,21 @@ public partial class OptionsHud : CanvasLayer
 
     public event Action? MuteToggled;
 
+    /// <summary>スキルの再使用待ちをなくすスイッチが操作された。</summary>
+    public event Action<bool>? ZeroCooldownsChanged;
+
+    /// <summary>HP・MP無限のスイッチが操作された。</summary>
+    public event Action<bool>? InfiniteHpMpChanged;
+
+    /// <summary>敵AIのスイッチが操作された。</summary>
+    public event Action<bool>? EnemyAiChanged;
+
+    /// <summary>着せ替えが操作された。</summary>
+    public event Action<ChibiAppearance>? AppearanceChanged;
+
+    /// <summary>武器のボタンが押された。</summary>
+    public event Action<WeaponKind>? WeaponSelected;
+
     public override void _Ready()
     {
         Layer = FrontLayer;
@@ -56,29 +87,50 @@ public partial class OptionsHud : CanvasLayer
         Visible = false;
 
         // 背景の幕は、奥のHUDへマウス操作が抜けるのも防ぐ。
-        var overlay = new ColorRect { Name = "Overlay", Color = new Color(0.01f, 0.02f, 0.05f, 0.6f) };
+        var overlay = new ColorRect { Name = "Overlay", Color = new Color(0.01f, 0.02f, 0.05f, OverlayAlpha) };
         AddChild(overlay);
         overlay.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
-        var center = new CenterContainer { Name = "Center" };
-        overlay.AddChild(center);
-        center.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
 
         var panel = new PanelContainer { Name = "Panel", CustomMinimumSize = new Vector2(PanelWidth, 0f) };
         panel.AddThemeStyleboxOverride("panel", CreateWindowStyle());
-        center.AddChild(panel);
+        overlay.AddChild(panel);
         var rows = new VBoxContainer();
         rows.AddThemeConstantOverride("separation", 10);
         panel.AddChild(rows);
 
         AddLabel(rows, "オプション", 24).HorizontalAlignment = HorizontalAlignment.Center;
-        BuildAudioSection(rows);
-        rows.AddChild(new HSeparator());
-        BuildKeySection(rows);
+        var tabs = new TabContainer { Name = "Tabs" };
+        tabs.AddThemeFontSizeOverride("font_size", 16);
+        tabs.AddThemeStyleboxOverride("panel", new StyleBoxEmpty { ContentMarginTop = 12f });
+        tabs.GetTabBar().FocusMode = Control.FocusModeEnum.None;
+        rows.AddChild(tabs);
+
+        var settings = AddPage(tabs, "音量・キー設定");
+        BuildAudioSection(settings);
+        settings.AddChild(new HSeparator());
+        BuildKeySection(settings);
+
+        var customizerPage = AddPage(tabs, "着せ替え");
+        _customizer = new CharacterCustomizerHud { Name = "Customizer" };
+        customizerPage.AddChild(_customizer);
+        _customizer.AppearanceChanged += look => AppearanceChanged?.Invoke(look);
+        _customizer.WeaponSelected += weapon => WeaponSelected?.Invoke(weapon);
+
+        BuildPracticeSection(AddPage(tabs, "練習・デバッグ"));
+        tabs.TabChanged += tab =>
+        {
+            StopWaiting(IdleHint);
+            overlay.Color = overlay.Color with { A = tab == CustomizerTab ? CustomizerOverlayAlpha : OverlayAlpha };
+        };
         rows.AddChild(new HSeparator());
 
         var footer = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
         rows.AddChild(footer);
         AddButton(footer, "閉じる (ESC)", () => SetOpen(false)).CustomMinimumSize = new Vector2(180f, 36f);
+
+        panel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.CenterRight, Control.LayoutPresetMode.Minsize, (int)PanelMargin);
+        panel.GrowHorizontal = Control.GrowDirection.Begin;
+        panel.GrowVertical = Control.GrowDirection.Both;
     }
 
     /// <summary>キー設定と、今の音量（0〜1）・ミュートの状態を画面へ反映する。</summary>
@@ -97,6 +149,20 @@ public partial class OptionsHud : CanvasLayer
     {
         _muteButton.SetPressedNoSignal(muted);
         _muteButton.Text = $"ミュート (M) : {(muted ? "ON" : "OFF")}";
+    }
+
+    /// <summary>今着ている見た目を、着せ替えの表示へ反映する。</summary>
+    public void SetAppearance(ChibiAppearance appearance) => _customizer.Setup(appearance);
+
+    /// <summary>今持っている武器を、着せ替えの表示へ反映する。</summary>
+    public void SetWeapon(WeaponKind weapon) => _customizer.SetWeapon(weapon);
+
+    /// <summary>キーなど、このウインドウの外でも切り替わるスイッチの状態を合わせる。</summary>
+    public void SetSwitches(bool zeroCooldowns, bool infiniteHpMp, bool enemyAi)
+    {
+        ShowSwitch(_zeroCooldowns, zeroCooldowns);
+        ShowSwitch(_infiniteHpMp, infiniteHpMp);
+        ShowSwitch(_enemyAi, enemyAi);
     }
 
     /// <summary>GUIや他の処理より先に受け取り、キー入力待ちの間はどのキーも割り当てにだけ使う。</summary>
@@ -211,7 +277,7 @@ public partial class OptionsHud : CanvasLayer
         _keyHeading = AddLabel(parent, "操作設定", 17);
         _keyHeading.Modulate = HeadingColor;
         var grid = new GridContainer { Columns = 2 };
-        grid.AddThemeConstantOverride("h_separation", 32);
+        grid.AddThemeConstantOverride("h_separation", 16);
         grid.AddThemeConstantOverride("v_separation", 6);
         parent.AddChild(grid);
         foreach (var (action, title) in KeyBindings.Actions)
@@ -236,6 +302,73 @@ public partial class OptionsHud : CanvasLayer
             _bindings.ResetToDefaults();
             StopWaiting("初期設定に戻しました。");
         });
+    }
+
+    private void BuildPracticeSection(Control parent)
+    {
+        AddLabel(parent, "敵AI", 17).Modulate = HeadingColor;
+        _enemyAi = AddSwitch(parent, "敵AI ON / OFF", "ON : 実戦　　OFF : 動かない練習カカシ（B キーでも切替）", on => EnemyAiChanged?.Invoke(on));
+        parent.AddChild(new HSeparator());
+        AddLabel(parent, "デバッグ機能", 17).Modulate = HeadingColor;
+        _zeroCooldowns = AddSwitch(parent, "CD 0秒", "スキルの再使用待ちをなくす", on => ZeroCooldownsChanged?.Invoke(on));
+        _infiniteHpMp = AddSwitch(parent, "HP / MP 無限", "HPとMPを常に最大に保つ（F5 キーでも切替）", on => InfiniteHpMpChanged?.Invoke(on));
+        AddLabel(parent, "スイッチの設定は、R キーでやり直しても残ります。\nF12 キー : 画面右上のデバッグ表示を切替", 13).Modulate = HintColor;
+    }
+
+    /// <summary>はみ出したら縦にスクロールする、タブ1枚分の入れ物を作る。</summary>
+    private static VBoxContainer AddPage(TabContainer tabs, string title)
+    {
+        var scroll = new ScrollContainer
+        {
+            Name = $"Page{tabs.GetTabCount()}",
+            CustomMinimumSize = new Vector2(0f, PageHeight),
+            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
+        };
+        tabs.AddChild(scroll);
+        tabs.SetTabTitle(tabs.GetTabCount() - 1, title);
+        var page = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        page.AddThemeConstantOverride("separation", 10);
+        scroll.AddChild(page);
+        return page;
+    }
+
+    /// <summary>名前と説明を左に、ON・OFFのスイッチを右に置いた行。</summary>
+    private static CheckButton AddSwitch(Control parent, string title, string description, Action<bool> toggled)
+    {
+        var row = new HBoxContainer();
+        parent.AddChild(row);
+        var texts = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        texts.AddThemeConstantOverride("separation", 0);
+        row.AddChild(texts);
+        AddLabel(texts, title, 16);
+        AddLabel(texts, description, 13).Modulate = HintColor;
+        var button = new CheckButton
+        {
+            FocusMode = Control.FocusModeEnum.None,
+            CustomMinimumSize = new Vector2(112f, 0f),
+            SizeFlagsVertical = Control.SizeFlags.ShrinkCenter,
+        };
+        button.AddThemeFontSizeOverride("font_size", FontSize);
+        button.AddThemeColorOverride("font_pressed_color", HighlightColor);
+        button.AddThemeColorOverride("font_hover_pressed_color", HighlightColor);
+        button.AddThemeStyleboxOverride("normal", CreateButtonStyle(0.16f));
+        button.AddThemeStyleboxOverride("hover", CreateButtonStyle(0.3f));
+        button.AddThemeStyleboxOverride("pressed", CreateButtonStyle(0.42f));
+        button.AddThemeStyleboxOverride("hover_pressed", CreateButtonStyle(0.5f));
+        button.Toggled += on =>
+        {
+            ShowSwitch(button, on);
+            toggled(on);
+        };
+        row.AddChild(button);
+        ShowSwitch(button, false);
+        return button;
+    }
+
+    private static void ShowSwitch(CheckButton button, bool on)
+    {
+        button.SetPressedNoSignal(on);
+        button.Text = on ? "ON" : "OFF";
     }
 
     /// <summary>「見出し スライダー 現在%」の行。</summary>
@@ -267,7 +400,7 @@ public partial class OptionsHud : CanvasLayer
         return slider;
     }
 
-    private static Label AddLabel(Control parent, string text, int fontSize)
+    internal static Label AddLabel(Control parent, string text, int fontSize)
     {
         var label = new Label { Text = text };
         label.AddThemeFontSizeOverride("font_size", fontSize);
@@ -275,7 +408,7 @@ public partial class OptionsHud : CanvasLayer
         return label;
     }
 
-    private static Button AddButton(Control parent, string text, Action pressed)
+    internal static Button AddButton(Control parent, string text, Action pressed)
     {
         var button = new Button { Text = text, FocusMode = Control.FocusModeEnum.None };
         button.AddThemeFontSizeOverride("font_size", FontSize);
@@ -290,7 +423,7 @@ public partial class OptionsHud : CanvasLayer
         return button;
     }
 
-    private static StyleBoxFlat CreateButtonStyle(float strength)
+    internal static StyleBoxFlat CreateButtonStyle(float strength)
     {
         var accent = new Color(0.45f, 0.62f, 0.85f);
         var style = new StyleBoxFlat
@@ -308,14 +441,14 @@ public partial class OptionsHud : CanvasLayer
     }
 
     /// <summary>奥の画面と混ざらないよう、HUDのパネルより濃くして枠を付ける。</summary>
-    private static StyleBoxFlat CreateWindowStyle()
+    internal static StyleBoxFlat CreateWindowStyle()
     {
         var style = ViewParts.CreatePanelStyle();
         style.BgColor = new Color(0.06f, 0.08f, 0.13f, 0.96f);
         style.BorderColor = new Color(0.45f, 0.62f, 0.85f, 0.8f);
         style.SetBorderWidthAll(2);
         style.SetCornerRadiusAll(10);
-        style.SetContentMarginAll(22f);
+        style.SetContentMarginAll(16f);
         return style;
     }
 }

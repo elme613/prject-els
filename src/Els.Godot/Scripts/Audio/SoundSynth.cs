@@ -70,14 +70,14 @@ internal sealed class SoundSynth
         return Add(layer, gain, start);
     }
 
-    /// <summary>刃の金属的な響き。整数倍にならない倍音を重ね、高い成分ほど早く消す。</summary>
+    /// <summary>刃の金属的な響き。整数倍にならない倍音を重ね、高い成分ほど小さく、早く消す。</summary>
     public SoundSynth Metal(float gain, float baseHz, float decay, float start = 0f)
     {
         ReadOnlySpan<float> ratios = [1f, 1.483f, 2.127f, 2.891f];
         for (var i = 0; i < ratios.Length; i++)
         {
             var hz = baseHz * ratios[i];
-            Tone(gain / (i + 1), hz, hz * 0.985f, decay, 0.001f, decay / ratios[i], start);
+            Tone(gain / ((i + 1) * (i + 1)), hz, hz * 0.985f, decay, 0.003f, decay / ratios[i], start);
         }
 
         return this;
@@ -90,6 +90,29 @@ internal sealed class SoundSynth
         for (var i = 0; i < _mix.Length; i++)
         {
             _mix[i] = MathF.Tanh(_mix[i] * amount);
+        }
+
+        return this;
+    }
+
+    /// <summary>
+    /// ここまでに重ねた全体の、<paramref name="cutoffHz"/> より上を1オクターブあたり 12dB で滑らかに落とす。
+    /// <see cref="Drive"/> で増えた倍音も丸めるため、最後に掛ける。
+    /// </summary>
+    public SoundSynth LowPass(float cutoffHz)
+    {
+        // 遮断周波数の付近が盛り上がらない、バターワース特性の状態変数フィルタ（TPT型）。
+        var g = MathF.Tan(MathF.PI * cutoffHz / SampleRate);
+        var damping = MathF.Sqrt(2f);
+        float low = 0f, band = 0f;
+        for (var i = 0; i < _mix.Length; i++)
+        {
+            var high = (_mix[i] - low - ((g + damping) * band)) / (1f + (g * (g + damping)));
+            var center = (g * high) + band;
+            band = (g * high) + center;
+            var bottom = (g * center) + low;
+            low = (g * center) + bottom;
+            _mix[i] = bottom;
         }
 
         return this;

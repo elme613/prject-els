@@ -13,4 +13,9 @@
     <ProjectReference Include="..\Els.Sim\Els.Sim.csproj" />
   </ItemGroup>
 
+  <!-- 中継サーバーとの通信の定義は、二重に持たないようサーバー側のファイルを使う -->
+  <ItemGroup>
+    <Compile Include="..\Els.RelayServer\RelayProtocol.cs" Link="Scripts\Net\RelayProtocol.cs" />
+  </ItemGroup>
+
 </Project>

@@ -1,21 +1,16 @@
 using System;
 using Els.Game.Character;
+using Els.Sim;
 using Godot;
 
 namespace Els.Game.View;
 
 /// <summary>
-/// 画面右側の着せ替えパネル。F3 で開閉する。選んだ見た目は <see cref="AppearanceChanged"/> ですぐ伝える。
+/// オプション画面の中に置く、着せ替えの一覧。選んだ見た目は <see cref="AppearanceChanged"/> ですぐ伝える。
 /// </summary>
-/// <remarks>戦闘しながら使えるよう、ボタンは一切フォーカスを取らない（矢印キーやSpaceがUIに吸われない）。</remarks>
-[GlobalClass]
-public partial class CharacterCustomizerHud : CanvasLayer
+public partial class CharacterCustomizerHud : VBoxContainer
 {
-    private const float PanelWidth = 250f;
-
-    /// <summary>画面上端からパネルまでの余白。</summary>
-    private const float PanelTop = 12f;
-    private const int FontSize = 12;
+    private const int FontSize = 14;
 
     private static readonly string[] HatNames = ["ウサ耳", "ネコ耳ニット", "ベレー", "クマ耳", "ポンポンニット", "キノコ", "なし"];
     private static readonly string[] HairNames = ["ツインテール", "ボブ", "三つ編み", "お団子", "ショート"];
@@ -25,28 +20,21 @@ public partial class CharacterCustomizerHud : CanvasLayer
 
     private readonly Random _random = new();
     private ChibiAppearance _look = ChibiPresets.Default;
-    private VBoxContainer _rows = null!;
+    private readonly Button[] _weaponButtons = new Button[Enum.GetValues<WeaponKind>().Length];
 
     /// <summary>選択中の値の表示を、今の見た目に合わせる処理。</summary>
     private Action? _refresh;
 
     public event Action<ChibiAppearance>? AppearanceChanged;
 
+    /// <summary>武器のボタンが押された。</summary>
+    public event Action<WeaponKind>? WeaponSelected;
+
     public override void _Ready()
     {
-        var panel = new PanelContainer { Name = "Panel", CustomMinimumSize = new Vector2(PanelWidth, 0f) };
-        panel.AddThemeStyleboxOverride("panel", ViewParts.CreatePanelStyle());
-        AddChild(panel);
-        panel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.TopRight, Control.LayoutPresetMode.Minsize, 12);
-        panel.GrowHorizontal = Control.GrowDirection.Begin;
-        panel.OffsetTop = PanelTop;
-
-        _rows = new VBoxContainer();
-        _rows.AddThemeConstantOverride("separation", 5);
-        panel.AddChild(_rows);
-
-        AddLabel(_rows, "着せ替え（F3で閉じる）", expand: false);
-        AddPresetButtons();
+        AddThemeConstantOverride("separation", 9);
+        AddWeaponButtons();
+        OptionsHud.AddButton(this, "ランダム生成", () => Apply(ChibiAppearance.CreateRandom(_random)));
         AddSelector("帽子", HatNames, look => (int)look.Hat, (look, i) => look with { Hat = (HatStyle)i });
         AddSelector("髪型", HairNames, look => (int)look.Hair, (look, i) => look with { Hair = (HairStyle)i });
         AddSelector("服", OutfitNames, look => (int)look.Outfit, (look, i) => look with { Outfit = (OutfitStyle)i });
@@ -79,24 +67,37 @@ public partial class CharacterCustomizerHud : CanvasLayer
         _refresh?.Invoke();
     }
 
+    /// <summary>今持っている武器のボタンを、押し込まれた見た目にする。</summary>
+    public void SetWeapon(WeaponKind weapon)
+    {
+        for (var i = 0; i < _weaponButtons.Length; i++)
+        {
+            _weaponButtons[i].SetPressedNoSignal(i == (int)weapon);
+        }
+    }
+
+    private void AddWeaponButtons()
+    {
+        var row = AddRow();
+        AddTitle(row, "武器");
+        foreach (var weapon in Enum.GetValues<WeaponKind>())
+        {
+            var button = OptionsHud.AddButton(row, ViewParts.GetWeaponName(weapon), () => WeaponSelected?.Invoke(weapon));
+            button.ToggleMode = true;
+            button.TooltipText = $"{(int)weapon + 1} キー";
+            button.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+            button.AddThemeColorOverride("font_pressed_color", new Color("ffd166"));
+            button.AddThemeColorOverride("font_hover_pressed_color", new Color("ffd166"));
+            _weaponButtons[(int)weapon] = button;
+        }
+
+        SetWeapon(WeaponKind.Greatsword);
+    }
+
     private void Apply(ChibiAppearance look)
     {
         Setup(look);
         AppearanceChanged?.Invoke(look);
-    }
-
-    private void AddPresetButtons()
-    {
-        var row = AddRow();
-        for (var i = 0; i < ChibiPresets.All.Length; i++)
-        {
-            var (name, appearance) = ChibiPresets.All[i];
-            var button = AddButton(row, $"{i + 1}", () => Apply(appearance));
-            button.TooltipText = name;
-            button.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
-        }
-
-        AddButton(_rows, "ランダム生成", () => Apply(ChibiAppearance.CreateRandom(_random)));
     }
 
     /// <summary>「見出し ＜ 名前 ＞」で、前後の候補へ切り替える行。</summary>
@@ -104,10 +105,10 @@ public partial class CharacterCustomizerHud : CanvasLayer
     {
         var row = AddRow();
         AddTitle(row, title);
-        AddButton(row, "<", () => Step(-1));
+        OptionsHud.AddButton(row, "<", () => Step(-1));
         var value = AddLabel(row, "", expand: true);
         value.HorizontalAlignment = HorizontalAlignment.Center;
-        AddButton(row, ">", () => Step(1));
+        OptionsHud.AddButton(row, ">", () => Step(1));
         _refresh += () => value.Text = names[get(_look)];
 
         void Step(int direction) => Apply(set(_look, Mathf.PosMod(get(_look) + direction, names.Length)));
@@ -117,15 +118,15 @@ public partial class CharacterCustomizerHud : CanvasLayer
     private void AddPalette(string title, Color[] colors, Func<ChibiAppearance, Color> get, Func<ChibiAppearance, int, ChibiAppearance> set)
     {
         var row = AddRow();
-        row.AddThemeConstantOverride("separation", 3);
+        row.AddThemeConstantOverride("separation", 4);
         AddTitle(row, title);
         for (var i = 0; i < colors.Length; i++)
         {
             var index = i;
             var style = new StyleBoxFlat { BgColor = colors[i], BorderColor = Colors.White };
             style.SetCornerRadiusAll(4);
-            var swatch = AddButton(row, "", () => Apply(set(_look, index)));
-            swatch.CustomMinimumSize = new Vector2(15f, 18f);
+            var swatch = OptionsHud.AddButton(row, "", () => Apply(set(_look, index)));
+            swatch.CustomMinimumSize = new Vector2(0f, 24f);
             swatch.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
             foreach (var state in (ReadOnlySpan<string>)["normal", "hover", "pressed"])
             {
@@ -139,11 +140,11 @@ public partial class CharacterCustomizerHud : CanvasLayer
     private HBoxContainer AddRow()
     {
         var row = new HBoxContainer();
-        _rows.AddChild(row);
+        AddChild(row);
         return row;
     }
 
-    private static void AddTitle(Control parent, string text) => AddLabel(parent, text, expand: false).CustomMinimumSize = new Vector2(34f, 0f);
+    private static void AddTitle(Control parent, string text) => AddLabel(parent, text, expand: false).CustomMinimumSize = new Vector2(56f, 0f);
 
     private static Label AddLabel(Control parent, string text, bool expand)
     {
@@ -156,14 +157,5 @@ public partial class CharacterCustomizerHud : CanvasLayer
 
         parent.AddChild(label);
         return label;
-    }
-
-    private static Button AddButton(Control parent, string text, Action pressed)
-    {
-        var button = new Button { Text = text, FocusMode = Control.FocusModeEnum.None };
-        button.AddThemeFontSizeOverride("font_size", FontSize);
-        button.Pressed += pressed;
-        parent.AddChild(button);
-        return button;
     }
 }

@@ -1,3 +1,4 @@
+using System.Linq;
 using Els.Sim;
 using Godot;
 
@@ -6,6 +7,19 @@ namespace Els.Game.View;
 /// <summary>仮モデルの組み立てと演出計算で、各Viewが共有する小さな部品。</summary>
 internal static class ViewParts
 {
+    /// <summary>プレイヤー番号ごとの目印の色。頭上の名前・HPバー・ロビーで揃える。</summary>
+    private static readonly Color[] PlayerColors = [new("5cb8ff"), new("ff8a6a"), new("8fe07a"), new("e0a0ff")];
+
+    public static Color GetPlayerColor(int playerIndex) => PlayerColors[playerIndex % PlayerColors.Length];
+
+    /// <summary>「P1 (名前)」の形の表示名。長い名前は途中で省く。</summary>
+    public static string GetPlayerTitle(int playerIndex, string name)
+    {
+        const int maxLength = 12;
+        var runes = name.EnumerateRunes().ToArray();
+        return $"P{playerIndex + 1} ({(runes.Length > maxLength ? $"{string.Concat(runes.Take(maxLength))}…" : name)})";
+    }
+
     /// <summary>フレームレートに依存しない指数補間の係数。</summary>
     public static float Damp(float sharpness, float delta) => 1f - Mathf.Exp(-sharpness * delta);
 
@@ -37,6 +51,13 @@ internal static class ViewParts
         var basis = new Basis(edge, -blade, edge.Cross(-blade));
         return new Transform3D(basis.Scaled(Vector3.One * scale), hand + (blade * (gripY * scale)));
     }
+
+    public static string GetWeaponName(WeaponKind weapon) => weapon switch
+    {
+        WeaponKind.Bow => "弓",
+        WeaponKind.Staff => "杖",
+        _ => "大剣",
+    };
 
     /// <summary>HUDのパネルに共通の、半透明の角丸背景。</summary>
     public static StyleBoxFlat CreatePanelStyle() => new()

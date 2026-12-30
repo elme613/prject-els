@@ -1,21 +1,22 @@
 # 音声クレジット
 
-## 効果音（Openverse経由、Freesound）
+## 効果音
 
-| ファイル | ライセンス | 出典表記 | URL |
-|---|---|---|---|
-| `SwingLight.mp3` | CC0 1.0 | "Knife Swing 1_7" by Joao_Janz is marked with CC0 1.0. | https://freesound.org/people/Joao_Janz/sounds/485269 |
-| `SwingHeavy.mp3` | CC0 1.0 | "Boomy Whoosh 1_2" by Joao_Janz is marked with CC0 1.0. | https://freesound.org/people/Joao_Janz/sounds/485241 |
-| `HitLight.mp3` | CC0 1.0 | "Sword Clash" by loudernoises is marked with CC0 1.0. | https://freesound.org/people/loudernoises/sounds/334169 |
-| `HitMedium.mp3` | CC0 1.0 | "knife stabs.wav" by nicktermer is marked with CC0 1.0. | https://freesound.org/people/nicktermer/sounds/259559 |
-| `Wakeup.mp3` | CC0 1.0 | "Fabric flaps" by PelicanPolice is marked with CC0 1.0. | https://freesound.org/people/PelicanPolice/sounds/580967 |
-| `SkillFreeze.mp3` | CC BY 4.0 | "Upgrade" by mokasza is licensed under CC BY 4.0. | https://freesound.org/people/mokasza/sounds/810188 |
-| `SkillBurst.mp3` | CC0 1.0 | "magicProjectile_impact.wav" by rafaelzimrp is marked with CC0 1.0. | https://freesound.org/people/rafaelzimrp/sounds/570855 |
+| ファイル | 用途 | 出典 |
+|---|---|---|
+| `SwingLight.mp3` | 軽い素振り | Google Flow Music で生成（`gflow-cli`） |
+| `SwingHeavy.mp3` | 重い素振り | Google Flow Music で生成（`gflow-cli`） |
+| `HitLight.mp3` | 軽いヒット | Google Flow Music で生成（`gflow-cli`） |
+| `HitMedium.mp3` | 中ヒット | Google Flow Music で生成（`gflow-cli`） |
+| `HitHeavy.mp3` | 重いヒット | Google Flow Music で生成（`gflow-cli`） |
+| `SkillFreeze.mp3` | スキル発動（暗転） | Google Flow Music で生成（`gflow-cli`） |
+| `SkillBurst.mp3` | スキル炸裂 | Google Flow Music で生成（`gflow-cli`） |
+| `Wakeup.mp3` | 起き上がり | Google Flow Music で生成（`gflow-cli`） |
+| `BowShot.mp3` | 弓の矢を放つ音 | Google Flow Music で生成（`gflow-cli`） |
+| `MagicCast.mp3` | 杖の魔法弾・火球を放つ音 | Google Flow Music で生成（`gflow-cli`） |
+| `Explosion.mp3` | 火球の着弾・爆発 | Google Flow Music で生成（`gflow-cli`） |
 
-- CC0 1.0: https://creativecommons.org/publicdomain/zero/1.0/
-- CC BY 4.0: https://creativecommons.org/licenses/by/4.0/ （`SkillFreeze.mp3`。ファイルは改変していない）
-
-`HitMedium.mp3` と `SwingHeavy.mp3` は先頭の無音を切り詰めている。
+生成した音源から1発分を切り出し、切れ目のノイズを防ぐ短いフェードだけを付けている。EQやフィルタなどの音質加工はしていない。
 
 上記にない効果音は起動時にコードで合成する。
 
@@ -23,4 +24,5 @@
 
 | ファイル | 出典 |
 |---|---|
-| `stage_bgm.mp3` | Google Flow Music で生成（`gflow-cli`） |
+| `stage_bgm.mp3`（道中） | Google Flow Music で生成（`gflow-cli`） |
+| `boss_bgm.mp3`（ボス戦） | Google Flow Music で生成（`gflow-cli`） |
