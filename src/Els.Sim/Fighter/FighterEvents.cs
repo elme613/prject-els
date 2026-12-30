@@ -48,4 +48,7 @@ public enum FighterEvents : uint
 
     /// <summary>瞬間移動した。位置が不連続に変わるので、描画の補間を切る目印にする。</summary>
     Teleported = 1u << 19,
+
+    /// <summary>やる気スタックを消費して本気モードへの変身を始めた。</summary>
+    SeriousModeActivated = 1u << 20,
 }

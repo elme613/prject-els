@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 using System.Text;
 using Els.Game.Character;
 using Els.Sim;
+using Godot;
 
 namespace Els.Game.Net;
 
@@ -30,19 +31,19 @@ public enum NetMessageType : byte
 
 /// <summary>ロビーの1枠。空き枠は既定値になる。</summary>
 public readonly record struct LobbySlot(
-    bool Occupied, int PeerId, string Name, WeaponKind Weapon, int PresetIndex, SkillLoadout Loadout, bool Ready)
+    bool Occupied, int PeerId, string Name, WeaponKind Weapon, ChibiAppearance Appearance, SkillLoadout Loadout, bool Ready)
 {
-    public static readonly LobbySlot Empty = new(false, 0, "", default, 0, SkillLoadout.Default, false);
+    public static readonly LobbySlot Empty = new(false, 0, "", default, ChibiPresets.Default, SkillLoadout.Default, false);
 }
 
 /// <summary>試合に参加する1人分の構成。並びがプレイヤー番号になる。</summary>
-public readonly record struct MatchPlayer(WeaponKind Weapon, int PresetIndex, SkillLoadout Loadout, string Name);
+public readonly record struct MatchPlayer(WeaponKind Weapon, ChibiAppearance Appearance, SkillLoadout Loadout, string Name);
 
-public sealed record HelloMessage(string Name, WeaponKind Weapon, int PresetIndex, SkillLoadout Loadout);
+public sealed record HelloMessage(string Name, WeaponKind Weapon, ChibiAppearance Appearance, SkillLoadout Loadout);
 
 public sealed record LobbyStateMessage(MatchMode Mode, int InputDelay, int YourSlot, LobbySlot[] Slots);
 
-public sealed record PlayerUpdateMessage(WeaponKind Weapon, int PresetIndex, SkillLoadout Loadout, bool Ready);
+public sealed record PlayerUpdateMessage(WeaponKind Weapon, ChibiAppearance Appearance, SkillLoadout Loadout, bool Ready);
 
 /// <param name="MatchId">試合ごとに変わる番号。前の試合の入力が遅れて届いたとき、捨てるために使う。</param>
 public sealed record StartMatchMessage(byte MatchId, MatchMode Mode, int InputDelay, MatchPlayer[] Players);
@@ -115,17 +116,14 @@ public static class NetProtocol
         return result.ToString();
     }
 
-    /// <summary>見た目の番号を、<see cref="ChibiPresets.All"/> の範囲に収める。</summary>
-    public static int ClampPreset(int presetIndex) => Math.Clamp(presetIndex, 0, ChibiPresets.All.Length - 1);
-
     // --- 書き込み。戻り値は書いたバイト数 ---
     public static int Write(Span<byte> destination, HelloMessage message)
     {
         var writer = new PacketWriter(destination, NetMessageType.Hello);
         writer.WriteString(message.Name);
         writer.WriteByte((byte)message.Weapon);
-        writer.WriteByte((byte)message.PresetIndex);
-        writer.WriteByte((byte)message.Loadout.Packed);
+        writer.WriteAppearance(message.Appearance);
+        writer.WriteLoadout(message.Loadout);
         return writer.Length;
     }
 
@@ -146,8 +144,8 @@ public static class NetProtocol
             writer.WriteInt32(slot.PeerId);
             writer.WriteString(slot.Name);
             writer.WriteByte((byte)slot.Weapon);
-            writer.WriteByte((byte)slot.PresetIndex);
-            writer.WriteByte((byte)slot.Loadout.Packed);
+            writer.WriteAppearance(slot.Appearance);
+            writer.WriteLoadout(slot.Loadout);
             writer.WriteBool(slot.Ready);
         }
 
@@ -158,8 +156,8 @@ public static class NetProtocol
     {
         var writer = new PacketWriter(destination, NetMessageType.PlayerUpdate);
         writer.WriteByte((byte)message.Weapon);
-        writer.WriteByte((byte)message.PresetIndex);
-        writer.WriteByte((byte)message.Loadout.Packed);
+        writer.WriteAppearance(message.Appearance);
+        writer.WriteLoadout(message.Loadout);
         writer.WriteBool(message.Ready);
         return writer.Length;
     }
@@ -174,8 +172,8 @@ public static class NetProtocol
         foreach (var player in message.Players)
         {
             writer.WriteByte((byte)player.Weapon);
-            writer.WriteByte((byte)player.PresetIndex);
-            writer.WriteByte((byte)player.Loadout.Packed);
+            writer.WriteAppearance(player.Appearance);
+            writer.WriteLoadout(player.Loadout);
             writer.WriteString(player.Name);
         }
 
@@ -210,7 +208,7 @@ public static class NetProtocol
     public static bool TryRead(ReadOnlySpan<byte> packet, out HelloMessage message)
     {
         var reader = new PacketReader(packet, NetMessageType.Hello);
-        message = new HelloMessage(reader.ReadString(), reader.ReadWeapon(), reader.ReadPreset(), reader.ReadLoadout());
+        message = new HelloMessage(reader.ReadString(), reader.ReadWeapon(), reader.ReadAppearance(), reader.ReadLoadout());
         return reader.IsComplete;
     }
 
@@ -224,7 +222,7 @@ public static class NetProtocol
         for (var i = 0; i < slots.Length; i++)
         {
             slots[i] = reader.ReadBool()
-                ? new LobbySlot(true, reader.ReadInt32(), reader.ReadString(), reader.ReadWeapon(), reader.ReadPreset(), reader.ReadLoadout(), reader.ReadBool())
+                ? new LobbySlot(true, reader.ReadInt32(), reader.ReadString(), reader.ReadWeapon(), reader.ReadAppearance(), reader.ReadLoadout(), reader.ReadBool())
                 : LobbySlot.Empty;
         }
 
@@ -235,7 +233,7 @@ public static class NetProtocol
     public static bool TryRead(ReadOnlySpan<byte> packet, out PlayerUpdateMessage message)
     {
         var reader = new PacketReader(packet, NetMessageType.PlayerUpdate);
-        message = new PlayerUpdateMessage(reader.ReadWeapon(), reader.ReadPreset(), reader.ReadLoadout(), reader.ReadBool());
+        message = new PlayerUpdateMessage(reader.ReadWeapon(), reader.ReadAppearance(), reader.ReadLoadout(), reader.ReadBool());
         return reader.IsComplete;
     }
 
@@ -248,7 +246,7 @@ public static class NetProtocol
         var players = new MatchPlayer[reader.ReadByte(MaxPlayers)];
         for (var i = 0; i < players.Length; i++)
         {
-            players[i] = new MatchPlayer(reader.ReadWeapon(), reader.ReadPreset(), reader.ReadLoadout(), reader.ReadString());
+            players[i] = new MatchPlayer(reader.ReadWeapon(), reader.ReadAppearance(), reader.ReadLoadout(), reader.ReadString());
         }
 
         message = new StartMatchMessage(matchId, mode, inputDelay, players);
@@ -297,6 +295,40 @@ public static class NetProtocol
         public void WriteByte(byte value) => _buffer[Length++] = value;
 
         public void WriteBool(bool value) => WriteByte(value ? (byte)1 : (byte)0);
+
+        public void WriteLoadout(SkillLoadout loadout)
+        {
+            WriteByte((byte)(loadout.Packed & 0xFF));
+            WriteByte((byte)((loadout.Packed >> 8) & 0xFF));
+        }
+
+        /// <summary>着せ替えの全項目を35バイトで書く。並びは <see cref="PacketReader.ReadAppearance"/> と揃える。</summary>
+        public void WriteAppearance(ChibiAppearance look)
+        {
+            WriteByte((byte)look.Hat);
+            WriteByte((byte)look.Hair);
+            WriteByte((byte)look.Outfit);
+            WriteByte((byte)look.Glove);
+            WriteByte((byte)look.Face);
+            WriteColor(look.SkinColor);
+            WriteColor(look.HairColor);
+            WriteColor(look.HatColor);
+            WriteColor(look.HatAccentColor);
+            WriteColor(look.TopColor);
+            WriteColor(look.BottomColor);
+            WriteColor(look.ShoeColor);
+            WriteColor(look.ShoeAccentColor);
+            WriteColor(look.LaceColor);
+            WriteColor(look.GloveColor);
+        }
+
+        /// <summary>RGBを1バイトずつ書く。着せ替えの色は不透明なので、アルファは送らない。</summary>
+        private void WriteColor(Color color)
+        {
+            WriteByte((byte)Math.Clamp(color.R8, 0, byte.MaxValue));
+            WriteByte((byte)Math.Clamp(color.G8, 0, byte.MaxValue));
+            WriteByte((byte)Math.Clamp(color.B8, 0, byte.MaxValue));
+        }
 
         public void WriteInt32(int value)
         {
@@ -364,10 +396,40 @@ public static class NetProtocol
             return Require(Enum.IsDefined(mode)) ? mode : default;
         }
 
-        public int ReadPreset() => ClampPreset(ReadByte());
+        /// <summary>着せ替えの全項目。並びは <see cref="PacketWriter.WriteAppearance"/> と揃える。</summary>
+        public ChibiAppearance ReadAppearance() => new()
+        {
+            // 初期化子は書いた順に評価される。
+            Hat = ReadStyle<HatStyle>(),
+            Hair = ReadStyle<HairStyle>(),
+            Outfit = ReadStyle<OutfitStyle>(),
+            Glove = ReadStyle<GloveStyle>(),
+            Face = ReadStyle<FaceStyle>(),
+            SkinColor = ReadColor(),
+            HairColor = ReadColor(),
+            HatColor = ReadColor(),
+            HatAccentColor = ReadColor(),
+            TopColor = ReadColor(),
+            BottomColor = ReadColor(),
+            ShoeColor = ReadColor(),
+            ShoeAccentColor = ReadColor(),
+            LaceColor = ReadColor(),
+            GloveColor = ReadColor(),
+        };
+
+        /// <summary>パーツの種類（0からの連番）。見た目だけのことで参加を断らないよう、知らない種類は先頭のものに直す。</summary>
+        private T ReadStyle<T>()
+            where T : struct, Enum
+        {
+            var styles = Enum.GetValues<T>();
+            var index = ReadByte();
+            return index < styles.Length ? styles[index] : default;
+        }
+
+        private Color ReadColor() => Color.Color8(ReadByte(), ReadByte(), ReadByte());
 
         /// <summary>スキル配置。不正な配置は初期配置に直す。</summary>
-        public SkillLoadout ReadLoadout() => SkillLoadout.FromPacked(ReadByte());
+        public SkillLoadout ReadLoadout() => SkillLoadout.FromPacked(ReadByte() | (ReadByte() << 8));
 
         private bool Require(bool condition)
         {

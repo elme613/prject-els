@@ -49,6 +49,18 @@ public class SkillLoadoutTests
     }
 
     [Fact]
+    public void WithSlot_ReplacesWithUnequippedPoolSkill()
+    {
+        var loadout = SkillLoadout.Default.WithSlot(0, 7);
+        Assert.Equal([7, 1, 2, 3], Enumerable.Range(0, SkillTable.SlotCount).Select(slot => loadout[slot]));
+        Assert.Equal(loadout, SkillLoadout.FromPacked(loadout.Packed));
+
+        var table = loadout.ApplyTo(SkillTable.Default);
+        Assert.Equal(MoveId.SkillArmageddonBlade, table[0]!.MoveId);
+        Assert.Equal(8, SkillTable.Default.Pool.Count);
+    }
+
+    [Fact]
     public void Rearranged_LeavesTablesWithEmptySlotsAlone()
     {
         Assert.Same(SkillTable.Empty, SkillTable.Empty.Rearranged(SkillLoadout.Default.WithSlot(0, 3)));

@@ -94,6 +94,13 @@ internal struct StateHasher
         Add(fighter.ComboTimer);
         Add(fighter.Mp);
         Add(fighter.MpGainBuffTimer);
+        Add(fighter.MotivationGauge);
+        Add(fighter.MotivationStacks);
+        Add(fighter.SeriousTransformTimer);
+        Add(fighter.SeriousModeTimer);
+        Add(fighter.PendingLandingShockwave);
+        Add(fighter.CounterTriggered);
+        Add(fighter.GiantSwordTimer);
         Add(fighter.MeditationTicks);
     }
 
@@ -119,6 +126,8 @@ internal struct StateHasher
         Add(projectile.BlastHalfWidth);
         Add(projectile.BlastHalfHeight);
         Add(projectile.HitTargets);
+        Add(projectile.MultiHitIntervalTicks);
+        Add(projectile.HitResetTimer);
     }
 
     public void Add(in EnemyAiState ai)

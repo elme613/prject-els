@@ -172,6 +172,12 @@ public partial class FighterView3D : Node3D
     private float _swordRollDegrees;
     private float _swordScale = 1f;
 
+    /// <summary>アーマゲドンブレードの巨大な剣が残っているか。</summary>
+    private bool _giantSword;
+
+    /// <summary>アーマゲドンブレード発動時の剣の倍率（判定の届く距離1.5 × 技の倍率2.6）。</summary>
+    private const float GiantSwordScale = 3.9f;
+
     /// <summary>大剣を手に持っている残り秒数。0 なら背負っている。</summary>
     private float _drawnRemaining;
 
@@ -381,6 +387,7 @@ public partial class FighterView3D : Node3D
 
     public void Render(in FighterState previous, in FighterState current, float alpha, Stage3D stage, FighterSpec spec, float delta)
     {
+        _giantSword = current.GiantSwordTimer > 0;
         var s = Mathf.Lerp(previous.S, current.S, alpha);
         var y = Mathf.Lerp(previous.Y, current.Y, alpha);
 
@@ -418,10 +425,14 @@ public partial class FighterView3D : Node3D
     {
         _flash = Mathf.Lerp(_flash, 0f, Damp(12f, delta));
         var superArmor = state.IsSuperArmor;
+
+        // カウンター判定中は水色のアウトラインで示す。
+        var countering = state.ActiveMove == MoveId.SkillCounter && state.MoveTick is >= 7 and <= 36 && !state.CounterTriggered;
         _rig.SetGlow(FastFallColor, _heat, HitColor, _flash);
-        var outline = superArmor ? 1f : 0f;
-        _rig.SetOutline(outline);
-        LowPolyShader.SetOutline(_steel, outline);
+        var outline = superArmor || countering ? 1f : 0f;
+        var outlineColor = countering ? new Color("5ae0ff") : (Color?)null;
+        _rig.SetOutline(outline, outlineColor);
+        LowPolyShader.SetOutline(_steel, outline, color: outlineColor);
 
         // 倒れている間の無敵は姿勢で分かるので、動ける間の無敵だけを光らせる。
         var invincible = state.IsInvincible && !state.IsReacting;
@@ -487,6 +498,7 @@ public partial class FighterView3D : Node3D
             FighterLocomotionState.Launch => (55f, 1f),
             FighterLocomotionState.Down => (88f, 1f),
             FighterLocomotionState.Wakeup => (-12f, 0.96f),
+            FighterLocomotionState.Roll => (40f, 0.92f),
             _ => (0f, 1f),
         };
 
@@ -586,6 +598,11 @@ public partial class FighterView3D : Node3D
 
         // 刃先と弧の届く距離を、攻撃判定の先端に合わせる。X系とスキルはさらに大きく描いて重さを見せる。
         _swordScale = Mathf.Clamp(SwingPose.GetReach(hitbox) - SwingHandRadius, 1f, 1.5f) * _swing.SwordScale;
+        if (_giantSword)
+        {
+            // アーマゲドンブレードの剣の大きさのまま振る。
+            _swordScale = Mathf.Max(_swordScale, GiantSwordScale);
+        }
         if (_swing.ShowsArc)
         {
             _swing.DrawArc(_slash, hitbox, time, progress, hitbox.IsActiveAt(current.MoveTick));
@@ -724,7 +741,7 @@ public partial class FighterView3D : Node3D
                 _staff.Transform = _rig.TorsoMotion * SheathedStaff.InterpolateWith(LyingStaff, _body.Lying);
                 break;
             default:
-                SetSwordScale(1f);
+                SetSwordScale(_giantSword ? GiantSwordScale : 1f);
                 _sword.Transform = _rig.TorsoMotion * SheathedSword.InterpolateWith(LyingSword, _body.Lying);
                 break;
         }

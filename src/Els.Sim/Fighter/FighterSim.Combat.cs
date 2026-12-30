@@ -19,6 +19,7 @@ public static partial class FighterSim
         state.CoyoteTimer = 0;
         state.DashMomentum = false;
         state.CanReverseJump = false;
+        state.PendingLandingShockwave = false;
     }
 
     /// <summary>
@@ -103,6 +104,12 @@ public static partial class FighterSim
     private static void UpdateRealTimeTimers(ref FighterState state)
     {
         state.MpGainBuffTimer = Math.Max(state.MpGainBuffTimer - 1, 0);
+        if (state.SeriousTransformTimer <= 0)
+        {
+            state.SeriousModeTimer = Math.Max(state.SeriousModeTimer - 1, 0);
+        }
+
+        state.GiantSwordTimer = Math.Max(state.GiantSwordTimer - 1, 0);
         state.SkillCd0 = Math.Max(state.SkillCd0 - 1, 0);
         state.SkillCd1 = Math.Max(state.SkillCd1 - 1, 0);
         state.SkillCd2 = Math.Max(state.SkillCd2 - 1, 0);
@@ -272,7 +279,9 @@ public static partial class FighterSim
                 return TryStartAttack(ref state, dashDir, spec, ref events);
             }
 
-            if (state.MoveTick <= move.TotalTicks)
+            // カウンターは何も受けなければ56fで終わる。
+            var counterWhiff = move.Id == MoveId.SkillCounter && !state.CounterTriggered;
+            if (state.MoveTick <= (counterWhiff ? 56 : move.TotalTicks))
             {
                 if (!TryCancel(ref state, move, spec, ref events))
                 {
@@ -492,6 +501,13 @@ public static partial class FighterSim
         // 急降下中に出した空中攻撃は落ちる勢いを保つ。浮きを伴う技（ダッシュ空中連携の各段）では解いて浮き直す。
         state.AttackFastFalling = state.IsFastFalling && move.AirOverrideVelY is null;
         state.ActiveMove = id;
+        state.PendingLandingShockwave = move.LandingShockwave;
+        state.CounterTriggered = false;
+        if (id == MoveId.SkillArmageddonBlade)
+        {
+            // 巨大な剣は30秒間そのままの大きさで残る。
+            state.GiantSwordTimer = 30 * FighterSim.TicksPerSecond;
+        }
         SetMoveTick(ref state, move, 1);
         state.AttackStartY = state.Y;
         state.MoveHitConnected = false;
@@ -579,7 +595,7 @@ public static partial class FighterSim
     }
 
     /// <summary>のけぞり・浮き・ダウン・起き上がりを進める。着地の処理は <see cref="LandFromLaunch"/> が行う。</summary>
-    private static void UpdateReaction(ref FighterState state, FighterSpec spec, ref FighterEvents events)
+    private static void UpdateReaction(ref FighterState state, InputButtons held, FighterSpec spec, ref FighterEvents events)
     {
         if (state.Locomotion == FighterLocomotionState.Launch)
         {
@@ -591,7 +607,9 @@ public static partial class FighterSim
             return;
         }
 
-        state.VelS = MoveToward(state.VelS, 0f, spec.HitstunFriction * Dt);
+        // 転がり起き上がりは勢いを保って移動する。
+        var friction = state.Locomotion == FighterLocomotionState.Roll ? 14f : spec.HitstunFriction;
+        state.VelS = MoveToward(state.VelS, 0f, friction * Dt);
         switch (state.Locomotion)
         {
             case FighterLocomotionState.Hitstun when --state.HitstunTimer <= 0:
@@ -608,9 +626,35 @@ public static partial class FighterSim
                 break;
 
             case FighterLocomotionState.Down when --state.DownTimer <= 0:
-                state.WakeupTimer = spec.WakeupFrames;
-                SetLocomotion(ref state, FighterLocomotionState.Wakeup);
                 events |= FighterEvents.WakeupStarted;
+                if ((held & AttackButtons) != 0)
+                {
+                    // 攻撃ボタンを押していれば、その場で無敵のまま起き上がって全方位を攻撃する。
+                    state.VelS = 0f;
+                    StartAttack(ref state, MoveId.WakeupAttack, spec, ref events);
+                }
+                else if (state.MoveDir != 0)
+                {
+                    // 方向キーが入っていれば、その方向へ転がって起き上がる。
+                    state.Facing = state.MoveDir;
+                    state.VelS = state.MoveDir * 15f;
+                    state.WakeupTimer = 20;
+                    state.InvincibleTimer = Math.Max(state.InvincibleTimer, 24);
+                    SetLocomotion(ref state, FighterLocomotionState.Roll);
+                }
+                else
+                {
+                    state.WakeupTimer = spec.WakeupFrames;
+                    SetLocomotion(ref state, FighterLocomotionState.Wakeup);
+                }
+
+                break;
+
+            case FighterLocomotionState.Roll when --state.WakeupTimer <= 0:
+                state.Kd = 0f;
+                state.KdResetTimer = 0;
+                state.WillKnockdown = false;
+                RecoverToIdle(ref state);
                 break;
 
             case FighterLocomotionState.Wakeup when --state.WakeupTimer <= 0:

@@ -15,6 +15,7 @@ internal static class LowPolyShader
     private static readonly StringName FaceTexture = "face_texture";
     private static readonly StringName PaintScale = "paint_scale";
     private static readonly StringName OutlineAmount = "outline_amount";
+    private static readonly StringName OutlineColor = "outline_color";
     private static readonly StringName OutlineWidth = "outline_width";
 
     private const string Code = """
@@ -140,11 +141,12 @@ internal static class LowPolyShader
     /// <param name="material"><see cref="CreateMaterial"/> で作ったマテリアル。</param>
     /// <param name="amount">輪郭線の強さ（0で非表示）。</param>
     /// <param name="width">輪郭線の太さ(m)。</param>
-    public static void SetOutline(ShaderMaterial material, float amount, float width = 0.026f)
+    public static void SetOutline(ShaderMaterial material, float amount, float width = 0.026f, Color? color = null)
     {
         var outline = (ShaderMaterial)material.NextPass;
         outline.SetShaderParameter(OutlineAmount, amount);
         outline.SetShaderParameter(OutlineWidth, width);
+        outline.SetShaderParameter(OutlineColor, color ?? new Color(1f, 0.14f, 0.08f));
     }
 
     /// <param name="heat">急降下の発色の強さ（0〜1）。</param>

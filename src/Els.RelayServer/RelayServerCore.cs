@@ -80,6 +80,25 @@ public sealed class RelayServerCore(RelayServerOptions? options = null, Func<str
 
                 break;
 
+            case RelayMessageType.UpdateRoomInfo:
+                if (sender is { IsHost: true }
+                    && RelayProtocol.TryReadUpdateRoomInfo(packet, out var hostName, out var mode, out var inMatch))
+                {
+                    sender.Room.HostName = hostName;
+                    sender.Room.Mode = mode;
+                    sender.Room.InMatch = inMatch;
+                }
+
+                break;
+
+            case RelayMessageType.ListRooms:
+                if (RelayProtocol.TryReadListRooms(packet, out var listId))
+                {
+                    output.Add(new(from, RelayProtocol.WriteRoomList(listId, ListRooms())));
+                }
+
+                break;
+
             case RelayMessageType.Heartbeat:
             case RelayMessageType.RelayData:
             case RelayMessageType.RelayAck:
@@ -205,6 +224,13 @@ public sealed class RelayServerCore(RelayServerOptions? options = null, Func<str
             RelayMessageType.RoomJoined, requestId, code, sender.PeerId)));
     }
 
+    /// <summary>1パケットに収まらない分は載らないので、参加できるルームを先に並べる。</summary>
+    private IEnumerable<RelayRoomInfo> ListRooms() =>
+        _rooms.Values
+            .OrderBy(room => room.InMatch || room.Peers.Count >= _options.MaxPeersPerRoom)
+            .Select(room => new RelayRoomInfo(
+                room.Code, room.HostName, room.Mode, (byte)room.Peers.Count, (byte)_options.MaxPeersPerRoom, room.InMatch));
+
     private static void HandleData(Peer sender, ReadOnlySpan<byte> packet, List<OutgoingPacket> output)
     {
         if (!RelayProtocol.TryReadRelayData(packet, out var target, out var seq, out var payload))
@@ -300,6 +326,14 @@ public sealed class RelayServerCore(RelayServerOptions? options = null, Func<str
         public string Code { get; } = code;
 
         public uint CreateRequestId { get; } = createRequestId;
+
+        /// <summary>一覧に出すホストの名前。ホストから届くまでは空。</summary>
+        public string HostName { get; set; } = "";
+
+        /// <summary>一覧に出す試合の種類。中身は解釈しない。</summary>
+        public byte Mode { get; set; }
+
+        public bool InMatch { get; set; }
 
         /// <summary>参加順。先頭がホスト。</summary>
         public List<Peer> Peers { get; } = [];

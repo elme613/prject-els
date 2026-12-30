@@ -25,7 +25,7 @@ public partial class BattleRunner
     /// <summary>試合中に抜けた人の知らせ。ロビーに戻ったときに出す。</summary>
     private string? _departureNotice;
 
-    /// <summary>ソロでの見た目。試合の後に着直す。</summary>
+    /// <summary>着せ替え画面で設定した自分の見た目。オンラインでも使い、試合の後に着直す。</summary>
     private ChibiAppearance _soloAppearance = ChibiPresets.Default;
 
     private void AddOnline()
@@ -44,14 +44,14 @@ public partial class BattleRunner
     {
         _lobby = new MultiplayerLobbyHud { Name = "LobbyHud", IsBlocked = () => _options.Visible || _skillWindow.Visible };
         AddChild(_lobby);
-        _lobby.Setup(_net);
+        _lobby.Setup(_net, () => _soloAppearance);
         _lobby.OpenChanged += _ => UpdatePause();
     }
 
     /// <summary>オフラインでウインドウを開いている間だけ止める。オンラインで止めると、全員を待たせるか接続が切れる。</summary>
     private void UpdatePause() => GetTree().Paused = _net.State == NetSessionState.Offline && IsMenuOpen;
 
-    /// <summary>ソロの見た目を変える。試合中は、終わってから反映する。</summary>
+    /// <summary>自分の見た目を変え、ロビーにいれば他のプレイヤーにも伝える。試合中は、終わってから反映する。</summary>
     private void SetAppearance(ChibiAppearance appearance)
     {
         _soloAppearance = appearance;
@@ -59,6 +59,9 @@ public partial class BattleRunner
         {
             Fighter.ApplyAppearance(appearance);
         }
+
+        _lobby.RefreshProfile();
+        SaveOptions();
     }
 
     // --- 接続の移り変わり ---
@@ -126,7 +129,7 @@ public partial class BattleRunner
             var player = message.Players[i];
             var view = GetFighterView(i);
             view.Visible = true;
-            view.ApplyAppearance(ChibiPresets.All[player.PresetIndex].Appearance);
+            view.ApplyAppearance(player.Appearance);
             view.SetWeapon(player.Weapon);
             view.SetNameTag(ViewParts.GetPlayerTitle(i, player.Name), ViewParts.GetPlayerColor(i), row: i);
         }

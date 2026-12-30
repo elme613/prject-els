@@ -23,6 +23,9 @@ public partial class MultiplayerLobbyHud : CanvasLayer
     private const int MaxNameLength = 16;
     private const int MaxPort = 65535;
 
+    /// <summary>部屋リストの表示域の高さ。画面からはみ出さないよう、入りきらない分はスクロールする。</summary>
+    private const float RoomListHeight = 116f;
+
     /// <summary>閉じている間に届いた知らせを、画面の隅に出しておく秒数。</summary>
     private const float ToastSeconds = 6f;
 
@@ -53,16 +56,17 @@ public partial class MultiplayerLobbyHud : CanvasLayer
     private LineEdit _name = null!;
     private Button _relayChoice = null!;
     private Button _directChoice = null!;
-    private LineEdit _relayAddress = null!;
-    private LineEdit _relayPort = null!;
     private LineEdit _joinCode = null!;
+    private Button _refreshRoomsButton = null!;
+    private Label _roomListStatus = null!;
+    private ScrollContainer _roomListScroll = null!;
+    private VBoxContainer _roomList = null!;
     private Control _roomCodeRow = null!;
     private Label _roomCode = null!;
     private Button _copyButton = null!;
     private LineEdit _hostPort = null!;
     private LineEdit _joinAddress = null!;
     private LineEdit _joinPort = null!;
-    private Label _preset = null!;
     private Label _inputDelay = null!;
     private Button _delayDown = null!;
     private Button _delayUp = null!;
@@ -77,7 +81,9 @@ public partial class MultiplayerLobbyHud : CanvasLayer
     private Label _toast = null!;
 
     private WeaponKind _weapon;
-    private int _presetIndex;
+
+    /// <summary>着せ替え画面で設定中の見た目を返す。</summary>
+    private Func<ChibiAppearance> _getAppearance = null!;
 
     /// <summary>オフラインの画面で、中継サーバーを選んでいるか。false なら直接接続。</summary>
     private bool _useRelay = true;
@@ -140,14 +146,17 @@ public partial class MultiplayerLobbyHud : CanvasLayer
         OptionsHud.AddButton(footer, "閉じる (F4)", () => SetOpen(false)).CustomMinimumSize = new Vector2(160f, 36f);
     }
 
-    /// <summary>操作する通信を渡す。<see cref="Node._Ready"/> の後に1度だけ呼ぶ。</summary>
-    public void Setup(NetSessionManager net)
+    /// <summary>操作する通信と、参加時に使う見た目の取得元を渡す。<see cref="Node._Ready"/> の後に1度だけ呼ぶ。</summary>
+    public void Setup(NetSessionManager net, Func<ChibiAppearance> getAppearance)
     {
         _net = net;
+        _getAppearance = getAppearance;
         _shownState = net.State;
         _net.StateChanged += OnStateChanged;
         _net.LobbyChanged += Refresh;
+        _net.RoomListUpdated += RefreshRoomList;
         Refresh();
+        RefreshRoomList();
     }
 
     public void SetOpen(bool open)
@@ -162,6 +171,7 @@ public partial class MultiplayerLobbyHud : CanvasLayer
         {
             _toastRemaining = 0f;
             Refresh();
+            RequestRoomListIfShown();
         }
         else
         {
@@ -235,7 +245,10 @@ public partial class MultiplayerLobbyHud : CanvasLayer
             ShowToast(_net.StatusMessage);
         }
 
+        // 接続中や試合中に変えた見た目とスキル配置は、まだ送れていない。
+        RefreshProfile();
         Refresh();
+        RequestRoomListIfShown();
     }
 
     // --- 操作 ---
@@ -244,22 +257,36 @@ public partial class MultiplayerLobbyHud : CanvasLayer
         _useRelay = useRelay;
         _notice = null;
         Refresh();
+        RequestRoomListIfShown();
+    }
+
+    /// <summary>部屋リストが見えているなら取得する。</summary>
+    private void RequestRoomListIfShown()
+    {
+        if (IsOpen && _useRelay && _net.State == NetSessionState.Offline)
+        {
+            _net.RequestRoomList(NetSessionManager.DefaultRelayAddress, NetSessionManager.DefaultRelayPort);
+        }
+    }
+
+    private void RequestRoomList()
+    {
+        _notice = null;
+        _net.RequestRoomList(NetSessionManager.DefaultRelayAddress, NetSessionManager.DefaultRelayPort);
+        Refresh();
     }
 
     private void HostRelayLobby()
     {
-        if (TryReadPort(_relayPort, out var port))
-        {
-            _net.HostViaRelay(_relayAddress.Text, port, GetPlayerName(), _weapon, _presetIndex);
-        }
+        _notice = null;
+        _net.HostViaRelay(NetSessionManager.DefaultRelayAddress, NetSessionManager.DefaultRelayPort, GetPlayerName(), _weapon, _getAppearance());
     }
 
-    private void JoinRelayLobby()
+    private void JoinRelayLobby(string roomCode)
     {
-        if (TryReadPort(_relayPort, out var port))
-        {
-            _net.JoinViaRelay(_relayAddress.Text, port, _joinCode.Text, GetPlayerName(), _weapon, _presetIndex);
-        }
+        _notice = null;
+        _net.JoinViaRelay(
+            NetSessionManager.DefaultRelayAddress, NetSessionManager.DefaultRelayPort, roomCode, GetPlayerName(), _weapon, _getAppearance());
     }
 
     private void CopyRoomCode()
@@ -284,7 +311,7 @@ public partial class MultiplayerLobbyHud : CanvasLayer
     {
         if (TryReadPort(_hostPort, out var port))
         {
-            _net.Host(port, GetPlayerName(), _weapon, _presetIndex);
+            _net.Host(port, GetPlayerName(), _weapon, _getAppearance());
         }
     }
 
@@ -292,7 +319,7 @@ public partial class MultiplayerLobbyHud : CanvasLayer
     {
         if (TryReadPort(_joinPort, out var port))
         {
-            _net.Join(_joinAddress.Text, port, GetPlayerName(), _weapon, _presetIndex);
+            _net.Join(_joinAddress.Text, port, GetPlayerName(), _weapon, _getAppearance());
         }
     }
 
@@ -304,10 +331,13 @@ public partial class MultiplayerLobbyHud : CanvasLayer
 
     private string GetPlayerName() => _name.Text.Trim() is { Length: > 0 } name ? name : "Player";
 
+    private static bool TryParsePort(string text, out int port) =>
+        int.TryParse(text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out port) && port is > 0 and <= MaxPort;
+
     private bool TryReadPort(LineEdit edit, out int port)
     {
         _notice = null;
-        if (int.TryParse(edit.Text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out port) && port is > 0 and <= MaxPort)
+        if (TryParsePort(edit.Text, out port))
         {
             return true;
         }
@@ -316,15 +346,14 @@ public partial class MultiplayerLobbyHud : CanvasLayer
         return false;
     }
 
-    /// <summary>スキル配置など、ロビーの外で変えた自分の設定をホストへ送り直す。</summary>
-    public void RefreshProfile() => _net.UpdateLocalProfile(_weapon, _presetIndex, _ready);
+    /// <summary>見た目やスキル配置など、ロビーの外で変えた自分の設定をホストへ送り直す。ロビーにいなければ何もしない。</summary>
+    public void RefreshProfile() => _net.UpdateLocalProfile(_weapon, _getAppearance(), _ready);
 
-    private void ChangeProfile(WeaponKind weapon, int presetIndex, bool ready)
+    private void ChangeProfile(WeaponKind weapon, bool ready)
     {
         _weapon = weapon;
-        _presetIndex = Mathf.PosMod(presetIndex, ChibiPresets.All.Length);
         _ready = ready;
-        _net.UpdateLocalProfile(_weapon, _presetIndex, _ready);
+        RefreshProfile();
         Refresh();
     }
 
@@ -349,7 +378,6 @@ public partial class MultiplayerLobbyHud : CanvasLayer
             ShowChoice(_weaponButtons[i], ViewParts.GetWeaponName((WeaponKind)i), i == (int)_weapon, enabled: true);
         }
 
-        _preset.Text = ChibiPresets.All[_presetIndex].Name;
         if (inLobby)
         {
             RefreshLobby();
@@ -360,7 +388,7 @@ public partial class MultiplayerLobbyHud : CanvasLayer
         }
 
         _status.Text = _notice ?? (_net.StatusMessage.Length > 0 ? _net.StatusMessage
-            : _useRelay ? "部屋を作るか、ルームコードを入力して部屋に入ってください"
+            : _useRelay ? "部屋を作るか、部屋リストかルームコードで部屋に入ってください"
             : "ホストを作成するか、IPアドレスを入力して参加してください");
         _status.Modulate = _notice is not null && _noticeIsError ? ErrorColor : HighlightColor;
         _hint.Text = state switch
@@ -370,6 +398,53 @@ public partial class MultiplayerLobbyHud : CanvasLayer
             NetSessionState.InMatch => "[F4] 試合メニュー",
             _ => "[F4] マルチプレイ",
         };
+    }
+
+    private void RefreshRoomList()
+    {
+        foreach (var row in _roomList.GetChildren())
+        {
+            _roomList.RemoveChild(row);
+            row.QueueFree();
+        }
+
+        foreach (var room in _net.Rooms ?? [])
+        {
+            AddRoomRow(room);
+        }
+
+        var hasRooms = _net.Rooms is { Count: > 0 };
+        _roomListScroll.Visible = hasRooms;
+        _roomListStatus.Visible = !hasRooms;
+        _roomListStatus.Text = _net.RoomListError
+            ?? (_net.IsRequestingRoomList ? "部屋リストを取得しています…"
+                : _net.Rooms is not null ? "現在立っている部屋はありません"
+                : "「更新」を押すと、部屋リストを取得します");
+        _roomListStatus.Modulate = _net.RoomListError is not null ? ErrorColor : HintColor;
+        _refreshRoomsButton.Disabled = _net.IsRequestingRoomList;
+        _refreshRoomsButton.Text = _net.IsRequestingRoomList ? "取得中…" : "更新";
+    }
+
+    private void AddRoomRow(RelayRoomInfo room)
+    {
+        var row = new HBoxContainer();
+        row.AddThemeConstantOverride("separation", 8);
+        _roomList.AddChild(row);
+
+        // 名前は他人が決めるので、長くても人数や状況が隠れないよう、名前の側だけを省略する。
+        var name = NetProtocol.SanitizeName(room.HostName);
+        var title = OptionsHud.AddLabel(row, $"[{room.RoomCode}] {(name.Length > 0 ? name : "（名前なし）")}", FontSize);
+        title.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        title.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
+        var mode = room.Mode == (byte)MatchMode.Pvp ? "PvP" : "Co-op";
+        var canJoin = !room.InMatch && room.PlayerCount < room.MaxPlayers;
+        var info = OptionsHud.AddLabel(
+            row, $"| {mode} | {room.PlayerCount}/{room.MaxPlayers} | {(room.InMatch ? "試合中" : "募集中")}", FontSize);
+        info.CustomMinimumSize = new Vector2(190f, 0f);
+        title.Modulate = info.Modulate = canJoin ? Colors.White : HintColor with { A = 0.6f };
+        var join = OptionsHud.AddButton(row, "参加", () => JoinRelayLobby(room.RoomCode));
+        join.CustomMinimumSize = new Vector2(90f, 0f);
+        join.Disabled = !canJoin;
     }
 
     private void RefreshLobby()
@@ -476,15 +551,8 @@ public partial class MultiplayerLobbyHud : CanvasLayer
         var weapons = AddRow(page, "武器");
         foreach (var weapon in Enum.GetValues<WeaponKind>())
         {
-            _weaponButtons[(int)weapon] = AddChoice(weapons, () => ChangeProfile(weapon, _presetIndex, _ready));
+            _weaponButtons[(int)weapon] = AddChoice(weapons, () => ChangeProfile(weapon, _ready));
         }
-
-        var presets = AddRow(page, "見た目");
-        OptionsHud.AddButton(presets, "<", () => ChangeProfile(_weapon, _presetIndex - 1, _ready));
-        _preset = OptionsHud.AddLabel(presets, "", FontSize);
-        _preset.HorizontalAlignment = HorizontalAlignment.Center;
-        _preset.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
-        OptionsHud.AddButton(presets, ">", () => ChangeProfile(_weapon, _presetIndex + 1, _ready));
     }
 
     private void BuildOfflinePage(Control parent)
@@ -504,19 +572,43 @@ public partial class MultiplayerLobbyHud : CanvasLayer
         var page = AddPage(parent, "Relay");
         _relayPage = page;
         page.AddChild(new HSeparator());
-        AddHeading(page, "中継サーバー");
-        (_, _relayAddress) = AddEditRow(page, "サーバーIP", "127.0.0.1", 253);
-        (_, _relayPort) = AddEditRow(page, "ポート", NetSessionManager.DefaultRelayPort.ToString(CultureInfo.InvariantCulture), 5);
+        BuildRoomList(page);
 
         page.AddChild(new HSeparator());
-        AddHeading(page, "部屋を作る / 部屋に入る");
-        var hostButton = OptionsHud.AddButton(page, "部屋を作る", HostRelayLobby);
-        hostButton.CustomMinimumSize = new Vector2(240f, 36f);
-        hostButton.SizeFlagsHorizontal = Control.SizeFlags.ShrinkCenter;
+        var hostRow = new HBoxContainer();
+        page.AddChild(hostRow);
+        AddHeading(hostRow, "部屋を作る / コードで入る", expand: true);
+        OptionsHud.AddButton(hostRow, "部屋を作る", HostRelayLobby).CustomMinimumSize = new Vector2(140f, 32f);
         (var joinRow, _joinCode) = AddEditRow(page, "ルームコード", "", RelayProtocol.RoomCodeLength);
         _joinCode.PlaceholderText = "例: ABCD";
         _joinCode.TextChanged += CapitalizeJoinCode;
-        OptionsHud.AddButton(joinRow, "部屋に入る", JoinRelayLobby).CustomMinimumSize = new Vector2(140f, 32f);
+        OptionsHud.AddButton(joinRow, "部屋に入る", () => JoinRelayLobby(_joinCode.Text)).CustomMinimumSize = new Vector2(140f, 32f);
+    }
+
+    private void BuildRoomList(Control parent)
+    {
+        var header = new HBoxContainer();
+        parent.AddChild(header);
+        AddHeading(header, "部屋リスト", expand: true);
+        _refreshRoomsButton = OptionsHud.AddButton(header, "更新", RequestRoomList);
+        _refreshRoomsButton.CustomMinimumSize = new Vector2(140f, 32f);
+
+        // 取得の前後でウインドウの高さが変わらないよう、常に同じ広さを取る。
+        var area = new VBoxContainer { CustomMinimumSize = new Vector2(0f, RoomListHeight) };
+        parent.AddChild(area);
+        _roomListStatus = OptionsHud.AddLabel(area, "", FontSize);
+        _roomListStatus.HorizontalAlignment = HorizontalAlignment.Center;
+        _roomListStatus.VerticalAlignment = VerticalAlignment.Center;
+        _roomListStatus.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        _roomListStatus.SizeFlagsVertical = Control.SizeFlags.ExpandFill;
+        _roomListScroll = new ScrollContainer
+        {
+            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
+            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
+        };
+        area.AddChild(_roomListScroll);
+        _roomList = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        _roomListScroll.AddChild(_roomList);
     }
 
     private void BuildDirectPage(Control parent)
@@ -574,7 +666,7 @@ public partial class MultiplayerLobbyHud : CanvasLayer
 
         var actions = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
         page.AddChild(actions);
-        _readyButton = OptionsHud.AddButton(actions, "", () => ChangeProfile(_weapon, _presetIndex, !_ready));
+        _readyButton = OptionsHud.AddButton(actions, "", () => ChangeProfile(_weapon, !_ready));
         _startButton = OptionsHud.AddButton(actions, "マッチ開始", () =>
         {
             _notice = null;
@@ -605,7 +697,15 @@ public partial class MultiplayerLobbyHud : CanvasLayer
         return page;
     }
 
-    private static void AddHeading(Control parent, string text) => OptionsHud.AddLabel(parent, text, 17).Modulate = HeadingColor;
+    private static void AddHeading(Control parent, string text, bool expand = false)
+    {
+        var label = OptionsHud.AddLabel(parent, text, 17);
+        label.Modulate = HeadingColor;
+        if (expand)
+        {
+            label.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        }
+    }
 
     private static HBoxContainer AddRow(Control parent, string title)
     {
@@ -619,10 +719,15 @@ public partial class MultiplayerLobbyHud : CanvasLayer
     private static (HBoxContainer Row, LineEdit Edit) AddEditRow(Control parent, string title, string text, int maxLength)
     {
         var row = AddRow(parent, title);
+        return (row, AddEdit(row, text, maxLength));
+    }
+
+    private static LineEdit AddEdit(Control row, string text, int maxLength)
+    {
         var edit = new LineEdit { Text = text, MaxLength = maxLength, SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
         edit.AddThemeFontSizeOverride("font_size", FontSize);
         row.AddChild(edit);
-        return (row, edit);
+        return edit;
     }
 
     private static Button AddChoice(Control parent, Action pressed)
@@ -638,11 +743,10 @@ public partial class MultiplayerLobbyHud : CanvasLayer
     /// <summary>参加プレイヤーの一覧の1行。</summary>
     private sealed class SlotRow
     {
-        public const int ColumnCount = 5;
+        public const int ColumnCount = 4;
 
         private readonly Label _title;
         private readonly Label _weapon;
-        private readonly Label _preset;
         private readonly Label _ready;
         private readonly Label _marker;
 
@@ -652,8 +756,6 @@ public partial class MultiplayerLobbyHud : CanvasLayer
             _title.CustomMinimumSize = new Vector2(250f, 0f);
             _weapon = OptionsHud.AddLabel(grid, "", FontSize);
             _weapon.CustomMinimumSize = new Vector2(44f, 0f);
-            _preset = OptionsHud.AddLabel(grid, "", FontSize);
-            _preset.CustomMinimumSize = new Vector2(130f, 0f);
             _ready = OptionsHud.AddLabel(grid, "", FontSize);
             _ready.CustomMinimumSize = new Vector2(72f, 0f);
             _marker = OptionsHud.AddLabel(grid, "", FontSize);
@@ -666,7 +768,6 @@ public partial class MultiplayerLobbyHud : CanvasLayer
             _title.Text = slot.Occupied ? ViewParts.GetPlayerTitle(index, slot.Name) : $"P{index + 1} （空き）";
             _title.Modulate = slot.Occupied ? ViewParts.GetPlayerColor(index) : HintColor with { A = 0.5f };
             _weapon.Text = slot.Occupied ? ViewParts.GetWeaponName(slot.Weapon) : "";
-            _preset.Text = slot.Occupied ? ChibiPresets.All[slot.PresetIndex].Name : "";
             var isHost = index == 0;
             _ready.Text = !slot.Occupied ? "" : isHost ? "ホスト" : slot.Ready ? "準備完了" : "準備中";
             _ready.Modulate = isHost || slot.Ready ? ReadyColor : HintColor;

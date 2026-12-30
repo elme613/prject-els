@@ -348,7 +348,8 @@ public sealed partial class MoveTable
             TotalTicks = 30,
             IsAirMove = true,
             CancelOnLanding = true,
-            AirOverrideVelS = 5.4f,
+            LandingShockwave = true,
+            AirOverrideVelS = 7f,
             AirOverrideVelY = 7f,
             Hitbox = new HitboxDef
             {
@@ -389,11 +390,12 @@ public sealed partial class MoveTable
             IsAirMove = true,
             CancelOnLanding = true,
 
-            // 一瞬浮いて構えてから、真下へ垂直に突き下ろす。
-            AirOverrideVelS = 3f,
+            // 一瞬浮いて構えてから、前へ勢いを付けて斜めに突き下ろす。
+            LandingShockwave = true,
+            AirOverrideVelS = 4.5f,
             AirOverrideVelY = 3f,
             DiveStartTick = 8,
-            DiveVelS = 0f,
+            DiveVelS = 4.5f,
             DiveVelY = -18.5f,
             Hitbox = new HitboxDef
             {
@@ -413,10 +415,11 @@ public sealed partial class MoveTable
             CancelOnLanding = true,
 
             // 一瞬だけ浮いて回り始め、前へ進みながら斜めに急降下する。判定は体の周りをぐるりと覆う。
-            AirOverrideVelS = 5.5f,
+            LandingShockwave = true,
+            AirOverrideVelS = 7f,
             AirOverrideVelY = 2f,
             DiveStartTick = 5,
-            DiveVelS = 7f,
+            DiveVelS = 9.5f,
             DiveVelY = -22f,
 
             // 着地を待つ間は最後のティックで止まるので、出した瞬間から着地まで途切れない。
@@ -428,6 +431,40 @@ public sealed partial class MoveTable
                 OffsetS = 0.35f, OffsetY = 0.7f, Width = 2.5f, Height = 2.4f,
                 Damage = 26, MpGain = 7f, KnockdownValue = 24f,
                 HitstunTicks = 34, HitstopTicks = 6, KnockbackS = 4.5f, LaunchY = 6f,
+            },
+        },
+
+        // ダッシュ空中連携の締めで着地した瞬間に出る衝撃波。回転斬りくらいの範囲を両側へ広げる。
+        new MoveDef
+        {
+            Id = MoveId.DashJumpLandingShockwave,
+            Name = "ダッシュ空中着地衝撃波",
+            TotalTicks = 26,
+            Hitbox = new HitboxDef
+            {
+                StartTick = 2, EndTick = 14,
+                OffsetS = 0f, OffsetY = 0.7f, Width = 3f, Height = 2.4f,
+                Damage = 18, MpGain = 5f, KnockdownValue = 24f,
+                HitstunTicks = 32, HitstopTicks = 6, KnockbackS = 5f, LaunchY = 7f,
+                KnockbackAwayFromAttacker = true,
+            },
+        },
+
+        new MoveDef
+        {
+            Id = MoveId.WakeupAttack,
+            Name = "攻撃起き上がり",
+            TotalTicks = 50,
+
+            // その場で無敵のまま起き上がり（〜18f）、ダッシュ強攻撃のような切り上げで全方位を攻撃する。
+            InvincibleTicks = 32,
+            Hitbox = new HitboxDef
+            {
+                StartTick = 19, EndTick = 31,
+                OffsetS = 0f, OffsetY = 1.1f, Width = 4.6f, Height = 3.4f,
+                Damage = 30, MpGain = 6f, KnockdownValue = 26f,
+                HitstunTicks = 38, HitstopTicks = 8, TargetHitstopTicks = 14, KnockbackS = 5f, LaunchY = 12f,
+                KnockbackAwayFromAttacker = true,
             },
         },
 
@@ -533,6 +570,90 @@ public sealed partial class MoveTable
                 OffsetS = 1.3f, OffsetY = 1.6f, Width = 4.6f, Height = 3.4f,
                 Damage = 105, KnockdownValue = 30f,
                 HitstunTicks = 40, HitstopTicks = 9, TargetHitstopTicks = 36, KnockbackS = 5f, LaunchY = 12.5f,
+            },
+        },
+
+        // --- 大剣の追加スキル（エルソードのエルス参考） ---
+        new MoveDef
+        {
+            Id = MoveId.SkillMegaSlash,
+            Name = "メガスラッシュ",
+            TotalTicks = 52,
+            IsSkill = true,
+            InvincibleTicks = 52,
+            SkillFreezeTicks = 20,
+
+            // 暗転中に大きく振りかぶり、明けてから横一文字に振り抜く。
+            StepSpeed = 3f,
+            StepStartTick = 20,
+            StepEndTick = 30,
+            Hitbox = new HitboxDef
+            {
+                StartTick = 27, EndTick = 36,
+                OffsetS = 1.6f, OffsetY = 1.1f, Width = 4.6f, Height = 2.6f,
+                Damage = 85, KnockdownValue = 28f,
+                HitstunTicks = 42, HitstopTicks = 8, TargetHitstopTicks = 28, KnockbackS = 8f, LaunchY = 6f,
+            },
+        },
+        new MoveDef
+        {
+            Id = MoveId.SkillTripleGeyser,
+            Name = "トリプルゲイザー",
+            TotalTicks = 56,
+            IsSkill = true,
+            InvincibleTicks = 56,
+            SkillFreezeTicks = 20,
+
+            // 地面に剣を突き立て、前方へ衝撃波を3つ走らせる。
+            Hitbox = new HitboxDef
+            {
+                StartTick = 26, EndTick = 34,
+                Damage = 30, KnockdownValue = 14f,
+                HitstunTicks = 34, HitstopTicks = 5, TargetHitstopTicks = 10, KnockbackS = 3f, LaunchY = 8f,
+            },
+            Projectile = new ProjectileSpawnDef
+            {
+                Kind = ProjectileKind.GeyserWave, SpawnTick = 26, Count = 3, IntervalTicks = 10, LifeTicks = 55,
+                OffsetS = 1.2f, OffsetY = 0.55f, VelS = 9.5f, HalfWidth = 0.75f, HalfHeight = 0.95f,
+                Piercing = true,
+            },
+        },
+        new MoveDef
+        {
+            Id = MoveId.SkillCounter,
+            Name = "カウンター",
+            TotalTicks = 90,
+            IsSkill = true,
+
+            // 発生7fから30fがカウンター判定。成立すると37f目へ移り、0.5秒後（67f目）に切り上げが出る。
+            // 何も受けなければ56fで終わり、判定は出ない。暗転のない通常スキル。
+            Hitbox = new HitboxDef
+            {
+                StartTick = 67, EndTick = 79,
+                OffsetS = 1.1f, OffsetY = 1f, Width = 2.6f, Height = 2.8f,
+                Damage = 55, KnockdownValue = 20f,
+                HitstunTicks = 36, HitstopTicks = 6, TargetHitstopTicks = 16, KnockbackS = 3f, LaunchY = 11f,
+            },
+        },
+        new MoveDef
+        {
+            Id = MoveId.SkillArmageddonBlade,
+            Name = "アーマゲドンブレード",
+            TotalTicks = 96,
+            IsSkill = true,
+            InvincibleTicks = 96,
+            SkillFreezeTicks = 32,
+
+            // 巨大な剣を呼び出して叩き落とす。
+            StepSpeed = 2.5f,
+            StepStartTick = 32,
+            StepEndTick = 44,
+            Hitbox = new HitboxDef
+            {
+                StartTick = 46, EndTick = 58,
+                OffsetS = 1.8f, OffsetY = 1.5f, Width = 6f, Height = 4f,
+                Damage = 170, KnockdownValue = 45f,
+                HitstunTicks = 44, HitstopTicks = 10, TargetHitstopTicks = 38, KnockbackS = 7f, LaunchY = 14f,
             },
         },
 

@@ -574,26 +574,27 @@ public class CombatSimTests
     }
 
     [Fact]
-    public void DashJumpX2_DivesStraightDown_UntilLanding_WithFastFallLanding()
+    public void DashJumpX2_DivesForwardDown_UntilLanding_WithShockwave()
     {
         var a = new Arena().StartDash().Hold(Right | Jump).Hold(Right, 15).Hold(Right | AttackX).Hold(None, 3).Hold(AttackX);
         a.UntilMove(MoveId.DashJumpX2);
         var move = Moves[MoveId.DashJumpX2];
         Assert.True(a.Player.VelY > 0f);
 
-        // 逆方向を入れていても、前へ流れず真下へ落ちる。
+        // 逆方向を入れていても、前へ勢いを付けて斜めに落ちる。
         a.Until(x => x.Player.MoveTick == move.DiveStartTick - 1, Left);
         var s = a.Player.S;
         a.Hold(Left);
         while (!a.Player.Grounded)
         {
-            Assert.Equal((s, 0f, move.DiveVelY, 1), (a.Player.S, a.Player.VelS, a.Player.VelY, a.Player.Facing));
+            Assert.Equal((move.DiveVelS, move.DiveVelY, 1), (a.Player.VelS, a.Player.VelY, a.Player.Facing));
             Assert.True(CombatBox.TryGetHitbox(a.Player, Spec, out _));
             a.Hold(Left);
         }
 
+        Assert.True(a.Player.S > s);
         Assert.True((a.Events[0] & FighterEvents.FastFallLanded) != 0);
-        Assert.Equal((MoveId.None, Loco.Landing), (a.Player.ActiveMove, a.Player.Locomotion));
+        Assert.Equal((MoveId.DashJumpLandingShockwave, Loco.Attack), (a.Player.ActiveMove, a.Player.Locomotion));
     }
 
     [Theory]
@@ -642,7 +643,9 @@ public class CombatSimTests
         Assert.True(ticks > move.Hitbox.StartTick);
         Assert.True(a.Player.S > s + 1f, $"{s} -> {a.Player.S}");
         Assert.True((a.Events[0] & FighterEvents.FastFallLanded) != 0);
-        Assert.Equal((MoveId.None, Loco.Landing, false), (a.Player.ActiveMove, a.Player.Locomotion, a.Player.IsSuperArmor));
+        Assert.Equal(
+            (MoveId.DashJumpLandingShockwave, Loco.Attack, false),
+            (a.Player.ActiveMove, a.Player.Locomotion, a.Player.IsSuperArmor));
     }
 
     [Fact]
@@ -1247,7 +1250,9 @@ public class CombatSimTests
     // ---- 足場の端 ----
 
     public static TheoryData<MoveId> GroundMoves() =>
-        [.. GreatswordAndEnemyMoves.Where(id => Moves[id] is { IsAirMove: false, IsSkill: false })];
+        // 着地衝撃波と攻撃起き上がりは入力で直接出す技ではないので除く。
+        [.. GreatswordAndEnemyMoves.Where(id => id is not (MoveId.DashJumpLandingShockwave or MoveId.WakeupAttack)
+            && Moves[id] is { IsAirMove: false, IsSkill: false })];
 
     [Theory]
     [MemberData(nameof(GroundMoves))]
@@ -1627,8 +1632,8 @@ public class CombatSimTests
             | FighterEvents.Launched | FighterEvents.KnockedDown | FighterEvents.WakeupStarted;
         Assert.Equal(combat, seen & combat);
 
-        // スキルと敵専用技は、この入力列では出ない（Phase3CombatTests で検証する）。
-        Assert.Equal(Enum.GetValues<MoveId>().Count(id => id < MoveId.SkillRush), seenMoves.Count);
+        // スキルと敵専用技は、この入力列では出ない（Phase3CombatTests で検証する）。攻撃起き上がりも出ない。
+        Assert.Equal(Enum.GetValues<MoveId>().Count(id => id < MoveId.SkillRush && id != MoveId.WakeupAttack), seenMoves.Count);
     }
 
     [Fact]

@@ -170,6 +170,7 @@ internal readonly record struct BodyPose
         FighterLocomotionState.Launch => Launch,
         FighterLocomotionState.Down => Down,
         FighterLocomotionState.Wakeup => Wakeup,
+        FighterLocomotionState.Roll => Tuck,
         _ => Idle,
     };
 

@@ -41,6 +41,7 @@ public partial class Projectiles3D : Node3D
         ProjectileKind.BigFireball => new Color("ff6a2a"),
         ProjectileKind.MagicMissile => new Color("c49bff"),
         ProjectileKind.MeteorOrb => new Color("ff5a24"),
+        ProjectileKind.GeyserWave => new Color("ff8a2a"),
         _ => new Color("c070ff"),
     };
 

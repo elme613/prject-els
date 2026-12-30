@@ -356,6 +356,148 @@ public class RelayServerCoreTests
         Assert.Equal(new RelayServerOptions().MaxNoticeSends - 1, resent);
     }
 
+    private RelayRoomInfo[] ListRooms(IPEndPoint from, uint requestId = 11)
+    {
+        var packet = Assert.Single(Send(from, RelayProtocol.WriteListRooms(requestId)));
+        Assert.Equal(from, packet.To);
+        Assert.InRange(packet.Data.Length, 1, RelayProtocol.MaxRoomListSize);
+        Assert.True(RelayProtocol.TryReadRoomList(packet.Data, out var actualId, out var rooms));
+        Assert.Equal(requestId, actualId);
+        return rooms;
+    }
+
+    [Fact]
+    public void ListRooms_IsEmptyForOutsiderWithoutRooms()
+    {
+        Assert.Empty(ListRooms(Outsider));
+        Assert.Equal(0, _core.PeerCount);
+    }
+
+    [Fact]
+    public void ListRooms_ReturnsEveryRoomToOutsider()
+    {
+        var code = CreateRoom();
+        Join(ClientA, code);
+        Assert.Empty(Send(Host, RelayProtocol.WriteUpdateRoomInfo("ホスト", 1, inMatch: false)));
+        var reply = Assert.Single(Send(ClientB, RelayProtocol.WriteCreateRoom(1)));
+        Assert.True(RelayProtocol.TryReadRoomReply(reply.Data, out _, out var otherCode, out _));
+
+        var rooms = ListRooms(Outsider);
+
+        Assert.Equal(2, rooms.Length);
+        Assert.Contains(new RelayRoomInfo(code, "ホスト", 1, 2, 4, false), rooms);
+        Assert.Contains(new RelayRoomInfo(otherCode, "", 0, 1, 4, false), rooms);
+        Assert.Equal(3, _core.PeerCount);
+    }
+
+    [Fact]
+    public void ListRooms_ReflectsLeavingPeersAndHost()
+    {
+        var code = CreateRoom();
+        Join(ClientA, code);
+        Leave(ClientA);
+        Assert.Equal(1, Assert.Single(ListRooms(Outsider)).PlayerCount);
+
+        Leave(Host);
+        Assert.Empty(ListRooms(Outsider));
+    }
+
+    [Fact]
+    public void ListRooms_DropsRoomOfTimedOutHost()
+    {
+        CreateRoom();
+        Advance(10);
+
+        Assert.Empty(ListRooms(Outsider));
+    }
+
+    [Fact]
+    public void ListRooms_PutsJoinableRoomsFirstAndFitsInOnePacket()
+    {
+        // 上限いっぱいの名前では、件数より先に大きさの上限に達する
+        var name = new string('あ', RelayProtocol.MaxHostNameBytes / 3);
+        for (var i = 1; i <= 40; i++)
+        {
+            Send(EndPoint(i), RelayProtocol.WriteCreateRoom(1));
+            Send(EndPoint(i), RelayProtocol.WriteUpdateRoomInfo(name, 0, inMatch: i <= 30));
+        }
+
+        var rooms = ListRooms(EndPoint(100));
+
+        Assert.InRange(rooms.Length, 20, RelayProtocol.MaxListedRooms);
+        Assert.All(rooms, room => Assert.Equal(name, room.HostName));
+        Assert.All(rooms[..10], room => Assert.False(room.InMatch));
+        Assert.All(rooms[10..], room => Assert.True(room.InMatch));
+    }
+
+    [Fact]
+    public void ListRooms_IsLimitedToMaxCount()
+    {
+        for (var i = 1; i <= RelayProtocol.MaxListedRooms + 1; i++)
+        {
+            Send(EndPoint(i), RelayProtocol.WriteCreateRoom(1));
+        }
+
+        Assert.Equal(RelayProtocol.MaxListedRooms, ListRooms(EndPoint(100)).Length);
+    }
+
+    [Fact]
+    public void UpdateRoomInfo_OverwritesPreviousInfo()
+    {
+        var code = CreateRoom();
+        Send(Host, RelayProtocol.WriteUpdateRoomInfo("A", 0, inMatch: false));
+        Send(Host, RelayProtocol.WriteUpdateRoomInfo("B", 1, inMatch: true));
+
+        Assert.Equal(new RelayRoomInfo(code, "B", 1, 1, 4, true), Assert.Single(ListRooms(Outsider)));
+    }
+
+    [Fact]
+    public void UpdateRoomInfo_IsIgnoredUnlessSentByHost()
+    {
+        var code = CreateRoom();
+        Join(ClientA, code);
+
+        Assert.Empty(Send(ClientA, RelayProtocol.WriteUpdateRoomInfo("X", 1, inMatch: true)));
+        Assert.Empty(Send(Outsider, RelayProtocol.WriteUpdateRoomInfo("X", 1, inMatch: true)));
+
+        Assert.Equal(new RelayRoomInfo(code, "", 0, 2, 4, false), Assert.Single(ListRooms(Outsider)));
+    }
+
+    [Fact]
+    public void UpdateRoomInfo_TruncatesLongNameAtCharacterBoundary()
+    {
+        CreateRoom();
+        Send(Host, RelayProtocol.WriteUpdateRoomInfo("a" + new string('あ', 30), 0, inMatch: false));
+
+        Assert.Equal("a" + new string('あ', 15), Assert.Single(ListRooms(Outsider)).HostName);
+    }
+
+    [Fact]
+    public void UpdateRoomInfo_IgnoresInvalidUtf8AndWrongLength()
+    {
+        CreateRoom();
+        var valid = RelayProtocol.WriteUpdateRoomInfo("ab", 1, inMatch: true);
+        byte[] invalidUtf8 = [.. valid];
+        invalidUtf8[^1] = 0xFF;
+
+        Assert.All([invalidUtf8, valid[..^1], [.. valid, 0], valid[..5]], packet => Assert.Empty(Send(Host, packet)));
+
+        Assert.Equal("", Assert.Single(ListRooms(Outsider)).HostName);
+    }
+
+    [Fact]
+    public void TryReadRoomList_RejectsMalformedPackets()
+    {
+        var valid = RelayProtocol.WriteRoomList(1, [new("ABCD", "host", 0, 1, 4, false)]);
+
+        for (var length = 0; length < valid.Length; length++)
+        {
+            Assert.False(RelayProtocol.TryReadRoomList(valid.AsSpan(0, length), out _, out _));
+        }
+
+        Assert.False(RelayProtocol.TryReadRoomList([.. valid, 0], out _, out _));
+    }
+
     [Fact]
     public void MalformedPacketsAreIgnored()
     {
@@ -365,6 +507,7 @@ public class RelayServerCoreTests
             [], [(byte)'E'], [(byte)'E', (byte)'R'], [(byte)'X', (byte)'R', 4], [(byte)'E', (byte)'R', 255],
             RelayProtocol.WriteCreateRoom(1)[..^1],
             RelayProtocol.WriteJoinRoom(1, "ABCD")[..^1],
+            RelayProtocol.WriteListRooms(1)[..^1],
             RelayProtocol.WriteRelayData(0, 0, [])[..^1],
             RelayProtocol.WriteRelayAck(0, 1)[..^1],
             [.. RelayProtocol.WriteRelayData(0, 0, new byte[RelayProtocol.MaxPayloadSize]), 0],

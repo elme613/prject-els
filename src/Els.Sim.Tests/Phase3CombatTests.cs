@@ -1013,8 +1013,14 @@ public class Phase3CombatTests
         const FighterEvents expected = FighterEvents.SkillActivated | FighterEvents.SuperArmorAbsorbed | FighterEvents.HitReceived
             | FighterEvents.Defeated | FighterEvents.Respawned;
         Assert.Equal(expected, seen & expected);
+        // 追加スキルは初期配置に入っていないので除く。
         for (var id = MoveId.SkillRush; id <= MoveId.EnemyHeavySa; id++)
         {
+            if (id is >= MoveId.SkillMegaSlash and <= MoveId.SkillArmageddonBlade)
+            {
+                continue;
+            }
+
             Assert.Contains(id, seenMoves);
         }
     }

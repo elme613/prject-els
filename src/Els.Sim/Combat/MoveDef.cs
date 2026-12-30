@@ -50,6 +50,9 @@ public sealed record MoveDef
     /// <summary>着地の衝撃へ移るティック。空中ではその直前で止まって落ち続け、着地した瞬間にこのティックへ飛ぶ。0 なら通常の進行。</summary>
     public int LandingImpactTick { get; init; }
 
+    /// <summary>着地した瞬間に、衝撃波（<see cref="MoveId.DashJumpLandingShockwave"/>）を出すか。</summary>
+    public bool LandingShockwave { get; init; }
+
     /// <summary>踏み込みの速度と区間。</summary>
     public float StepSpeed { get; init; }
     public int StepStartTick { get; init; }

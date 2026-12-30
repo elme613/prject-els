@@ -311,8 +311,13 @@ public class WeaponAndProjectileTests
         Assert.Equal([Of(weapon, "DashJumpX1"), Of(weapon, "DashJumpX2"), Of(weapon, "DashJumpX3")], b.Started);
         Assert.True(Moves[Of(weapon, "DashJumpX3")].Hitbox.ForceKnockdown);
         b.Until(x => x.Player.Grounded && !x.Live.Any());
-        Assert.Equal(3, b.Player.ComboCount);
-        Assert.True(b.Enemy.WillKnockdown || b.Enemy.Locomotion is Loco.Down or Loco.Wakeup);
+
+        // 杖は45度で撃ち下ろすので、この距離では締めの大火球が手前に落ちる。
+        Assert.Equal(weapon == WeaponKind.Staff ? 2 : 3, b.Player.ComboCount);
+        if (weapon != WeaponKind.Staff)
+        {
+            Assert.True(b.Enemy.WillKnockdown || b.Enemy.Locomotion is Loco.Down or Loco.Wakeup);
+        }
     }
 
     [Theory]
@@ -508,7 +513,7 @@ public class WeaponAndProjectileTests
         {
             0 when weapon == WeaponKind.Staff => (35f, 42, 0),
             0 => (35f, 240, 0),
-            1 when weapon == WeaponKind.Staff => (100f, 1800, 18),
+            1 when weapon == WeaponKind.Staff => (75f, 480, 18),
             1 => (100f, 420, 18),
             2 => (120f, 480, 20),
             _ => (200f, 720, 26),
@@ -818,11 +823,19 @@ public class WeaponAndProjectileTests
 
     [Theory]
     [MemberData(nameof(RangedWeapons))]
-    public void UltimateSkill_PiercesWholeLine_OnceEach_AndKnocksDown(WeaponKind weapon)
+    public void UltimateSkill_PiercesWholeLine_AndKnocksDownOrMultiHits(WeaponKind weapon)
     {
         var b = new Battle(weapon, 1.5f, 4f, 7f).Hold(Skill4);
         b.Until(x => x.Player.ActiveMove == MoveId.None && !x.Live.Any());
         var damage = Moves[b.Started.Single()].Hitbox.Damage;
+        if (weapon == WeaponKind.Staff)
+        {
+            // ギガフレアは多段ヒットで、吹き飛ばさずに削る。
+            Assert.True(b.Player.ComboCount > 3, $"combo {b.Player.ComboCount}");
+            Assert.All(b.Fighters.Skip(1), e => Assert.True(e.Hp < 5000 - damage));
+            return;
+        }
+
         Assert.Equal(3, b.Player.ComboCount);
         Assert.All(b.Fighters.Skip(1), e => Assert.Equal(5000 - damage, e.Hp));
         Assert.All(b.Fighters.Skip(1), e => Assert.True(e.WillKnockdown || e.Locomotion is Loco.Down or Loco.Wakeup));
@@ -1151,8 +1164,9 @@ public class WeaponAndProjectileTests
         }
 
         b.AssertSame(a.Save());
-        // MagicMissile は今どの技も使っていない。
-        Assert.Empty(Enum.GetValues<ProjectileKind>().Except(kinds).Except([ProjectileKind.MagicMissile]));
+        // MagicMissile は今どの技も使っていない。GeyserWave は初期配置にない追加スキルの弾。
+        Assert.Empty(Enum.GetValues<ProjectileKind>().Except(kinds)
+            .Except([ProjectileKind.MagicMissile, ProjectileKind.GeyserWave]));
 
         // 技ごとの動作は個別のテストで見ているので、ここでは大半の技が混ざっていればよい。
         Assert.True(moves.Count(id => id >= MoveId.BowZ1) >= 30, $"出た技: {moves.Count}");

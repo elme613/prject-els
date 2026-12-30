@@ -22,4 +22,7 @@ public enum FighterLocomotionState : byte
     Launch,
     Down,
     Wakeup,
+
+    /// <summary>ダウンから方向入力で転がって起き上がる。無敵で、入力方向へ移動する。</summary>
+    Roll,
 }

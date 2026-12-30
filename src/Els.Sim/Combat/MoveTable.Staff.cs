@@ -269,7 +269,7 @@ public sealed partial class MoveTable
             Projectile = new ProjectileSpawnDef
             {
                 Kind = ProjectileKind.Fireball, SpawnTick = 9, LifeTicks = 40,
-                OffsetS = 0.7f, OffsetY = 0.45f, VelS = 15f, VelY = -6f, HalfWidth = 0.4f, HalfHeight = 0.4f,
+                OffsetS = 0.7f, OffsetY = 0.45f, VelS = 15f, VelY = -15f, HalfWidth = 0.4f, HalfHeight = 0.4f,
             },
         },
         new MoveDef
@@ -288,7 +288,7 @@ public sealed partial class MoveTable
             Projectile = new ProjectileSpawnDef
             {
                 Kind = ProjectileKind.Fireball, SpawnTick = 9, LifeTicks = 40,
-                OffsetS = 0.7f, OffsetY = 0.45f, VelS = 15f, VelY = -4.5f, HalfWidth = 0.4f, HalfHeight = 0.4f,
+                OffsetS = 0.7f, OffsetY = 0.45f, VelS = 15f, VelY = -15f, HalfWidth = 0.4f, HalfHeight = 0.4f,
             },
         },
 
@@ -308,7 +308,7 @@ public sealed partial class MoveTable
             Projectile = new ProjectileSpawnDef
             {
                 Kind = ProjectileKind.BigFireball, SpawnTick = 11, LifeTicks = 40,
-                OffsetS = 0.8f, OffsetY = 0.5f, VelS = 15f, VelY = -4f, HalfWidth = 0.6f, HalfHeight = 0.6f,
+                OffsetS = 0.8f, OffsetY = 0.5f, VelS = 15f, VelY = -15f, HalfWidth = 0.6f, HalfHeight = 0.6f,
                 BlastHalfWidth = 1.5f, BlastHalfHeight = 1.3f,
             },
         },
@@ -352,18 +352,19 @@ public sealed partial class MoveTable
         {
             Id = MoveId.StaffSkillGigaFlare, Name = "ギガフレア", TotalTicks = 78,
             IsSkill = true, InvincibleTicks = 78, SkillFreezeTicks = 26,
+
+            // 大きな炎の球がゆっくり進みながら多段ヒットする。吹き飛ばさず、球の中に留めて削る。
             Hitbox = new HitboxDef
             {
                 StartTick = 34, EndTick = 42,
-                Damage = 162, KnockdownValue = 60f,
-                HitstunTicks = 44, HitstopTicks = 9, TargetHitstopTicks = 32, KnockbackS = 11f, LaunchY = 12f,
-                ForceKnockdown = true,
+                Damage = 55, KnockdownValue = 15f,
+                HitstunTicks = 20, HitstopTicks = 9, TargetHitstopTicks = 6, KnockbackS = 2.5f, LaunchY = 3f,
             },
             Projectile = new ProjectileSpawnDef
             {
                 Kind = ProjectileKind.GigaFlare, SpawnTick = 34, LifeTicks = 85,
                 OffsetS = 1.7f, OffsetY = 1.6f, VelS = 11f, HalfWidth = 1.6f, HalfHeight = 1.55f,
-                Piercing = true,
+                Piercing = true, MultiHitIntervalTicks = 8,
             },
         },
     ];

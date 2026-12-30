@@ -30,8 +30,9 @@ public partial class SkillWindowHud : CanvasLayer
     private readonly Button[] _weaponButtons = new Button[Enum.GetValues<WeaponKind>().Length];
     private readonly SkillIconView[] _slotIcons = new SkillIconView[SkillTable.SlotCount];
     private readonly Label[] _slotLabels = new Label[SkillTable.SlotCount];
-    private readonly SkillIconView[] _skillIcons = new SkillIconView[SkillTable.SlotCount];
-    private readonly Label[] _skillLabels = new Label[SkillTable.SlotCount];
+    private readonly SkillIconView[] _skillIcons = new SkillIconView[SkillTable.MaxPoolCount];
+    private readonly Label[] _skillLabels = new Label[SkillTable.MaxPoolCount];
+    private readonly VBoxContainer[] _skillColumns = new VBoxContainer[SkillTable.MaxPoolCount];
 
     private SkillLoadouts _loadouts = null!;
     private KeyBindings _bindings = null!;
@@ -104,23 +105,28 @@ public partial class SkillWindowHud : CanvasLayer
             _slotLabels[slot] = AddCaption(column);
         }
 
-        OptionsHud.AddLabel(rows, "セットするスキル", 17).Modulate = HeadingColor;
-        var skills = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
-        skills.AddThemeConstantOverride("separation", 12);
-        rows.AddChild(skills);
-        for (var skillIndex = 0; skillIndex < SkillTable.SlotCount; skillIndex++)
+        OptionsHud.AddLabel(rows, "セットするスキル（黄色枠＝暗転スキル、オレンジ枠＝通常スキル）", 17).Modulate = HeadingColor;
+        for (var row = 0; row < SkillTable.MaxPoolCount / SkillTable.SlotCount; row++)
         {
-            var captured = skillIndex;
-            var column = new VBoxContainer();
-            column.AddThemeConstantOverride("separation", 3);
-            skills.AddChild(column);
-            var icon = new SkillIconView { Name = $"Skill{skillIndex + 1}", CustomMinimumSize = new Vector2(IconSize, IconSize) };
-            icon.Clicked += () =>
-                _loadouts.Set(_weapon, _loadouts.Get(_weapon).WithSlot(_selectedSlot, captured));
-            icon.Dropped += data => DropOnSkill(captured, data);
-            column.AddChild(icon);
-            _skillIcons[skillIndex] = icon;
-            _skillLabels[skillIndex] = AddCaption(column);
+            var skills = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
+            skills.AddThemeConstantOverride("separation", 12);
+            rows.AddChild(skills);
+            for (var columnIndex = 0; columnIndex < SkillTable.SlotCount; columnIndex++)
+            {
+                var skillIndex = (row * SkillTable.SlotCount) + columnIndex;
+                var captured = skillIndex;
+                var column = new VBoxContainer();
+                column.AddThemeConstantOverride("separation", 3);
+                skills.AddChild(column);
+                var icon = new SkillIconView { Name = $"Skill{skillIndex + 1}", CustomMinimumSize = new Vector2(IconSize, IconSize) };
+                icon.Clicked += () =>
+                    _loadouts.Set(_weapon, _loadouts.Get(_weapon).WithSlot(_selectedSlot, captured));
+                icon.Dropped += data => DropOnSkill(captured, data);
+                column.AddChild(icon);
+                _skillIcons[skillIndex] = icon;
+                _skillLabels[skillIndex] = AddCaption(column);
+                _skillColumns[skillIndex] = column;
+            }
         }
 
         rows.AddChild(new HSeparator());
@@ -171,11 +177,11 @@ public partial class SkillWindowHud : CanvasLayer
         var table = SkillTable.ForWeapon(_weapon);
         for (var slot = 0; slot < SkillTable.SlotCount; slot++)
         {
-            var skill = table[loadout[slot]]!;
+            var skill = table.Pool[loadout[slot]];
             var icon = _slotIcons[slot];
             icon.Icon = SkillIcons.GetIcon(skill.MoveId);
             icon.FallbackText = MoveTable.Default[skill.MoveId].Name;
-            icon.Accent = SwingPose.Get(skill.MoveId).Color;
+            icon.Accent = SkillIcons.FrameColor(skill);
             icon.Selected = slot == _selectedSlot;
             icon.TooltipText = SkillIcons.Tooltip(skill);
             icon.DragData = new Dictionary { ["kind"] = "slot", ["index"] = slot };
@@ -183,18 +189,28 @@ public partial class SkillWindowHud : CanvasLayer
             _slotLabels[slot].Modulate = slot == _selectedSlot ? HighlightColor : Colors.White;
         }
 
-        for (var skillIndex = 0; skillIndex < SkillTable.SlotCount; skillIndex++)
+        for (var skillIndex = 0; skillIndex < SkillTable.MaxPoolCount; skillIndex++)
         {
-            var skill = table[skillIndex]!;
+            var exists = skillIndex < table.Pool.Count;
+            _skillColumns[skillIndex].Visible = exists;
+            if (!exists)
+            {
+                continue;
+            }
+
+            var skill = table.Pool[skillIndex];
             var icon = _skillIcons[skillIndex];
             icon.Icon = SkillIcons.GetIcon(skill.MoveId);
             icon.FallbackText = MoveTable.Default[skill.MoveId].Name;
-            icon.Accent = SwingPose.Get(skill.MoveId).Color;
+            icon.Accent = SkillIcons.FrameColor(skill);
             icon.Selected = loadout[_selectedSlot] == skillIndex;
             icon.TooltipText = SkillIcons.Tooltip(skill);
             icon.DragData = new Dictionary { ["kind"] = "skill", ["index"] = skillIndex };
-            _skillLabels[skillIndex].Text = SkillIcons.Category(skill);
-            _skillLabels[skillIndex].Modulate = HintColor;
+            var equippedSlot = System.Array.IndexOf([loadout[0], loadout[1], loadout[2], loadout[3]], skillIndex);
+            _skillLabels[skillIndex].Text = equippedSlot >= 0
+                ? $"{SkillIcons.Category(skill)}・枠{equippedSlot + 1}"
+                : SkillIcons.Category(skill);
+            _skillLabels[skillIndex].Modulate = equippedSlot >= 0 ? HighlightColor : HintColor;
         }
     }
 
@@ -238,6 +254,11 @@ public partial class SkillWindowHud : CanvasLayer
         var slot = data["kind"].AsString() == "slot"
             ? data["index"].AsInt32()
             : System.Array.IndexOf([loadout[0], loadout[1], loadout[2], loadout[3]], data["index"].AsInt32());
+        if (slot < 0)
+        {
+            slot = _selectedSlot;
+        }
+
         _selectedSlot = slot;
         _loadouts.Set(_weapon, loadout.WithSlot(slot, skillIndex));
         Refresh();

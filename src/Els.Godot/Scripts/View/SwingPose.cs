@@ -107,6 +107,8 @@ internal readonly record struct SwingPose(float From, float To, float RollDegree
 
         // 刃を前へ突き出したまま体ごと前転するので、弧も体と一緒に回って車輪のように見える。回転は ActionPose が決める。
         MoveId.DashJumpXZ => Big(new(225f, 10f, 0f, -12f, Heavy), 1.2f, 0.2f) with { SwingTicks = 4, HeldArc = 0.95f, Halo = 0.12f },
+        MoveId.WakeupAttack => Big(new(-160f, 160f, 14f, 20f, Launcher), 1.4f, 0.15f) with { WindupPull = Shoulder, Snap = 2.4f, SwingTicks = 8, HeldArc = 0.9f, Halo = 0.18f },
+        MoveId.DashJumpLandingShockwave => Big(new(200f, -20f, 0f, -30f, HeavyFinish), 1.5f, 0.12f) with { SwingTicks = 5, HeldArc = 0.9f, Halo = 0.18f },
 
         // スキルは弧を特大に描く。暗転のある技は、溜め切ってから一気に振り抜き、残光を長く引く。
         MoveId.SkillRush => Big(new(200f, -4f, 36f, -34f, Rush), 1.4f, 0.1f) with { SwingLead = 4f, SwingTicks = 3, HeldArc = 0.8f },
@@ -124,6 +126,10 @@ internal readonly record struct SwingPose(float From, float To, float RollDegree
         // 横薙ぎ → 大上段で溜める → 縦の叩き割り、で十字を描く。
         MoveId.SkillGrandCross when hitIndex == 0 => Big(new(200f, -30f, 64f, -20f, Cross), 1.7f, 0.08f) with { HeldArc = 0.9f, SlashFadeTicks = 8f, Halo = 0.14f },
         MoveId.SkillGrandCross => Big(new(138f, 28f, -6f, -38f, Cross), 2.2f, 0.03f) with { WindupLean = 0.6f, HeldArc = 1f, SlashFadeTicks = 12f, Halo = 0.28f },
+        MoveId.SkillMegaSlash => Big(new(190f, -10f, 0f, -20f, new Color("ffd940")), 2f, 0.05f) with { WindupLean = 0.5f, HeldArc = 1f, SlashFadeTicks = 10f, Halo = 0.22f },
+        MoveId.SkillTripleGeyser => Big(new(150f, 20f, 0f, -50f, new Color("ff8a2a")), 1.5f, 0.1f) with { HeldArc = 0.8f, Halo = 0.15f },
+        MoveId.SkillCounter => Big(new(-160f, 160f, 14f, 20f, new Color("cfe8ff")), 1.25f, 0.2f) with { WindupPull = Shoulder, Snap = 2.4f },
+        MoveId.SkillArmageddonBlade => Big(new(120f, 40f, 0f, -60f, new Color("ff5a2a")), 2.6f, 0.02f) with { WindupLean = 0.7f, HeldArc = 1f, SlashFadeTicks = 14f, Halo = 0.32f },
 
         MoveId.EnemySlash => new(140f, -10f, 24f, -16f, EnemySwing) { SwingTicks = 4 },
         MoveId.EnemyHeavySa => Big(new(142f, 0f, 10f, -34f, HeavyFinish), 1.35f, 0.14f) with { WindupPull = 0.7f },

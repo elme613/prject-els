@@ -43,6 +43,12 @@ public record struct ProjectileState
     /// </summary>
     public uint HitTargets;
 
+    /// <summary>多段ヒットの間隔ティック数。0 なら同じ相手に1回だけ当たる。</summary>
+    public int MultiHitIntervalTicks;
+
+    /// <summary>次に <see cref="HitTargets"/> を消して当て直せるようになるまでのティック数。</summary>
+    public int HitResetTimer;
+
     public readonly bool HasHit(int fighterIndex) => (HitTargets & (1u << fighterIndex)) != 0;
 
     /// <summary>同じ1発か。スロットが使い回されたかどうかの判別に使う。</summary>

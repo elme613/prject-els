@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Els.Game.Character;
 using Els.RelayServer;
 using Els.Sim;
 using Godot;
@@ -28,6 +29,7 @@ public enum NetSessionState
 public partial class NetSessionManager : Node
 {
     public const int DefaultPort = 7777;
+    public const string DefaultRelayAddress = "222.9.167.136";
     public const int DefaultRelayPort = RelayProtocol.DefaultPort;
 
     private const int HostPeerId = (int)MultiplayerPeer.TargetPeerServer;
@@ -45,6 +47,8 @@ public partial class NetSessionManager : Node
 
     /// <summary>切断の後始末を待つ相手。通信路の処理の最中に接続を操作しないよう、ためてから処理する。</summary>
     private readonly Queue<int> _departedPeers = new();
+
+    private readonly RelayRoomListRequest _roomListRequest = new();
 
     private INetTransport? _transport;
 
@@ -79,6 +83,18 @@ public partial class NetSessionManager : Node
 
     /// <summary>他のプレイヤーと状態が食い違った。引数は食い違ったフレーム。1試合に1度だけ起きる。</summary>
     public event Action<int>? DesyncOccurred;
+
+    /// <summary><see cref="Rooms"/>・<see cref="IsRequestingRoomList"/>・<see cref="RoomListError"/> のいずれかが変わった。</summary>
+    public event Action? RoomListUpdated;
+
+    /// <summary>最後に取得した、中継サーバーの部屋の一覧。まだ取得していないか、取得できなければ null。</summary>
+    public IReadOnlyList<RelayRoomInfo>? Rooms { get; private set; }
+
+    /// <summary>部屋の一覧が届くのを待っているか。</summary>
+    public bool IsRequestingRoomList => _roomListRequest.IsActive;
+
+    /// <summary>部屋の一覧を取得できなかった理由。なければ null。</summary>
+    public string? RoomListError { get; private set; }
 
     public NetSessionState State { get; private set; } = NetSessionState.Offline;
 
@@ -116,11 +132,13 @@ public partial class NetSessionManager : Node
         ReturnedToLobby = null;
         PeerDisconnectedInMatch = null;
         DesyncOccurred = null;
+        RoomListUpdated = null;
+        _roomListRequest.Cancel();
         Disconnect();
     }
 
     /// <summary>ホストとしてロビーを開く。接続中なら、先に切断する。</summary>
-    public Error Host(int port, string playerName, WeaponKind weapon, int presetIndex)
+    public Error Host(int port, string playerName, WeaponKind weapon, ChibiAppearance appearance)
     {
         Disconnect();
         var transport = new EnetTransport();
@@ -132,12 +150,12 @@ public partial class NetSessionManager : Node
         }
 
         StartHosting(transport);
-        OpenLobby(new HelloMessage(playerName, weapon, presetIndex, LoadoutFor(weapon)), $"ポート {port} で参加者を待っています");
+        OpenLobby(new HelloMessage(playerName, weapon, appearance, LoadoutFor(weapon)), $"ポート {port} で参加者を待っています");
         return Error.Ok;
     }
 
     /// <summary>ホストへの接続を始める。結果は <see cref="StateChanged"/> で知らせる。接続中なら、先に切断する。</summary>
-    public Error Join(string address, int port, string playerName, WeaponKind weapon, int presetIndex)
+    public Error Join(string address, int port, string playerName, WeaponKind weapon, ChibiAppearance appearance)
     {
         Disconnect();
         address = address.Trim();
@@ -150,7 +168,7 @@ public partial class NetSessionManager : Node
         }
 
         _transport = transport;
-        BeginConnecting($"{address}:{port} に接続しています", playerName, weapon, presetIndex);
+        BeginConnecting($"{address}:{port} に接続しています", playerName, weapon, appearance);
         return Error.Ok;
     }
 
@@ -158,7 +176,7 @@ public partial class NetSessionManager : Node
     /// 中継サーバーにルームを作り、ホストとしてロビーを開く。結果は <see cref="StateChanged"/> で知らせ、
     /// ロビーが開くと <see cref="RoomCode"/> が決まっている。接続中なら、先に切断する。
     /// </summary>
-    public Error HostViaRelay(string serverAddress, int port, string playerName, WeaponKind weapon, int presetIndex)
+    public Error HostViaRelay(string serverAddress, int port, string playerName, WeaponKind weapon, ChibiAppearance appearance)
     {
         Disconnect();
         serverAddress = serverAddress.Trim();
@@ -171,7 +189,7 @@ public partial class NetSessionManager : Node
         }
 
         StartHosting(transport);
-        BeginConnecting($"中継サーバー {serverAddress}:{port} にルームを作っています", playerName, weapon, presetIndex);
+        BeginConnecting($"中継サーバー {serverAddress}:{port} にルームを作っています", playerName, weapon, appearance);
         return Error.Ok;
     }
 
@@ -179,7 +197,7 @@ public partial class NetSessionManager : Node
     /// 中継サーバーのルームに入り、ホストへ参加を申し込む。結果は <see cref="StateChanged"/> で知らせる。接続中なら、先に切断する。
     /// </summary>
     /// <param name="roomCode">ホストから伝えられたルームコード。大文字と小文字は区別しない。</param>
-    public Error JoinViaRelay(string serverAddress, int port, string roomCode, string playerName, WeaponKind weapon, int presetIndex)
+    public Error JoinViaRelay(string serverAddress, int port, string roomCode, string playerName, WeaponKind weapon, ChibiAppearance appearance)
     {
         Disconnect();
         serverAddress = serverAddress.Trim();
@@ -199,8 +217,32 @@ public partial class NetSessionManager : Node
         }
 
         _transport = transport;
-        BeginConnecting($"ルーム {roomCode} に接続しています", playerName, weapon, presetIndex);
+        BeginConnecting($"ルーム {roomCode} に接続しています", playerName, weapon, appearance);
         return Error.Ok;
+    }
+
+    /// <summary>
+    /// 中継サーバーから部屋の一覧を取得する。オフラインのときだけ効く。
+    /// 結果は <see cref="Poll"/> の中で届き、時間切れも含めて <see cref="RoomListUpdated"/> で知らせる。
+    /// </summary>
+    public Error RequestRoomList(string serverAddress, int port)
+    {
+        if (State != NetSessionState.Offline)
+        {
+            return Error.Busy;
+        }
+
+        serverAddress = serverAddress.Trim();
+        var error = _roomListRequest.Start(serverAddress, port);
+        RoomListError = null;
+        if (error != Error.Ok)
+        {
+            Rooms = null;
+            RoomListError = $"中継サーバー {serverAddress}:{port} に問い合わせできませんでした（{error}）";
+        }
+
+        RoomListUpdated?.Invoke();
+        return error;
     }
 
     /// <summary>切断してオフラインに戻る。</summary>
@@ -215,6 +257,7 @@ public partial class NetSessionManager : Node
     /// <summary>届いたパケットをすべて処理する。試合中の入力は、最後に渡された <see cref="RollbackSession"/> へ流す。</summary>
     public void Poll()
     {
+        PollRoomList();
         if (_transport is null)
         {
             return;
@@ -253,6 +296,25 @@ public partial class NetSessionManager : Node
 
         CheckDesync();
         _transport?.Flush();
+    }
+
+    private void PollRoomList()
+    {
+        if (_roomListRequest.Poll(out var rooms))
+        {
+            Rooms = rooms;
+            RoomListError = rooms is null ? "中継サーバーから応答がないため、部屋リストを取得できませんでした" : null;
+            RoomListUpdated?.Invoke();
+        }
+    }
+
+    /// <summary>中継サーバーの部屋の一覧に出る情報を更新する。中継サーバーのホストでなければ何もしない。</summary>
+    private void PublishRoomInfo(bool inMatch)
+    {
+        if (IsHost && _transport is RelayTransport relay)
+        {
+            relay.SetRoomInfo(_slots[HostSlot].Name, (byte)Mode, inMatch);
+        }
     }
 
     /// <summary>届いたパケットを処理し、入力を <paramref name="session"/> へ流す。</summary>
@@ -302,6 +364,7 @@ public partial class NetSessionManager : Node
         if (IsHost && State == NetSessionState.Lobby && Mode != mode)
         {
             Mode = mode;
+            PublishRoomInfo(inMatch: false);
             BroadcastLobby();
         }
     }
@@ -318,14 +381,14 @@ public partial class NetSessionManager : Node
     }
 
     /// <summary>自分の設定を変える。クライアントでは、ホストから反映結果が届いてから <see cref="Players"/> が変わる。</summary>
-    public void UpdateLocalProfile(WeaponKind weapon, int presetIndex, bool ready)
+    public void UpdateLocalProfile(WeaponKind weapon, ChibiAppearance appearance, bool ready)
     {
         if (State != NetSessionState.Lobby)
         {
             return;
         }
 
-        var update = new PlayerUpdateMessage(weapon, NetProtocol.ClampPreset(presetIndex), LoadoutFor(weapon), ready);
+        var update = new PlayerUpdateMessage(weapon, appearance, LoadoutFor(weapon), ready);
         if (IsHost)
         {
             ApplyUpdate(HostSlot, update);
@@ -364,6 +427,7 @@ public partial class NetSessionManager : Node
         Array.Fill(_slots, LobbySlot.Empty);
         occupied.CopyTo(_slots, 0);
         _transport!.RefuseNewConnections = true;
+        PublishRoomInfo(inMatch: true);
         StatusMessage = "試合中";
         BroadcastLobby();
         if (_transport is null)
@@ -373,7 +437,7 @@ public partial class NetSessionManager : Node
         }
 
         var message = new StartMatchMessage(
-            (byte)(_matchId + 1), Mode, InputDelay, Array.ConvertAll(occupied, slot => new MatchPlayer(slot.Weapon, slot.PresetIndex, slot.Loadout, slot.Name)));
+            (byte)(_matchId + 1), Mode, InputDelay, Array.ConvertAll(occupied, slot => new MatchPlayer(slot.Weapon, slot.Appearance, slot.Loadout, slot.Name)));
         SendToClients(NetProtocol.Write(_sendBuffer, message));
         _transport.Flush();
         BeginMatch(message);
@@ -395,15 +459,16 @@ public partial class NetSessionManager : Node
         }
 
         _transport!.RefuseNewConnections = false;
+        PublishRoomInfo(inMatch: false);
         EndMatch();
         BroadcastLobby();
     }
 
-    private static LobbySlot CreateSlot(int peerId, int slot, string name, WeaponKind weapon, int presetIndex, SkillLoadout loadout)
+    private static LobbySlot CreateSlot(int peerId, int slot, string name, WeaponKind weapon, ChibiAppearance appearance, SkillLoadout loadout)
     {
         name = NetProtocol.SanitizeName(name);
         return new LobbySlot(
-            true, peerId, name.Length > 0 ? name : $"Player {slot + 1}", weapon, NetProtocol.ClampPreset(presetIndex), loadout, false);
+            true, peerId, name.Length > 0 ? name : $"Player {slot + 1}", weapon, appearance, loadout, false);
     }
 
     private int FindSlot(int peerId) => Array.FindIndex(_slots, slot => slot.Occupied && slot.PeerId == peerId);
@@ -461,14 +526,14 @@ public partial class NetSessionManager : Node
             return;
         }
 
-        _slots[slot] = CreateSlot(peerId, slot, hello.Name, hello.Weapon, hello.PresetIndex, hello.Loadout);
+        _slots[slot] = CreateSlot(peerId, slot, hello.Name, hello.Weapon, hello.Appearance, hello.Loadout);
         StatusMessage = $"{_slots[slot].Name} が参加しました";
         BroadcastLobby();
     }
 
     private void ApplyUpdate(int slot, PlayerUpdateMessage update)
     {
-        _slots[slot] = _slots[slot] with { Weapon = update.Weapon, PresetIndex = update.PresetIndex, Loadout = update.Loadout, Ready = update.Ready };
+        _slots[slot] = _slots[slot] with { Weapon = update.Weapon, Appearance = update.Appearance, Loadout = update.Loadout, Ready = update.Ready };
         BroadcastLobby();
     }
 
@@ -630,14 +695,15 @@ public partial class NetSessionManager : Node
     private void OpenLobby(HelloMessage profile, string status)
     {
         LocalPlayerIndex = HostSlot;
-        _slots[HostSlot] = CreateSlot(HostPeerId, HostSlot, profile.Name, profile.Weapon, profile.PresetIndex, profile.Loadout);
+        _slots[HostSlot] = CreateSlot(HostPeerId, HostSlot, profile.Name, profile.Weapon, profile.Appearance, profile.Loadout);
+        PublishRoomInfo(inMatch: false);
         SetStatus(status);
         SetState(NetSessionState.Lobby);
     }
 
-    private void BeginConnecting(string status, string playerName, WeaponKind weapon, int presetIndex)
+    private void BeginConnecting(string status, string playerName, WeaponKind weapon, ChibiAppearance appearance)
     {
-        _pendingHello = new HelloMessage(playerName, weapon, NetProtocol.ClampPreset(presetIndex), LoadoutFor(weapon));
+        _pendingHello = new HelloMessage(playerName, weapon, appearance, LoadoutFor(weapon));
         SetStatus(status);
         SetState(NetSessionState.Connecting);
     }
@@ -682,6 +748,11 @@ public partial class NetSessionManager : Node
     {
         if (State != state)
         {
+            if (state != NetSessionState.Offline)
+            {
+                _roomListRequest.Cancel();
+            }
+
             State = state;
             StateChanged?.Invoke();
         }

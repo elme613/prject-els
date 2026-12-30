@@ -38,6 +38,9 @@ public partial class SkillSlotView : Control
 
     public Color Accent { get; init; } = Colors.White;
 
+    /// <summary>枠の色（暗転スキルは黄色、通常スキルはオレンジ）。</summary>
+    public Color FrameColor { get; init; } = Colors.White;
+
     public void SetState(float mp, int cooldown)
     {
         var state = (mp >= MpCost, Mathf.CeilToInt(cooldown * 10f / FighterSim.TicksPerSecond));
@@ -55,25 +58,23 @@ public partial class SkillSlotView : Control
     {
         var ready = _shown is { Enough: true, CooldownTenths: 0 };
         var area = new Rect2(Vector2.Zero, Size);
-        DrawRect(area, new Color(0.08f, 0.1f, 0.16f, 0.95f));
-        DrawRect(area with { Size = new Vector2(Size.X, 20f) }, Accent with { A = 0.55f });
-
         var font = GetThemeDefaultFont();
-        Text(font, 15f, $"[{Key}]", Mathf.Clamp((int)((Size.X - 4f) * 1.6f / (Key.Length + 2)), 8, 14), Colors.White);
+        DrawRect(area, new Color(0.08f, 0.1f, 0.16f, 0.95f));
 
         if (Icon is not null)
         {
-            // キー表示とMP表示の間に、正方形に切り取ったアイコンを敷く。
+            // アイコンは潰さず正方形のまま枠いっぱいに敷き、キーとMPはその上に重ねる。
             var side = Mathf.Min(Icon.GetWidth(), Icon.GetHeight());
             var source = new Rect2((Icon.GetWidth() - side) * 0.5f, (Icon.GetHeight() - side) * 0.5f, side, side);
-            DrawTextureRectRegion(Icon, new Rect2(3f, 21f, Size.X - 6f, Size.Y - 39f), source);
+            var iconSide = Mathf.Min(Size.X, Size.Y);
+            var iconRect = new Rect2((Size.X - iconSide) * 0.5f, (Size.Y - iconSide) * 0.5f, iconSide, iconSide);
+            DrawTextureRectRegion(Icon, iconRect, source);
         }
         else
         {
+            DrawRect(area with { Size = new Vector2(Size.X, 20f) }, Accent with { A = 0.55f });
             DrawSkillName(font);
         }
-
-        Text(font, Size.Y - 6f, $"MP {MpCost:0}", 11, _shown.Enough ? new Color("8fd0ff") : new Color("ff6a5a"));
 
         if (!ready)
         {
@@ -84,10 +85,22 @@ public partial class SkillSlotView : Control
         {
             // 残り時間の割合だけ、上から幕を下ろす。
             DrawRect(area with { Size = new Vector2(Size.X, Size.Y * _cooldownRatio) }, new Color(0f, 0f, 0f, 0.45f));
+        }
+
+        // キーとMPは、半透明の帯を敷いてアイコンの上に読めるように出す。
+        DrawRect(new Rect2(0f, 0f, Size.X, 18f), new Color(0f, 0f, 0f, 0.45f));
+        DrawRect(new Rect2(0f, Size.Y - 16f, Size.X, 16f), new Color(0f, 0f, 0f, 0.45f));
+        TextAt(font, new Vector2(4f, 14f), $"[{Key}]", 13, Colors.White, HorizontalAlignment.Left);
+        TextAt(
+            font, new Vector2(0f, Size.Y - 4f), $"MP {MpCost:0}", 11,
+            _shown.Enough ? new Color("8fd0ff") : new Color("ff6a5a"), HorizontalAlignment.Center);
+
+        if (_shown.CooldownTenths > 0)
+        {
             Text(font, (Size.Y * 0.5f) + 8f, $"{_shown.CooldownTenths * 0.1f:0.0}", 22, new Color("ffe08a"));
         }
 
-        DrawRect(area, ready ? Accent : new Color(0.35f, 0.38f, 0.45f), filled: false, width: 2f);
+        DrawRect(area, ready ? FrameColor : FrameColor.Darkened(0.5f), filled: false, width: 3f);
     }
 
     /// <summary>技名を描く。1行で小さくなりすぎる長い名前は、2行に分ける。</summary>
@@ -112,10 +125,12 @@ public partial class SkillSlotView : Control
         Text(font, 46f, SkillName[half..], fontSize, Colors.White);
     }
 
-    private void Text(Font font, float baseline, string text, int fontSize, Color color)
+    private void Text(Font font, float baseline, string text, int fontSize, Color color) =>
+        TextAt(font, new Vector2(0f, baseline), text, fontSize, color, HorizontalAlignment.Center);
+
+    private void TextAt(Font font, Vector2 position, string text, int fontSize, Color color, HorizontalAlignment alignment)
     {
-        var position = new Vector2(0f, baseline);
-        DrawStringOutline(font, position, text, HorizontalAlignment.Center, Size.X, fontSize, 4, new Color(0f, 0f, 0f, 0.8f));
-        DrawString(font, position, text, HorizontalAlignment.Center, Size.X, fontSize, color);
+        DrawStringOutline(font, position, text, alignment, Size.X - position.X, fontSize, 4, new Color(0f, 0f, 0f, 0.8f));
+        DrawString(font, position, text, alignment, Size.X - position.X, fontSize, color);
     }
 }

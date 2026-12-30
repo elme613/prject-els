@@ -242,8 +242,9 @@ public class PvpSimTests
     {
         var specs = Enumerable.Range(0, 4).Select(i => FighterSpec.ForWeapon((WeaponKind)(i % 3))).ToArray();
         var (a, b) = (new Match(specs), new Match(specs));
-        var scripts = Enumerable.Range(0, 4).Select(i => InputScript.Create(40 + i, 8000)).ToArray();
-        for (var tick = 0; tick < 8000; tick++)
+        // HP1000では決着まで長くかかる。
+        var scripts = Enumerable.Range(0, 4).Select(i => InputScript.Create(40 + i, 30000)).ToArray();
+        for (var tick = 0; tick < 30000 && !a.State.IsFinished; tick++)
         {
             InputButtons[] buttons = [.. scripts.Select(s => s[tick].Buttons)];
             a.Hold(1, buttons);

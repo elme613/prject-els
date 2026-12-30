@@ -98,6 +98,13 @@ public static class CombatWorld
                     world.SkillFreezeMove = move.Id;
                 }
             }
+            else if ((events[i] & FighterEvents.SeriousModeActivated) != 0 && !world.IsSkillFreezing)
+            {
+                // 本気モードの暗転は全体で1秒。変身の間は本人も止まり、残り30fだけ本人が先に動ける。
+                world.SkillFreezeTicks = FighterState.SeriousFreezeTicks;
+                world.SkillFreezeOwnerIndex = i;
+                world.SkillFreezeMove = MoveId.None;
+            }
         }
 
         ApplyAllyBuffs(fighters, specs, events);
@@ -301,7 +308,7 @@ public static class CombatWorld
             }
 
             var record = new HitRecord(a, attacker.AttackInstanceId, hitIndex);
-            attacks[a] = new Attack(hitbox, attacker.Facing, attacker.S, record);
+            attacks[a] = new Attack(hitbox, attacker.Facing, attacker.S, record, a, attacker.DamageScale);
             for (var t = 0; t < count; t++)
             {
                 ref readonly var target = ref fighters[t];
@@ -339,7 +346,7 @@ public static class CombatWorld
             if (hits[i])
             {
                 var t = i % count;
-                ApplyToTarget(ref fighters[t], attacks[i / count], specs[t], ref events[t], infinitePlayerHp);
+                ApplyToTarget(fighters, specs, events, t, attacks[i / count], infinitePlayerHp);
             }
         }
     }
@@ -362,6 +369,14 @@ public static class CombatWorld
                 continue;
             }
 
+            if (projectile.MultiHitIntervalTicks > 0 && --projectile.HitResetTimer <= 0)
+            {
+                // 多段ヒットは、間隔ごとに当てた相手を忘れて当て直す。
+                projectile.HitTargets = 0;
+                projectile.HitResetTimer = projectile.MultiHitIntervalTicks;
+            }
+
+            var reflected = false;
             var touched = FindNearestTarget(fighters, specs, projectile);
             var ends = stopped[i] || --projectile.LifeTicks <= 0 || (touched >= 0 && !projectile.Piercing);
             if (projectile.Piercing || (ends && projectile.BlastHalfWidth > 0f))
@@ -372,16 +387,16 @@ public static class CombatWorld
                 {
                     if (CanHit(fighters[t], specs[t], t, projectile, box))
                     {
-                        ApplyProjectile(fighters, specs, events, ref projectile, t, infinitePlayerHp);
+                        reflected |= ApplyProjectile(fighters, specs, events, ref projectile, t, infinitePlayerHp);
                     }
                 }
             }
             else if (touched >= 0)
             {
-                ApplyProjectile(fighters, specs, events, ref projectile, touched, infinitePlayerHp);
+                reflected = ApplyProjectile(fighters, specs, events, ref projectile, touched, infinitePlayerHp);
             }
 
-            projectile.Active = !ends;
+            projectile.Active = !ends || reflected;
         }
     }
 
@@ -411,7 +426,8 @@ public static class CombatWorld
         && !projectile.HasHit(index)
         && box.Overlaps(CombatBox.GetHurtbox(target, spec));
 
-    private static void ApplyProjectile(
+    /// <returns>カウンターで反射したら true。</returns>
+    private static bool ApplyProjectile(
         Span<FighterState> fighters,
         ReadOnlySpan<FighterSpec> specs,
         Span<FighterEvents> events,
@@ -419,6 +435,25 @@ public static class CombatWorld
         int target,
         bool infinitePlayerHp)
     {
+        // カウンターの構え中は、暗転スキルの弾以外を斜め上へ反射して受け流す。
+        if (IsCounterStance(fighters[target])
+            && specs[projectile.OwnerIndex].Moves[projectile.SourceMove].SkillFreezeTicks == 0
+            && (projectile.S - fighters[target].S) * fighters[target].Facing >= -0.5f)
+        {
+            projectile.Team = fighters[target].Team;
+            projectile.OwnerIndex = target;
+            projectile.AttackInstanceId = fighters[target].AttackInstanceId;
+            projectile.HitTargets = 0;
+            projectile.HitResetTimer = 0;
+            projectile.Facing = fighters[target].Facing;
+            projectile.VelS = fighters[target].Facing * MathF.Max(MathF.Abs(projectile.VelS), 8f);
+            projectile.VelY = 10f;
+            projectile.Gravity = MathF.Max(projectile.Gravity, 12f);
+            projectile.LifeTicks = Math.Max(projectile.LifeTicks, 70);
+            events[target] |= FighterEvents.HitLanded;
+            return true;
+        }
+
         projectile.HitTargets |= 1u << target;
         var owner = projectile.OwnerIndex;
         var hitbox = specs[owner].Moves[projectile.SourceMove].Hitbox;
@@ -431,9 +466,14 @@ public static class CombatWorld
 
         // 同じ攻撃者の近接攻撃の記録を消して二重に当たらないよう、弾は別の攻撃者番号で記録する。
         var record = new HitRecord(MaxFighters + owner, projectile.AttackInstanceId, projectile.ShotIndex);
-        var attack = new Attack(hitbox, projectile.Facing, projectile.S, record);
-        ApplyToTarget(ref fighters[target], attack, specs[target], ref events[target], infinitePlayerHp);
+        var attack = new Attack(hitbox, projectile.Facing, projectile.S, record, owner, attacker.DamageScale);
+        ApplyToTarget(fighters, specs, events, target, attack, infinitePlayerHp);
+        return false;
     }
+
+    /// <summary>カウンター判定中か（発生7fから30fで、まだ成立していない）。</summary>
+    private static bool IsCounterStance(in FighterState state) =>
+        state.ActiveMove == MoveId.SkillCounter && state.MoveTick is >= 7 and <= 36 && !state.CounterTriggered;
 
     private static void ApplyToAttacker(ref FighterState attacker, in HitboxDef hitbox, FighterSpec spec, ref FighterEvents events)
     {
@@ -453,14 +493,62 @@ public static class CombatWorld
 
     /// <param name="infinitePlayerHp">プレイヤー陣営のHPを減らさないか（<see cref="WorldState.InfiniteHpMp"/>）。</param>
     private static void ApplyToTarget(
-        ref FighterState target, in Attack attack, FighterSpec spec, ref FighterEvents events, bool infinitePlayerHp)
+        Span<FighterState> fighters, ReadOnlySpan<FighterSpec> specs, Span<FighterEvents> allEvents,
+        int targetIndex, in Attack attack, bool infinitePlayerHp)
     {
+        ref var target = ref fighters[targetIndex];
+        ref var events = ref allEvents[targetIndex];
+        var spec = specs[targetIndex];
+
+        // カウンターの構え中に正面から近接攻撃を受けたら、ダメージを受けずに相手をのけぞらせて切り上げる。
+        // 暗転スキルはカウンターできない。
+        if (IsCounterStance(target)
+            && attack.AttackerIndex != targetIndex
+            && attack.Record.AttackerIndex < MaxFighters
+            && fighters[attack.AttackerIndex].ActiveMove != MoveId.None
+            && specs[attack.AttackerIndex].Moves[fighters[attack.AttackerIndex].ActiveMove].SkillFreezeTicks == 0
+            && (fighters[attack.AttackerIndex].S - target.S) * target.Facing >= -0.5f)
+        {
+            target.CounterTriggered = true;
+            target.MoveTick = 37;
+            target.AttackInstanceId++;
+            target.InvincibleTimer = Math.Max(target.InvincibleTimer, 40);
+            events |= FighterEvents.HitLanded;
+
+            ref var countered = ref fighters[attack.AttackerIndex];
+            if (!countered.IsDefeated)
+            {
+                FighterSim.InterruptByHit(ref countered);
+                countered.HitstopTimer = Math.Max(countered.HitstopTimer, 6);
+                countered.HitstunTimer = 30;
+                countered.Facing = -target.Facing;
+                countered.VelS = target.Facing * 2.5f;
+                countered.StateTicks = 0;
+                countered.Locomotion = countered.Grounded
+                    ? FighterLocomotionState.Hitstun
+                    : FighterLocomotionState.Launch;
+                if (!countered.Grounded)
+                {
+                    countered.VelY = MathF.Max(countered.VelY, 4f);
+                }
+
+                allEvents[attack.AttackerIndex] |= FighterEvents.HitReceived;
+            }
+
+            return;
+        }
+
         ref readonly var hitbox = ref attack.Hitbox;
         target.RecentHits.Add(attack.Record);
+        var damage = (int)MathF.Round(hitbox.Damage * attack.DamageScale);
         if (!infinitePlayerHp || target.Team != FighterState.PlayerTeam)
         {
-            target.Hp = Math.Max(target.Hp - hitbox.Damage, 0);
+            target.Hp = Math.Max(target.Hp - damage, 0);
         }
+
+        // やる気ゲージは、与えたダメージでそのまま、受けたダメージで半分溜まる。
+        fighters[attack.AttackerIndex].AddMotivation(damage);
+        target.AddMotivation(damage * 0.5f);
 
         target.Mp = MathF.Min(spec.MaxMp, target.Mp + (spec.MpGainOnHitReceived * target.MpGainScale));
         target.MeditationTicks = 0;
@@ -516,11 +604,13 @@ public static class CombatWorld
     }
 
     /// <summary>当たりを調べた時点の攻撃内容。相打ちで攻撃者の状態が変わっても参照できるよう控えておく。</summary>
-    private readonly struct Attack(HitboxDef hitbox, int facing, float s, HitRecord record)
+    private readonly struct Attack(HitboxDef hitbox, int facing, float s, HitRecord record, int attackerIndex, float damageScale)
     {
         public readonly HitboxDef Hitbox = hitbox;
         public readonly int Facing = facing;
         public readonly float S = s;
         public readonly HitRecord Record = record;
+        public readonly int AttackerIndex = attackerIndex;
+        public readonly float DamageScale = damageScale;
     }
 }

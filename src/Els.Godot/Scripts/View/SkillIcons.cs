@@ -25,9 +25,16 @@ public static class SkillIcons
         return texture;
     }
 
-    /// <summary>暗転（相手の時間を止める演出）のあるスキルかで分けた区分名。</summary>
-    public static string Category(SkillDef skill) =>
-        MoveTable.Default[skill.MoveId].SkillFreezeTicks > 0 ? "暗転スキル" : "通常スキル";
+    /// <summary>暗転（相手の時間を止める演出）のあるスキルか。</summary>
+    public static bool IsFreezeSkill(SkillDef skill) =>
+        MoveTable.Default[skill.MoveId].SkillFreezeTicks > 0;
+
+    /// <summary>暗転のあるスキルかで分けた区分名。</summary>
+    public static string Category(SkillDef skill) => IsFreezeSkill(skill) ? "暗転スキル" : "通常スキル";
+
+    /// <summary>スキル枠の色。暗転スキルは黄色、通常スキルはオレンジ。</summary>
+    public static Color FrameColor(SkillDef skill) =>
+        IsFreezeSkill(skill) ? new Color("ffd940") : new Color("ff8a2a");
 
     /// <summary>アイコンにカーソルを合わせたときに出す、名前・区分・説明・消費と再使用待ち。</summary>
     public static string Tooltip(SkillDef skill)

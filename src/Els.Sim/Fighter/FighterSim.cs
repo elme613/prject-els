@@ -48,21 +48,46 @@ public static partial class FighterSim
             state.DropThroughTimer--;
         }
 
-        if (state.IsReacting)
+        var dashHeld = (held & InputButtons.Dash) != 0;
+        var dashReleased = (previous.PrevButtons & InputButtons.Dash) != 0 && !dashHeld;
+
+        // 本気モードは、技も被弾もしていない自由な状態でのみ発動できる。暗転は CombatWorld が付ける。
+        var seriousJustActivated = false;
+        if (!state.IsReacting
+            && state.ActiveMove == MoveId.None
+            && state.SeriousTransformTimer <= 0
+            && (pressed & InputButtons.SeriousMode) != 0
+            && state.MotivationStacks > 0)
         {
-            UpdateReaction(ref state, spec, ref events);
+            state.MotivationStacks--;
+            state.SeriousTransformTimer = FighterState.SeriousTransformTicks;
+            state.SeriousModeTimer = FighterState.SeriousModeTicks;
+            events |= FighterEvents.SeriousModeActivated;
+            seriousJustActivated = true;
+        }
+
+        if (state.SeriousTransformTimer > 0)
+        {
+            // 変身中は動けない。発動ティックは数えず、暗転60f - 変身30f = 有利30fに合わせる。
+            if (!seriousJustActivated)
+            {
+                state.SeriousTransformTimer--;
+            }
+            state.VelS = MoveToward(state.VelS, 0f, spec.AttackFriction * Dt);
+        }
+        else if (state.IsReacting)
+        {
+            UpdateReaction(ref state, held, spec, ref events);
         }
         else if (!TryStartSkill(ref state, spec, map, ref events) && !UpdateAttack(ref state, ref dashDir, spec, ref events))
         {
             if (state.Grounded)
             {
-                var dashHeld = (held & InputButtons.Dash) != 0;
-                var dashReleased = (previous.PrevButtons & InputButtons.Dash) != 0 && !dashHeld;
                 UpdateGrounded(ref state, pressed, dashDir, dashHeld, dashReleased, spec, map, ref events);
             }
             else
             {
-                UpdateAirborne(ref state, pressed, dashDir, spec, ref events);
+                UpdateAirborne(ref state, pressed, dashDir, dashHeld, dashReleased, spec, ref events);
             }
         }
 
@@ -253,6 +278,8 @@ public static partial class FighterSim
         ref FighterState state,
         InputButtons pressed,
         int dashDir,
+        bool dashHeld,
+        bool dashReleased,
         FighterSpec spec,
         ref FighterEvents events)
     {
@@ -284,6 +311,20 @@ public static partial class FighterSim
         if (dashDir != 0)
         {
             StartAirDash(ref state, spec, ref events);
+        }
+        else if (dashHeld && state.MoveDir != 0)
+        {
+            // Shift押しっぱなしでも空中ダッシュになる。切り返しも即座にダッシュし直す。
+            state.Facing = state.MoveDir;
+            if (!state.DashMomentum || state.Locomotion != FighterLocomotionState.AirDash)
+            {
+                state.DashMomentum = true;
+                StartAirDash(ref state, spec, ref events);
+            }
+        }
+        else if (dashReleased)
+        {
+            CancelAirDashMomentum(ref state);
         }
 
         // 上昇の勢いが強いうちは受け付けず、ジャンプ直後の暴発を防ぐ。
@@ -475,6 +516,15 @@ public static partial class FighterSim
         if (state.Locomotion == FighterLocomotionState.Launch)
         {
             LandFromLaunch(ref state, spec);
+            return;
+        }
+
+        if (state.PendingLandingShockwave && !state.IsDefeated)
+        {
+            // ダッシュ空中連携の締めは、着地した瞬間に衝撃波へ移る。
+            state.PendingLandingShockwave = false;
+            state.VelS = 0f;
+            StartAttack(ref state, MoveId.DashJumpLandingShockwave, spec, ref events);
             return;
         }
 

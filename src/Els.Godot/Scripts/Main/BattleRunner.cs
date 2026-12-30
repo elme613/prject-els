@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using Els.Game.Audio;
 using Els.Game.Character;
 using Els.Game.Data;
 using Els.Game.Net;
+using Els.Game.Update;
 using Els.Game.View;
 using Els.Sim;
 using Godot;
@@ -26,6 +28,7 @@ public partial class BattleRunner : Node3D
         ("move_down", InputButtons.Down),
         ("jump", InputButtons.Jump),
         ("dash", InputButtons.Dash),
+        ("serious_mode", InputButtons.SeriousMode),
         ("attack_z", InputButtons.AttackZ),
         ("attack_x", InputButtons.AttackX),
         ("skill_1", InputButtons.Skill1),
@@ -71,8 +74,10 @@ public partial class BattleRunner : Node3D
 
     private readonly KeyBindings _keyBindings = new();
     private readonly SkillLoadouts _skillLoadouts = new();
+    private readonly GameOptions _gameOptions = new();
     private OptionsHud _options = null!;
     private SkillWindowHud _skillWindow = null!;
+    private UpdateHud _update = null!;
 
     private FighterSpec _spec = FighterSpec.Default;
     private DungeonRules _rules = null!;
@@ -133,7 +138,7 @@ public partial class BattleRunner : Node3D
     private int Boss => FirstEnemy + DungeonRules.MinionCount;
 
     /// <summary>操作を受け付けないウインドウが開いているか。</summary>
-    private bool IsMenuOpen => _options.Visible || _lobby.IsOpen || _skillWindow is { Visible: true };
+    private bool IsMenuOpen => _options.Visible || _lobby.IsOpen || _skillWindow is { Visible: true } || _update is { Visible: true };
 
     public override void _Ready()
     {
@@ -148,8 +153,17 @@ public partial class BattleRunner : Node3D
         ShowKeyBindings();
         _skillLoadouts.Load();
 
+        // オプションで変えた内容は、前回終了時の状態から始める。
+        _gameOptions.Load();
+        ZeroCooldowns = _gameOptions.ZeroCooldowns;
+        InfiniteHpMp = _gameOptions.InfiniteHpMp;
+        EnemyAiEnabled = _gameOptions.EnemyAiEnabled;
+        Audio.BgmVolume = _gameOptions.BgmVolume;
+        Audio.SeVolume = _gameOptions.SeVolume;
+        Audio.Muted = _gameOptions.Muted;
+
         _spec = Spec?.ToSpec() ?? FighterSpec.Default;
-        _spec = _spec with { Skills = _skillLoadouts.TableFor(_spec.Weapon) };
+        _spec = _spec with { Weapon = _gameOptions.Weapon, Skills = _skillLoadouts.TableFor(_gameOptions.Weapon) };
         for (var i = 0; i < DungeonRules.MinionCount; i++)
         {
             _enemies[i] = new EnemyView3D(EnemyMeshes.CreateMinion(i)) { Name = $"Minion{i + 1}", StatusHeight = 1.6f + (i % 2 * 0.42f) };
@@ -176,7 +190,8 @@ public partial class BattleRunner : Node3D
         Stage.AddChild(_projectileView);
         BattleHud.Setup(_spec);
         _fighters.Add(Fighter);
-        _soloAppearance = ChibiAppearance.CreateRandom(new Random());
+        Fighter.SetWeapon(_spec.Weapon);
+        _soloAppearance = _gameOptions.Appearance ?? ChibiAppearance.CreateRandom(new Random());
         Fighter.ApplyAppearance(_soloAppearance);
         Hud.CooldownResetRequested += ResetCooldowns;
         Hud.InfiniteHpMpToggled += ToggleInfiniteHpMp;
@@ -184,6 +199,7 @@ public partial class BattleRunner : Node3D
         AddOptions();
         AddSkillWindow();
         AddLobby();
+        AddUpdate();
         ResetAll();
     }
 
@@ -260,6 +276,7 @@ public partial class BattleRunner : Node3D
         _specs = _rules.Specs.ToArray();
         Fighter.SetWeapon(weapon);
         BattleHud.Setup(_spec);
+        SaveOptions();
     }
 
     /// <summary>道中とボス戦で曲を替え、対戦ではボス戦の曲を使う。決着後は、直前の曲を流し続ける。</summary>
@@ -281,19 +298,20 @@ public partial class BattleRunner : Node3D
         _options = new OptionsHud { Name = "OptionsHud" };
         AddChild(_options);
         _options.Setup(_keyBindings, Audio.BgmVolume, Audio.SeVolume, Audio.Muted);
-        _options.BgmVolumeChanged += volume => Audio.BgmVolume = volume;
-        _options.SeVolumeChanged += volume => Audio.SeVolume = volume;
+        _options.BgmVolumeChanged += volume => { Audio.BgmVolume = volume; SaveOptions(); };
+        _options.SeVolumeChanged += volume => { Audio.SeVolume = volume; SaveOptions(); };
         _options.MuteToggled += ToggleMute;
         _options.SetAppearance(Fighter.Appearance);
         _options.SetWeapon(_spec.Weapon);
         _options.AppearanceChanged += SetAppearance;
         _options.WeaponSelected += SetWeapon;
-        _options.ZeroCooldownsChanged += on => ZeroCooldowns = on;
-        _options.InfiniteHpMpChanged += on => InfiniteHpMp = on;
+        _options.ZeroCooldownsChanged += on => { ZeroCooldowns = on; SaveOptions(); };
+        _options.InfiniteHpMpChanged += on => { InfiniteHpMp = on; SaveOptions(); };
         _options.EnemyAiChanged += on =>
         {
             EnemyAiEnabled = on;
             BattleHud.ShowEnemyAi(on);
+            SaveOptions();
         };
         ShowSwitches();
         _options.OpenChanged += _ => UpdatePause();
@@ -309,6 +327,27 @@ public partial class BattleRunner : Node3D
         _options.IsBlocked = () => _skillWindow.Visible;
         _skillLoadouts.Changed += OnSkillLoadoutChanged;
         _skillWindow.OpenChanged += _ => UpdatePause();
+    }
+
+    /// <summary>更新の通知を作り、配布したビルドなら新しいバージョンを1度だけ探す。最後に足し、キー入力を最初に受け取れるようにする。</summary>
+    private void AddUpdate()
+    {
+        _update = new UpdateHud { Name = "UpdateHud" };
+        AddChild(_update);
+        _update.OpenChanged += _ => UpdatePause();
+        if (!OS.HasFeature("editor"))
+        {
+            CheckForUpdate();
+        }
+    }
+
+    private async void CheckForUpdate()
+    {
+        var info = await AutoUpdater.CheckForUpdateAsync(CancellationToken.None);
+        if (info is not null && IsInstanceValid(this) && IsInsideTree())
+        {
+            _update.Open(info);
+        }
     }
 
     /// <summary>
@@ -343,12 +382,28 @@ public partial class BattleRunner : Node3D
     {
         Audio.Muted = !Audio.Muted;
         _options.SetMuted(Audio.Muted);
+        SaveOptions();
     }
 
     private void ToggleInfiniteHpMp()
     {
         InfiniteHpMp = !InfiniteHpMp;
         ShowSwitches();
+        SaveOptions();
+    }
+
+    /// <summary>オプションの今の状態を保存し、次回起動時も同じ状態で始める。</summary>
+    private void SaveOptions()
+    {
+        _gameOptions.BgmVolume = Audio.BgmVolume;
+        _gameOptions.SeVolume = Audio.SeVolume;
+        _gameOptions.Muted = Audio.Muted;
+        _gameOptions.ZeroCooldowns = ZeroCooldowns;
+        _gameOptions.InfiniteHpMp = InfiniteHpMp;
+        _gameOptions.EnemyAiEnabled = EnemyAiEnabled;
+        _gameOptions.Weapon = _spec.Weapon;
+        _gameOptions.Appearance = _soloAppearance;
+        _gameOptions.Save();
     }
 
     /// <summary>今のスイッチの状態を、オプションウインドウへ反映する。</summary>
@@ -497,6 +552,7 @@ public partial class BattleRunner : Node3D
         {
             EnemyAiEnabled = !EnemyAiEnabled;
             ShowSwitches();
+            SaveOptions();
         }
 
         if (Input.IsActionJustPressed(ToggleInfiniteResourcesAction))
@@ -688,6 +744,17 @@ public partial class BattleRunner : Node3D
     private void PlaySkillEffects(int index)
     {
         ref readonly var player = ref _current[index];
+        if ((_events[index] & FighterEvents.SeriousModeActivated) != 0)
+        {
+            // 本気モードの演出は、他のスキルと同じ衝撃波と画面の染めだけにする。
+            var color = new Color("ff8a2a");
+            _shockwaves.SpawnBuffRing(Stage, player.S, player.Y, color, 2.4f);
+            if (index == _localPlayer)
+            {
+                BattleHud.Flash(color);
+            }
+        }
+
         if (player.ActiveMove == MoveId.None)
         {
             return;

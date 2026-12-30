@@ -409,7 +409,7 @@ public sealed partial class MoveTable
             Projectile = new ProjectileSpawnDef
             {
                 Kind = ProjectileKind.PhoenixArrow, SpawnTick = 32, LifeTicks = 60,
-                OffsetS = 0.9f, OffsetY = 1.2f, VelS = 17f, HalfWidth = 1.3f, HalfHeight = 1.15f,
+                OffsetS = 0.9f, OffsetY = 1.2f, VelS = 8.5f, HalfWidth = 1.95f, HalfHeight = 1.725f,
                 Piercing = true,
             },
         },

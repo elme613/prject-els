@@ -41,6 +41,9 @@ public sealed record ProjectileSpawnDef
     /// <summary>当たっても消えずに突き抜けるか。同じ相手には1発につき1回だけ当たる。</summary>
     public bool Piercing { get; init; }
 
+    /// <summary>多段ヒットの間隔ティック数。0 なら同じ相手に1回だけ当たる。貫通と組み合わせて使う。</summary>
+    public int MultiHitIntervalTicks { get; init; }
+
     /// <summary>敵・床・壁に触れたときや寿命で爆発する範囲の半分の大きさ。0 なら爆発しない。</summary>
     public float BlastHalfWidth { get; init; }
     public float BlastHalfHeight { get; init; }

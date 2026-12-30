@@ -18,6 +18,13 @@
     <Using Include="Xunit" />
   </ItemGroup>
 
+  <!-- 自動アップデートのうち、Godot に依存しない部分だけをここで確かめる -->
+  <ItemGroup>
+    <Compile Include="..\Els.Godot\Scripts\Update\AppVersion.cs" Link="Update\AppVersion.cs" />
+    <Compile Include="..\Els.Godot\Scripts\Update\UpdateInfo.cs" Link="Update\UpdateInfo.cs" />
+    <Compile Include="..\Els.Godot\Scripts\Update\UpdateScript.cs" Link="Update\UpdateScript.cs" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\Els.Sim\Els.Sim.csproj" />
   </ItemGroup>

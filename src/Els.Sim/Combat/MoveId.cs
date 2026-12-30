@@ -31,11 +31,23 @@ public enum MoveId : byte
     /// <summary>DashJumpX1 からの Z 派生。前転しながら落ちる回転斬り。</summary>
     DashJumpXZ,
 
+    /// <summary>ダッシュ空中連携の締めで着地した瞬間に出る衝撃波。</summary>
+    DashJumpLandingShockwave,
+
+    /// <summary>攻撃起き上がり。その場で起き上がってから全方位を攻撃する。</summary>
+    WakeupAttack,
+
     // --- スキル ---
     SkillRush,
     SkillRising,
     SkillMeteor,
     SkillGrandCross,
+
+    // --- 大剣の追加スキル（エルソードのエルス参考） ---
+    SkillMegaSlash,
+    SkillTripleGeyser,
+    SkillCounter,
+    SkillArmageddonBlade,
 
     // --- 敵専用 ---
     EnemySlash,

@@ -77,6 +77,8 @@ internal readonly record struct ActionPose(WeaponHold Hold)
     {
         switch (move.Id)
         {
+            case MoveId.WakeupAttack:
+                return default(ActionPose) with { Spin = Turn(progress) };
             case MoveId.DashJumpXZ:
                 return Roll(elapsed - (move.Hitbox.StartTick - SwingPose.Get(move.Id).SwingLead));
             case < MoveId.BowZ1:

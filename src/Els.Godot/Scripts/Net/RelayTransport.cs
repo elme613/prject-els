@@ -37,6 +37,9 @@ internal sealed class RelayTransport : INetTransport
     private readonly HashSet<int> _departedPeers = [];
     private readonly Queue<(int Sender, byte[] Payload)> _received = new();
 
+    /// <summary>部屋の一覧に出す情報のパケット。ホストだけが持つ。</summary>
+    private byte[]? _roomInfo;
+
     private byte[] _request = [];
     private uint _requestId;
     private bool _isHost;
@@ -80,6 +83,16 @@ internal sealed class RelayTransport : INetTransport
         return IsValidRoomCode(roomCode)
             ? Open(serverAddress, port, isHost: false, requestId => RelayProtocol.WriteJoinRoom(requestId, roomCode))
             : Error.InvalidParameter;
+    }
+
+    /// <summary>部屋の一覧に出す情報を変える。失われても直るよう、以後も定期的に送り直す。ルームのホストだけが呼べる。</summary>
+    public void SetRoomInfo(string hostName, byte mode, bool inMatch)
+    {
+        if (_isHost && Status == MultiplayerPeer.ConnectionStatus.Connected)
+        {
+            _roomInfo = RelayProtocol.WriteUpdateRoomInfo(hostName, mode, inMatch);
+            _socket.PutPacket(_roomInfo);
+        }
     }
 
     public void Poll()
@@ -170,11 +183,9 @@ internal sealed class RelayTransport : INetTransport
         _received.Clear();
     }
 
-    private Error Open(string serverAddress, int port, bool isHost, Func<uint, byte[]> writeRequest)
+    /// <summary>ソケットの相手を中継サーバーにする。失敗したら、ソケットは閉じている。</summary>
+    internal static Error Connect(PacketPeerUdp socket, string serverAddress, int port)
     {
-        Close();
-        CloseReason = null;
-
         // サーバーはIPv4だけで待ち受けている。
         var address = serverAddress.IsValidIPAddress() ? serverAddress : IP.ResolveHostname(serverAddress, IP.Type.Ipv4);
         if (address.Length == 0)
@@ -182,10 +193,23 @@ internal sealed class RelayTransport : INetTransport
             return Error.CantResolve;
         }
 
-        var error = _socket.ConnectToHost(address, port);
+        var error = socket.ConnectToHost(address, port);
         if (error != Error.Ok)
         {
-            _socket.Close();
+            socket.Close();
+        }
+
+        return error;
+    }
+
+    private Error Open(string serverAddress, int port, bool isHost, Func<uint, byte[]> writeRequest)
+    {
+        Close();
+        CloseReason = null;
+
+        var error = Connect(_socket, serverAddress, port);
+        if (error != Error.Ok)
+        {
             return error;
         }
 
@@ -230,6 +254,10 @@ internal sealed class RelayTransport : INetTransport
         {
             _heartbeatSentAt = now;
             _socket.PutPacket(RelayProtocol.WriteEmpty(RelayMessageType.Heartbeat));
+            if (_roomInfo is not null)
+            {
+                _socket.PutPacket(_roomInfo);
+            }
         }
 
         var unreachable = new List<int>();

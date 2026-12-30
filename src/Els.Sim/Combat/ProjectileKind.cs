@@ -12,4 +12,5 @@ public enum ProjectileKind : byte
     MagicMissile,
     MeteorOrb,
     GigaFlare,
+    GeyserWave,
 }

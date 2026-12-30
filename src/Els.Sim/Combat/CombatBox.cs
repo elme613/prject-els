@@ -29,14 +29,21 @@ public readonly record struct CombatBox(float MinS, float MaxS, float MinY, floa
         box = default;
         def = default;
         hitIndex = 0;
-        if (state.ActiveMove == MoveId.None || !spec.Moves[state.ActiveMove].TryGetHitboxAt(state.MoveTick, out def, out hitIndex))
+        if (state.ActiveMove == MoveId.None
+            || (state.ActiveMove == MoveId.SkillCounter && !state.CounterTriggered)
+            || !spec.Moves[state.ActiveMove].TryGetHitboxAt(state.MoveTick, out def, out hitIndex))
         {
             return false;
         }
 
-        var s = state.S + (state.Facing * def.OffsetS);
+        // アーマゲドンブレードの巨大な剣が残っている間は、攻撃判定も剣の大きさに合わせて広がる。
+        var giant = state.GiantSwordTimer > 0;
+        var offsetS = def.OffsetS * (giant ? 1.8f : 1f);
+        var width = def.Width * (giant ? 2.2f : 1f);
+        var height = def.Height * (giant ? 2.2f : 1f);
+        var s = state.S + (state.Facing * offsetS);
         var y = state.Y + def.OffsetY;
-        box = new CombatBox(s - (def.Width * 0.5f), s + (def.Width * 0.5f), y - (def.Height * 0.5f), y + (def.Height * 0.5f));
+        box = new CombatBox(s - (width * 0.5f), s + (width * 0.5f), y - (height * 0.5f), y + (height * 0.5f));
         return true;
     }
 

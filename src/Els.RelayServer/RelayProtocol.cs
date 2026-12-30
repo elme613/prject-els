@@ -1,6 +1,8 @@
 using System;
 using System.Buffers.Binary;
+using System.Collections.Generic;
 using System.Text;
+using System.Text.Unicode;
 
 namespace Els.RelayServer;
 
@@ -17,6 +19,15 @@ public enum RelayMessageType : byte
 
     /// <summary>本体なし。応答もない。</summary>
     LeaveRoom = 3,
+
+    /// <summary>
+    /// mode(byte), inMatch(byte), hostNameLength(byte), hostName(UTF-8)。部屋の一覧に出す情報。ホストからのものだけが有効で、応答はない。
+    /// 失われても直るよう、クライアントは変わったときのほかに定期的にも送ること。
+    /// </summary>
+    UpdateRoomInfo = 7,
+
+    /// <summary>requestId(uint)。ルームに入っていなくても送れる。</summary>
+    ListRooms = 8,
 
     // --- 双方向 ---
 
@@ -64,6 +75,12 @@ public enum RelayMessageType : byte
     /// 次の <see cref="Heartbeat"/> に <see cref="RelayErrorCode.NotInRoom"/> が返る。
     /// </summary>
     RoomClosed = 21,
+
+    /// <summary>
+    /// requestId(uint), count(byte), ルームの情報の並び。1件は roomCode(ASCII 4文字), mode(byte), playerCount(byte),
+    /// maxPlayers(byte), inMatch(byte), hostNameLength(byte), hostName(UTF-8)。
+    /// </summary>
+    RoomList = 22,
 }
 
 public enum RelayErrorCode : byte
@@ -77,6 +94,12 @@ public enum RelayErrorCode : byte
     /// <summary>送信元がどのルームにも属していない（タイムアウトやルーム閉鎖の後など）。</summary>
     NotInRoom = 4,
 }
+
+/// <summary>部屋の一覧に出す、1つのルームの情報。</summary>
+/// <param name="HostName">ホストの名前。ホストからまだ届いていなければ空。</param>
+/// <param name="Mode">試合の種類。サーバーは中身を解釈しない。</param>
+public readonly record struct RelayRoomInfo(
+    string RoomCode, string HostName, byte Mode, byte PlayerCount, byte MaxPlayers, bool InMatch);
 
 /// <summary>
 /// 中継パケットの読み書き（リトルエンディアン）。先頭は 'E' 'R' と <see cref="RelayMessageType"/> の3バイト。
@@ -105,6 +128,18 @@ public static class RelayProtocol
 
     /// <summary>1パケットで運べる中身の上限。IPの断片化を避けられる大きさにする。</summary>
     public const int MaxPayloadSize = 1200;
+
+    /// <summary>ホスト名の上限（UTF-8のバイト数）。</summary>
+    public const int MaxHostNameBytes = 48;
+
+    /// <summary>1つの <see cref="RelayMessageType.RoomList"/> に入れるルームの数の上限。</summary>
+    public const int MaxListedRooms = 24;
+
+    /// <summary><see cref="RelayMessageType.RoomList"/> のパケット全体の上限。</summary>
+    public const int MaxRoomListSize = 1200;
+
+    /// <summary>一覧の1件のうち、ホスト名を除いた大きさ。</summary>
+    private const int RoomInfoFixedSize = RoomCodeLength + 5;
 
     private const byte Magic0 = (byte)'E';
     private const byte Magic1 = (byte)'R';
@@ -156,6 +191,56 @@ public static class RelayProtocol
         var packet = NewPacket(RelayMessageType.RelayError, 5);
         BinaryPrimitives.WriteUInt32LittleEndian(packet.AsSpan(HeaderSize), requestId);
         packet[HeaderSize + 4] = (byte)code;
+        return packet;
+    }
+
+    /// <summary>長すぎるホスト名は、文字の境目で切り詰める。</summary>
+    public static byte[] WriteUpdateRoomInfo(string hostName, byte mode, bool inMatch)
+    {
+        var name = EncodeHostName(hostName);
+        var packet = NewPacket(RelayMessageType.UpdateRoomInfo, 3 + name.Length);
+        packet[HeaderSize] = mode;
+        packet[HeaderSize + 1] = ToByte(inMatch);
+        packet[HeaderSize + 2] = (byte)name.Length;
+        name.CopyTo(packet.AsSpan(HeaderSize + 3));
+        return packet;
+    }
+
+    public static byte[] WriteListRooms(uint requestId)
+    {
+        var packet = NewPacket(RelayMessageType.ListRooms, 4);
+        BinaryPrimitives.WriteUInt32LittleEndian(packet.AsSpan(HeaderSize), requestId);
+        return packet;
+    }
+
+    /// <summary>
+    /// 先頭から順に、<see cref="MaxListedRooms"/> 件と <see cref="MaxRoomListSize"/> バイトに収まる分だけを書く。
+    /// </summary>
+    public static byte[] WriteRoomList(uint requestId, IEnumerable<RelayRoomInfo> rooms)
+    {
+        var body = new List<byte>(MaxRoomListSize);
+        var count = 0;
+        foreach (var room in rooms)
+        {
+            var name = EncodeHostName(room.HostName);
+            if (count >= MaxListedRooms
+                || HeaderSize + 5 + body.Count + RoomInfoFixedSize + name.Length > MaxRoomListSize)
+            {
+                break;
+            }
+
+            var code = new byte[RoomCodeLength];
+            WriteRoomCode(code, room.RoomCode);
+            body.AddRange(code);
+            body.AddRange([room.Mode, room.PlayerCount, room.MaxPlayers, ToByte(room.InMatch), (byte)name.Length]);
+            body.AddRange(name);
+            count++;
+        }
+
+        var packet = NewPacket(RelayMessageType.RoomList, 5 + body.Count);
+        BinaryPrimitives.WriteUInt32LittleEndian(packet.AsSpan(HeaderSize), requestId);
+        packet[HeaderSize + 4] = (byte)count;
+        body.CopyTo(packet, HeaderSize + 5);
         return packet;
     }
 
@@ -279,6 +364,96 @@ public static class RelayProtocol
 
         ReadPeerAndSeq(packet, out peerId, out reliableSeq);
         payload = packet[RelayDataHeaderSize..];
+        return true;
+    }
+
+    public static bool TryReadUpdateRoomInfo(
+        ReadOnlySpan<byte> packet, out string hostName, out byte mode, out bool inMatch)
+    {
+        hostName = "";
+        mode = 0;
+        inMatch = false;
+        if (!TryReadType(packet, out var type) || type != RelayMessageType.UpdateRoomInfo || packet.Length < HeaderSize + 3
+            || !TryReadHostName(packet[(HeaderSize + 2)..], out var name, out var size)
+            || packet.Length != HeaderSize + 2 + size)
+        {
+            return false;
+        }
+
+        hostName = name;
+        mode = packet[HeaderSize];
+        inMatch = packet[HeaderSize + 1] != 0;
+        return true;
+    }
+
+    public static bool TryReadListRooms(ReadOnlySpan<byte> packet, out uint requestId)
+    {
+        requestId = 0;
+        if (!IsPacket(packet, RelayMessageType.ListRooms, 4))
+        {
+            return false;
+        }
+
+        requestId = BinaryPrimitives.ReadUInt32LittleEndian(packet[HeaderSize..]);
+        return true;
+    }
+
+    public static bool TryReadRoomList(ReadOnlySpan<byte> packet, out uint requestId, out RelayRoomInfo[] rooms)
+    {
+        requestId = 0;
+        rooms = [];
+        if (!TryReadType(packet, out var type) || type != RelayMessageType.RoomList
+            || packet.Length < HeaderSize + 5 || packet.Length > MaxRoomListSize || packet[HeaderSize + 4] > MaxListedRooms)
+        {
+            return false;
+        }
+
+        var result = new RelayRoomInfo[packet[HeaderSize + 4]];
+        var rest = packet[(HeaderSize + 5)..];
+        for (var i = 0; i < result.Length; i++)
+        {
+            if (rest.Length < RoomInfoFixedSize
+                || !TryReadHostName(rest[(RoomInfoFixedSize - 1)..], out var name, out var size))
+            {
+                return false;
+            }
+
+            var info = rest[RoomCodeLength..];
+            result[i] = new(ReadRoomCode(rest), name, info[0], info[1], info[2], info[3] != 0);
+            rest = rest[(RoomInfoFixedSize - 1 + size)..];
+        }
+
+        if (!rest.IsEmpty)
+        {
+            return false;
+        }
+
+        requestId = BinaryPrimitives.ReadUInt32LittleEndian(packet[HeaderSize..]);
+        rooms = result;
+        return true;
+    }
+
+    private static byte ToByte(bool value) => value ? (byte)1 : (byte)0;
+
+    private static byte[] EncodeHostName(string hostName)
+    {
+        var buffer = new byte[MaxHostNameBytes];
+        Utf8.FromUtf16(hostName, buffer, out _, out var written);
+        return buffer[..written];
+    }
+
+    /// <summary>先頭の長さと、それに続くホスト名を読む。UTF-8として不正なら false。</summary>
+    /// <param name="size">長さのバイトも含めて読んだ大きさ。</param>
+    private static bool TryReadHostName(ReadOnlySpan<byte> source, out string hostName, out int size)
+    {
+        hostName = "";
+        size = 1 + source[0];
+        if (source[0] > MaxHostNameBytes || source.Length < size || !Utf8.IsValid(source[1..size]))
+        {
+            return false;
+        }
+
+        hostName = Encoding.UTF8.GetString(source[1..size]);
         return true;
     }
 

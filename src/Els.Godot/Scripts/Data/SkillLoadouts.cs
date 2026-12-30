@@ -9,7 +9,8 @@ namespace Els.Game.Data;
 public sealed class SkillLoadouts
 {
     private const string ConfigPath = "user://skills.cfg";
-    private const string Section = "loadouts";
+    // 配置の詰め方が変わったので、旧形式の保存値は読まない。
+    private const string Section = "loadouts2";
 
     private readonly Dictionary<WeaponKind, SkillLoadout> _loadouts = new()
     {

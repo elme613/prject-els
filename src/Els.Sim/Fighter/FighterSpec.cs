@@ -168,7 +168,7 @@ public sealed record FighterSpec
         init => _skills = value;
     }
 
-    public float MaxMp { get; init; } = 300f;
+    public float MaxMp { get; init; } = 400f;
 
     /// <summary>出現・復帰した時点のMP。</summary>
     public float StartingMp { get; init; } = 100f;
@@ -178,7 +178,7 @@ public sealed record FighterSpec
     public float MeditationMpRegenScale { get; init; } = 3f;
     public float MpGainOnHitReceived { get; init; } = 4f;
 
-    public int MaxHp { get; init; } = 300;
+    public int MaxHp { get; init; } = 1000;
 
     /// <summary>撃破されて倒れてから復帰するまでのティック数と、復帰直後の無敵。</summary>
     public int RespawnFrames { get; init; } = 120;

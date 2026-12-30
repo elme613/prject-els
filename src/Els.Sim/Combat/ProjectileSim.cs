@@ -91,6 +91,7 @@ internal static class ProjectileSim
             HalfWidth = def.HalfWidth,
             HalfHeight = def.HalfHeight,
             Piercing = def.Piercing,
+            MultiHitIntervalTicks = def.MultiHitIntervalTicks,
             BlastHalfWidth = def.BlastHalfWidth,
             BlastHalfHeight = def.BlastHalfHeight,
         };
