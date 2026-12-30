@@ -6,7 +6,7 @@ namespace Els.Game.Update;
 /// <summary>このビルドのバージョンと、更新の配布元。リリースのたびに <see cref="Current"/> をタグに合わせて上げる。</summary>
 public static class AppVersion
 {
-    public const string Current = "0.1.0";
+    public const string Current = "0.1.1";
     public const string GitHubOwner = "elme613";
     public const string GitHubRepo = "prject-els";
     public const string AssetName = "ProjectEls-win64.zip";
