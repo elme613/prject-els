@@ -18,8 +18,10 @@ internal static class WeaponMeshes
     private static readonly Color Wood = new("b8743f");
 
     /// <summary>金の飾りと羽の付いた、先が前へ反る木の弓。</summary>
-    public static ArrayMesh BuildBow()
+    public static ArrayMesh BuildBow(WeaponSkin skin = WeaponSkin.Default)
     {
+        var palette = WeaponPalette.For(skin);
+        var trim = palette?.Trim ?? Gold;
         var b = new LowPolyMeshBuilder(81) { ValueJitter = 0.05f };
         const int Segments = 16;
         Span<Ring> rings = stackalloc Ring[Segments + 1];
@@ -28,22 +30,32 @@ internal static class WeaponMeshes
             var y = Mathf.Lerp(-0.48f, 0.48f, (float)i / Segments);
             var t = Mathf.Abs(y) / 0.48f;
             var bend = (0.21f * Mathf.Pow(t, 1.5f)) - (0.09f * Mathf.Max(t - 0.7f, 0f) / 0.3f);
-            var color = t < 0.2f ? new Color("8b4a3d") : t is > 0.24f and < 0.4f || t > 0.86f ? Gold : Wood;
+            var color = t < 0.2f ? palette?.Grip ?? new Color("8b4a3d")
+                : t is > 0.24f and < 0.4f || t > 0.86f ? trim
+                : palette?.GetBody((t - 0.4f) / 0.46f) ?? Wood;
             rings[i] = new Ring(y, Mathf.Lerp(0.03f, 0.014f, t), Mathf.Lerp(0.042f, 0.018f, t), 0f, bend, color);
         }
 
+        b.Glowing = palette is { BodyGlows: true };
         b.Loft(6, Wood, rings);
-        b.Icosphere(new Vector3(0f, 0f, -0.045f), new Vector3(0.036f, 0.045f, 0.03f), new Color("ff7fa8"));
+        b.Glowing = false;
+        b.Icosphere(new Vector3(0f, 0f, -0.045f), new Vector3(0.036f, 0.045f, 0.03f), palette?.Gem ?? new Color("ff7fa8"));
         foreach (var side in (ReadOnlySpan<int>)[-1, 1])
         {
-            b.Icosphere(new Vector3(0f, side * 0.485f, 0.115f), Vector3.One * 0.03f, Gold);
+            b.Icosphere(new Vector3(0f, side * 0.485f, 0.115f), Vector3.One * 0.03f, palette?.Gem ?? Gold);
+            for (var i = 0; i < 3; i++)
+            {
+                // 弓の背に沿って前へ伸びる、結晶や炎。
+                var y = 0.2f + (i * 0.09f);
+                palette?.AddSpike(b, new Vector3(0f, side * y, -0.01f + (i * 0.035f)), new Vector3(0f, side * 0.8f, -1f), 0.13f - (i * 0.015f), 0.022f, (i + 1) / 4f);
+            }
 
             // 握りの上下から前へ跳ねる、小さな白い羽。
             for (var feather = 0; feather < 3; feather++)
             {
                 var root = new Vector3(0f, side * (0.1f + (feather * 0.045f)), 0.01f);
                 var tip = root + new Vector3(0f, side * (0.07f + (feather * 0.015f)), -0.13f + (feather * 0.03f));
-                b.Quad(root + (Vector3.Right * 0.018f), root + new Vector3(0f, side * 0.05f, 0f), tip, root + (Vector3.Left * 0.018f), new Color("fff6e6"));
+                b.Quad(root + (Vector3.Right * 0.018f), root + new Vector3(0f, side * 0.05f, 0f), tip, root + (Vector3.Left * 0.018f), palette?.Wing ?? new Color("fff6e6"));
             }
         }
 
@@ -51,10 +63,10 @@ internal static class WeaponMeshes
     }
 
     /// <summary>原点から +Y へ長さ1の弦。両端に合わせて伸縮させて使う。</summary>
-    public static ArrayMesh BuildBowString()
+    public static ArrayMesh BuildBowString(WeaponSkin skin = WeaponSkin.Default)
     {
         var b = new LowPolyMeshBuilder(82);
-        b.Box(new Vector3(0f, 0.5f, 0f), new Vector3(0.012f, 1f, 0.012f), new Color("fffbe8"));
+        b.Box(new Vector3(0f, 0.5f, 0f), new Vector3(0.012f, 1f, 0.012f), WeaponPalette.For(skin)?.Edge ?? new Color("fffbe8"));
         return b.Build();
     }
 
@@ -77,22 +89,25 @@ internal static class WeaponMeshes
     }
 
     /// <summary>杖の柄。先端の飾りは <see cref="BuildStaffHead"/>。</summary>
-    public static ArrayMesh BuildStaffShaft()
+    public static ArrayMesh BuildStaffShaft(WeaponSkin skin = WeaponSkin.Default)
     {
+        var palette = WeaponPalette.For(skin);
+        var trim = palette?.Trim ?? Gold;
         var b = new LowPolyMeshBuilder(84) { ValueJitter = 0.045f };
-        b.Loft(6, new Color("a9683f"),
+        b.Loft(6, palette?.Body ?? new Color("a9683f"),
         [
-            new(-0.33f, 0.026f, 0.026f), new(0.02f, 0.02f, 0.02f), new(0.05f, 0.028f, 0.028f, Color: new Color("ff9cc0")),
+            new(-0.33f, 0.026f, 0.026f), new(0.02f, 0.02f, 0.02f), new(0.05f, 0.028f, 0.028f, Color: palette?.Grip ?? new Color("ff9cc0")),
             new(0.23f, 0.028f, 0.028f), new(0.26f, 0.02f, 0.02f), new(0.4f, 0.023f, 0.023f),
         ]);
-        b.Loft(6, Gold, [new(-0.375f, 0.055f, 0.055f), new(-0.345f, 0.04f, 0.04f), new(-0.3f, 0.028f, 0.028f)]);
-        b.Icosphere(new Vector3(0f, 0.425f, 0f), Vector3.One * 0.036f, Gold);
+        b.Loft(6, trim, [new(-0.375f, 0.055f, 0.055f), new(-0.345f, 0.04f, 0.04f), new(-0.3f, 0.028f, 0.028f)]);
+        b.Icosphere(new Vector3(0f, 0.425f, 0f), Vector3.One * 0.036f, palette?.Gem ?? Gold);
         return b.Build();
     }
 
     /// <summary>杖の先に付いた、水晶玉をはめた星と小さな翼。</summary>
-    public static ArrayMesh BuildStaffHead()
+    public static ArrayMesh BuildStaffHead(WeaponSkin skin = WeaponSkin.Default)
     {
+        var palette = WeaponPalette.For(skin);
         var b = new LowPolyMeshBuilder(85) { ValueJitter = 0.04f };
         Span<Vector2> star = stackalloc Vector2[10];
         for (var i = 0; i < star.Length; i++)
@@ -102,14 +117,25 @@ internal static class WeaponMeshes
         }
 
         // 振る面は横のカメラから見えるので、星の表と裏を左右へ向ける。
+        b.Glowing = palette is { BodyGlows: true };
         foreach (var side in (ReadOnlySpan<float>)[90f, -90f])
         {
             b.At(new Vector3(0f, StaffHeadY, 0f), new Vector3(0f, side, 0f));
-            b.Plate(star, 0.034f, new Color("ffd95a"));
+            b.Plate(star, 0.034f, palette?.GetBody(0.75f) ?? new Color("ffd95a"));
         }
 
         b.AtOrigin();
-        b.Icosphere(new Vector3(0f, StaffHeadY, 0f), Vector3.One * 0.068f, new Color("7fe4ff"));
+        b.Glowing = palette is not null;
+        b.Icosphere(new Vector3(0f, StaffHeadY, 0f), Vector3.One * 0.068f, palette?.Gem ?? new Color("7fe4ff"));
+        b.Glowing = false;
+        for (var i = 0; palette is not null && i < 5; i++)
+        {
+            // 星の谷間から放射状に伸びる、結晶や炎。
+            var (sin, cos) = Mathf.SinCos(Mathf.Tau * (i + 0.5f) / 5f);
+            var outward = new Vector3(0f, -cos, sin);
+            palette.AddSpike(b, new Vector3(0f, StaffHeadY, 0f) + (outward * 0.07f), outward, i == 2 ? 0.07f : 0.13f, 0.024f, 0.35f + (i % 2 * 0.3f));
+        }
+
         foreach (var side in (ReadOnlySpan<int>)[-1, 1])
         {
             for (var i = 0; i < 2; i++)
@@ -117,7 +143,7 @@ internal static class WeaponMeshes
                 var root = new Vector3(0f, -0.34f + (i * 0.025f), side * 0.03f);
                 b.Quad(
                     root + (Vector3.Right * 0.014f), root + new Vector3(0f, 0.04f, side * 0.05f),
-                    root + new Vector3(0f, -0.045f + (i * 0.035f), side * (0.17f - (i * 0.04f))), root + (Vector3.Left * 0.014f), new Color("fff4fb"));
+                    root + new Vector3(0f, -0.045f + (i * 0.035f), side * (0.17f - (i * 0.04f))), root + (Vector3.Left * 0.014f), palette?.Wing ?? new Color("fff4fb"));
             }
         }
 

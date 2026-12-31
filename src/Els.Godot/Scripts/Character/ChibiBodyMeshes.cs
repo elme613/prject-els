@@ -54,6 +54,9 @@ internal static class ChibiBodyMeshes
             case OutfitStyle.PleatedSkirt:
                 BuildPleatedSkirt(b, look);
                 break;
+            case OutfitStyle.MageCloak:
+                BuildMageCloak(b, look);
+                break;
             default:
                 BuildCardigan(b, look);
                 break;
@@ -151,6 +154,20 @@ internal static class ChibiBodyMeshes
             case OutfitStyle.PleatedSkirt:
                 BuildPleats(b, look);
                 break;
+            case OutfitStyle.MageCloak:
+                // 裾を金で縁取り、星をちりばめたワンピースのスカート。
+                b.Loft(10, GetRobeColor(look),
+                [
+                    new(-0.072f, 0.152f, 0.136f, Color: StarGold), new(-0.056f, 0.148f, 0.132f), new(0.02f, 0.108f, 0.096f), new(0.112f, 0.0625f, 0.0545f),
+                ], capped: false);
+                foreach (var (x, y, size) in (ReadOnlySpan<(float, float, float)>)[(0.045f, 0.008f, 0.021f), (-0.05f, -0.02f, 0.025f), (0f, 0.046f, 0.016f)])
+                {
+                    b.At(new Vector3(x, y, -0.103f + (y * 0.45f) + (Mathf.Abs(x) * 0.42f)), new Vector3(26f, x * -420f, x * 200f));
+                    ChibiHeadMeshes.AddStar(b, size, 0.008f, StarGold);
+                }
+
+                b.AtOrigin();
+                break;
         }
 
         return b.Build();
@@ -217,6 +234,86 @@ internal static class ChibiBodyMeshes
         }
     }
 
+    private static readonly Color StarGold = new("ffd465");
+
+    /// <summary>マントの中に着るワンピースの色。マントが映えるよう、明るく寄せる。</summary>
+    private static Color GetRobeColor(ChibiAppearance look) => Lighter(look.BottomColor, 0.42f);
+
+    /// <summary>金の縁取りと星の付いた長いマントと、その下のワンピース。スカートは <see cref="BuildSkirt"/> が作る。</summary>
+    private static void BuildMageCloak(LowPolyMeshBuilder b, ChibiAppearance look)
+    {
+        BuildSpats(b, look);
+        var robe = GetRobeColor(look);
+        b.Loft(8, robe, [new(0.09f, 0.062f, 0.054f), new(0.15f, 0.061f, 0.053f), new(0.215f, 0.07f, 0.05f), new(0.245f, 0.042f, 0.039f)], capped: false);
+        BuildBelt(b, 0.105f, 0.064f, 0.056f, look.LaceColor);
+
+        // 背中から裾へ大きく広がるマント。腕を通すため、下へ行くほど前を大きく開ける。外側の布と裏地の2枚を重ねる。
+        var cloak = Darker(look.TopColor, 0.12f);
+        var lining = Lighter(look.LaceColor, 0.3f);
+        ReadOnlySpan<(float Y, float Rx, float Rz, float Gap)> profile =
+        [
+            (-0.235f, 0.205f, 0.235f, 98f), (-0.212f, 0.2f, 0.228f, 98f), (-0.09f, 0.168f, 0.178f, 97f), (0.05f, 0.132f, 0.125f, 95f),
+            (0.15f, 0.108f, 0.09f, 88f), (0.21f, 0.094f, 0.07f, 62f), (0.246f, 0.06f, 0.056f, 42f), (0.262f, 0.05f, 0.05f, 40f),
+        ];
+        const int Points = 13;
+        foreach (var isLining in (ReadOnlySpan<bool>)[false, true])
+        {
+            var rings = new Vector3[profile.Length][];
+            for (var i = 0; i < profile.Length; i++)
+            {
+                var (y, rx, rz, gap) = profile[i];
+                rings[i] = new Vector3[Points];
+                for (var p = 0; p < Points; p++)
+                {
+                    // 裾ほど深く波打つ、縦のひだ。
+                    var fold = (p % 2 == 0 ? 1f : 0.93f) - (isLining ? 0.045f : 0f);
+                    var (sin, cos) = Mathf.SinCos(Mathf.DegToRad(Mathf.Lerp(gap, 360f - gap, p / (Points - 1f))));
+                    var depth = Mathf.Lerp(1f, fold, y < 0.1f ? 1f : 0.4f);
+                    rings[i][p] = new Vector3(rx * sin * depth, y, (-rz * cos * depth) + 0.004f);
+                }
+            }
+
+            b.Loft(rings, band => isLining ? lining : band is 0 or 6 ? StarGold : cloak, closed: false);
+            if (isLining)
+            {
+                continue;
+            }
+
+            // 前の縁を、肩から裾まで金の細い帯で縁取る。
+            foreach (var edge in (ReadOnlySpan<int>)[0, Points - 1])
+            {
+                for (var i = 0; i + 1 < profile.Length; i++)
+                {
+                    var (from, to) = (rings[i][edge], rings[i + 1][edge]);
+                    var (fromIn, toIn) = (rings[i][edge == 0 ? 1 : Points - 2], rings[i + 1][edge == 0 ? 1 : Points - 2]);
+                    var lift = new Vector3(Mathf.Sign(from.X) * 0.004f, 0f, -0.004f);
+                    b.Quad(from + lift, to + lift, to.Lerp(toIn, 0.3f) + lift, from.Lerp(fromIn, 0.3f) + lift, StarGold);
+                }
+            }
+        }
+
+        // 背中の大きな星と、まわりの小さな星。+Z を向けて貼る。
+        foreach (var (x, y, z, size) in (ReadOnlySpan<(float, float, float, float)>)[(0f, 0.02f, 0.146f, 0.05f), (0.075f, -0.09f, 0.178f, 0.026f), (-0.07f, -0.13f, 0.196f, 0.031f), (0.055f, 0.105f, 0.104f, 0.02f), (0.01f, -0.165f, 0.218f, 0.021f)])
+        {
+            b.At(new Vector3(x, y, z), new Vector3(20f, 180f + (x * 260f), x * 160f));
+            ChibiHeadMeshes.AddStar(b, size, 0.012f, StarGold);
+        }
+
+        // 胸元で留める、宝石をはめた星のブローチ。
+        b.At(new Vector3(0f, 0.214f, -0.056f), new Vector3(-14f, 0f, 0f));
+        ChibiHeadMeshes.AddStar(b, 0.033f, 0.012f, StarGold);
+        b.Glowing = true;
+        b.Icosphere(new Vector3(0f, 0f, -0.013f), new Vector3(0.012f, 0.012f, 0.008f), new Color("6fd8ff"), 0);
+        b.Glowing = false;
+        foreach (var side in (ReadOnlySpan<int>)[-1, 1])
+        {
+            b.At(new Vector3(side * 0.03f, 0.226f, -0.05f), new Vector3(0f, side * -20f, side * 24f));
+            b.Box(Vector3.Zero, new Vector3(0.05f, 0.012f, 0.01f), StarGold);
+        }
+
+        b.AtOrigin();
+    }
+
     private static void BuildShortsPelvis(LowPolyMeshBuilder b, ChibiAppearance look) =>
         b.Loft(8, look.BottomColor, [new(-0.072f, 0.018f, 0.038f), new(-0.046f, 0.052f, 0.054f), new(-0.014f, 0.08f, 0.07f), new(0.03f, 0.074f, 0.066f), new(0.076f, 0.062f, 0.056f)]);
 
@@ -262,6 +359,13 @@ internal static class ChibiBodyMeshes
             case OutfitStyle.FlareDress:
                 // ちょうちん袖。
                 b.Loft(7, top, [new(0.026f, 0.014f, 0.016f), new(0.014f, 0.036f, 0.038f), new(-0.026f, 0.047f, 0.047f), new(-0.056f, 0.034f, 0.034f)]);
+                break;
+            case OutfitStyle.MageCloak:
+                b.Loft(7, GetRobeColor(look),
+                [
+                    new(0.026f, 0.014f, 0.016f), new(0.014f, 0.034f, 0.036f), new(-0.03f, 0.042f, 0.042f), new(-0.062f, 0.048f, 0.048f, Color: StarGold),
+                    new(-0.076f, 0.049f, 0.049f),
+                ]);
                 break;
             case OutfitStyle.CardiganShorts:
                 b.Loft(7, top,
@@ -545,19 +649,30 @@ internal static class ChibiBodyMeshes
     public const float SwordTipY = -0.54f;
 
     /// <summary>体格に対して大きめの大剣の刃。原点は鍔の中心。</summary>
-    public static ArrayMesh BuildSwordBlade()
+    public static ArrayMesh BuildSwordBlade(WeaponSkin skin = WeaponSkin.Default)
     {
+        var palette = WeaponPalette.For(skin);
         var b = new LowPolyMeshBuilder(71) { ValueJitter = 0.04f };
         b.At(Vector3.Down * SwordGuardY);
         var steel = new Color("cfd9e8");
         var edge = new Color("eef4fa");
 
         // 中央が厚く、両側へ薄くなる刃。中央の面と刃先の面で色を変える。
-        ReadOnlySpan<(float Y, float Half)> profile = [(SwordGuardY - 0.02f, 0.105f), (0.2f, 0.125f), (-0.39f, 0.125f), (SwordTipY, 0.004f)];
+        // スキンでは根元から切っ先へ色を移すので、刃を細かく割る。
+        ReadOnlySpan<(float Y, float Half)> profile = palette is null
+            ? [(SwordGuardY - 0.02f, 0.105f), (0.2f, 0.125f), (-0.39f, 0.125f), (SwordTipY, 0.004f)]
+            : [(SwordGuardY - 0.02f, 0.105f), (0.2f, 0.125f), (0.05f, 0.12f), (-0.1f, 0.125f), (-0.25f, 0.12f), (-0.39f, 0.127f), (SwordTipY, 0.004f)];
+        b.Glowing = palette is { BodyGlows: true };
         for (var i = 0; i + 1 < profile.Length; i++)
         {
             var (y0, w0) = profile[i];
             var (y1, w1) = profile[i + 1];
+            if (palette is not null)
+            {
+                var t = i / (profile.Length - 2f);
+                (steel, edge) = (palette.GetBody(t), palette.Edge.Lerp(palette.GetBody(t), 0.25f));
+            }
+
             foreach (var z in (ReadOnlySpan<int>)[-1, 1])
             {
                 Vector3 Core(float x, float y, float w) => new(x * w * 0.6f, y, z * (w > 0.01f ? 0.03f : 0.002f));
@@ -567,18 +682,57 @@ internal static class ChibiBodyMeshes
             }
         }
 
+        b.Glowing = false;
+        if (palette is not null)
+        {
+            DecorateBlade(b, palette, skin);
+        }
+
         return b.Build();
     }
 
-    /// <summary>大剣の鍔・握り・柄頭。原点は握りの中心。</summary>
-    public static ArrayMesh BuildSwordHilt()
+    /// <summary>刃の両側に結晶や炎を生やす。黄金では、刃の中央に宝石を並べる。</summary>
+    private static void DecorateBlade(LowPolyMeshBuilder b, WeaponPalette palette, WeaponSkin skin)
     {
+        foreach (var side in (ReadOnlySpan<int>)[-1, 1])
+        {
+            for (var i = 0; i < 4; i++)
+            {
+                var y = 0.16f - (i * 0.155f) - (side > 0 ? 0.05f : 0f);
+                palette.AddSpike(b, new Vector3(side * 0.108f, y, 0f), new Vector3(side * 0.55f, -1f, 0f), 0.13f + (i % 2 * 0.05f), 0.027f, (i + 1) / 5f);
+            }
+
+            if (skin != WeaponSkin.Gold)
+            {
+                continue;
+            }
+
+            b.Glowing = true;
+            for (var i = 0; i < 3; i++)
+            {
+                b.Icosphere(new Vector3(0f, 0.19f - (i * 0.12f), side * 0.03f), new Vector3(0.03f, 0.04f, 0.014f) * (1f - (i * 0.17f)), palette.Gem, 0);
+            }
+
+            b.Glowing = false;
+            b.Box(new Vector3(0f, -0.21f, side * 0.031f), new Vector3(0.018f, 0.22f, 0.008f), palette.Trim);
+        }
+    }
+
+    /// <summary>大剣の鍔・握り・柄頭。原点は握りの中心。</summary>
+    public static ArrayMesh BuildSwordHilt(WeaponSkin skin = WeaponSkin.Default)
+    {
+        var palette = WeaponPalette.For(skin);
         var b = new LowPolyMeshBuilder(72) { ValueJitter = 0.04f };
-        var gold = new Color("f3bf4c");
+        var gold = palette?.Trim ?? new Color("f3bf4c");
         b.At(Vector3.Down * SwordGripY);
         b.Box(new Vector3(0f, SwordGuardY, 0f), new Vector3(0.4f, 0.085f, 0.11f), gold, 0.022f);
-        b.Icosphere(new Vector3(0f, SwordGuardY, 0f), new Vector3(0.05f, 0.05f, 0.075f), new Color("ef6a5a"));
-        b.Loft(6, Leather, [new(0.35f, 0.034f, 0.034f), new(0.4f, 0.038f, 0.038f), new(0.46f, 0.033f, 0.033f), new(0.52f, 0.038f, 0.038f), new(0.57f, 0.033f, 0.033f)]);
+        b.Icosphere(new Vector3(0f, SwordGuardY, 0f), new Vector3(0.05f, 0.05f, 0.075f), palette?.Gem ?? new Color("ef6a5a"));
+        foreach (var side in (ReadOnlySpan<int>)[-1, 1])
+        {
+            palette?.AddSpike(b, new Vector3(side * 0.18f, SwordGuardY, 0f), new Vector3(side, 0.45f, 0f), 0.14f, 0.036f, 0.4f);
+        }
+
+        b.Loft(6, palette?.Grip ?? Leather, [new(0.35f, 0.034f, 0.034f), new(0.4f, 0.038f, 0.038f), new(0.46f, 0.033f, 0.033f), new(0.52f, 0.038f, 0.038f), new(0.57f, 0.033f, 0.033f)]);
         b.Icosphere(new Vector3(0f, 0.585f, 0f), Vector3.One * 0.04f, gold);
         return b.Build();
     }

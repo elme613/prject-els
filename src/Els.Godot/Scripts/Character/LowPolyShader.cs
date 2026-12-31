@@ -4,6 +4,7 @@ namespace Els.Game.Character;
 
 /// <summary>
 /// 手塗りフィギュア風のシェーダー。頂点カラーに淡い塗りムラを重ね、影は黒ではなく青紫へ寄せる。
+/// 頂点カラーのアルファが0.3の面は、暗い所でも自分で光る（天使の輪や水晶）。
 /// 頂点カラーのアルファが1の面は顔。塗りムラを付けず、影も浅くして、顔テクスチャの発色を保つ。
 /// </summary>
 internal static class LowPolyShader
@@ -17,10 +18,15 @@ internal static class LowPolyShader
     private static readonly StringName OutlineAmount = "outline_amount";
     private static readonly StringName OutlineColor = "outline_color";
     private static readonly StringName OutlineWidth = "outline_width";
+    private static readonly StringName DimExempt = "dim_exempt";
 
     private const string Code = """
         shader_type spatial;
         render_mode cull_disabled, ambient_light_disabled, specular_disabled;
+
+        // 暗転の明るさ（1で通常、0で真っ暗）。背景だけに効かせ、キャラクターは dim_exempt で除く。
+        global uniform float freeze_dim;
+        uniform float dim_exempt : hint_range(0.0, 1.0) = 0.0;
 
         uniform vec3 shadow_tint : source_color = vec3(0.70, 0.64, 0.80);
         uniform vec3 light_tint : source_color = vec3(1.0, 0.93, 0.79);
@@ -85,7 +91,12 @@ internal static class LowPolyShader
 
             // 顔の影は、赤みを残した明るい色にする。
             ambient = mix(ambient, vec3(0.62, 0.53, 0.58), step(0.5, face_mask));
-            EMISSION = ALBEDO * ambient + glow_color * glow * 0.2;
+            float dim = mix(freeze_dim, 1.0, dim_exempt);
+            EMISSION = (ALBEDO * ambient + glow_color * glow * 0.2) * dim;
+
+            // 光る面。白く飛ばさず、色を保ったまま少しだけグローに掛ける。
+            float glowing = step(0.15, face_mask) * step(face_mask, 0.5);
+            EMISSION += base * glowing * 0.75 * dim;
         }
 
         void light() {
@@ -97,7 +108,8 @@ internal static class LowPolyShader
                 ramp = mix(0.40, 0.80, smoothstep(0.3, 0.8, half_lambert));
                 shade = 0.45;
             }
-            DIFFUSE_LIGHT += ramp * mix(shade, 1.0, ATTENUATION) * light_tint * LIGHT_COLOR / PI * light_strength;
+            DIFFUSE_LIGHT += ramp * mix(shade, 1.0, ATTENUATION) * light_tint * LIGHT_COLOR / PI * light_strength
+                * mix(freeze_dim, 1.0, dim_exempt);
         }
         """;
 
@@ -130,10 +142,12 @@ internal static class LowPolyShader
     private static Shader? _outlineShader;
 
     /// <param name="paintScale">塗りムラの細かさ。遠くに置く大きな物ほど下げて、ちらつかない大きな筆致にする。</param>
-    public static ShaderMaterial CreateMaterial(float paintScale = 1f)
+    /// <param name="dimExempt">暗転で暗くしないか。キャラクターと飛び道具は true、背景は false。</param>
+    public static ShaderMaterial CreateMaterial(float paintScale = 1f, bool dimExempt = false)
     {
         var material = new ShaderMaterial { Shader = _shader ??= new Shader { Code = Code } };
         material.SetShaderParameter(PaintScale, paintScale);
+        material.SetShaderParameter(DimExempt, dimExempt ? 1f : 0f);
         material.NextPass = new ShaderMaterial { Shader = _outlineShader ??= new Shader { Code = OutlineCode } };
         return material;
     }

@@ -159,7 +159,7 @@ public partial class Projectiles3D : Node3D
     private static Look CreateLook(ProjectileKind kind, Mesh mesh, float heat = 0f)
     {
         var color = GetColor(kind);
-        var material = LowPolyShader.CreateMaterial();
+        var material = LowPolyShader.CreateMaterial(dimExempt: true);
         LowPolyShader.SetGlow(material, color, heat, Colors.White, 0f);
         var glow = ViewParts.CreateGlowMaterial();
         glow.AlbedoColor = color with { A = 0.75f };

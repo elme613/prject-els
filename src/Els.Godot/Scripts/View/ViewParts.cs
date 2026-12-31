@@ -59,6 +59,14 @@ internal static class ViewParts
         _ => "大剣",
     };
 
+    /// <summary>強化カードの希少度の色。Common は銀、Rare は青、Epic は金がかった紫。</summary>
+    public static Color GetRarityColor(UpgradeRarity rarity) => rarity switch
+    {
+        UpgradeRarity.Rare => new Color("4aa8ff"),
+        UpgradeRarity.Epic => new Color("c77bff"),
+        _ => new Color("c3cfdc"),
+    };
+
     /// <summary>HUDのパネルに共通の、半透明の角丸背景。</summary>
     public static StyleBoxFlat CreatePanelStyle() => new()
     {

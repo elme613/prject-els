@@ -7,7 +7,7 @@ namespace Els.Game.View;
 [GlobalClass]
 public partial class BattleHud : CanvasLayer
 {
-    private const float CurtainAlpha = 0.58f;
+    private const float CurtainAlpha = 0f; // 暗転は背景だけを暗くする3Dの幕で行う。
 
     /// <summary>炸裂の瞬間に画面を染める光の濃さと、消える速さ。</summary>
     private const float FlashAlpha = 0.34f;
@@ -45,12 +45,16 @@ public partial class BattleHud : CanvasLayer
     private Label _trainingBadge = null!;
     private Label _weaponLabel = null!;
     private HBoxContainer _slotRow = null!;
+    private VBoxContainer _build = null!;
 
     /// <summary>ダンジョンの進行・ボスHP・結果の表示。</summary>
     public DungeonHud Dungeon { get; private set; } = null!;
 
     /// <summary>オンラインの試合だけで使う、全員のHP・対戦の合図と勝敗の表示。</summary>
     public MatchHud Match { get; private set; } = null!;
+
+    /// <summary>ラン中か。武器は出撃したときのまま変えられない。変えたら <see cref="Setup"/> を呼び直す。</summary>
+    public bool InRun { get; set; }
 
     /// <summary>オンラインの試合中か。変えたら <see cref="Setup"/> を呼び直す。</summary>
     public bool InMatch { get; set; }
@@ -79,7 +83,7 @@ public partial class BattleHud : CanvasLayer
     public void Setup(FighterSpec spec)
     {
         // 試合中は武器も敵AIも変えられないので、切り替えの案内を出さない。
-        _weaponLabel.Text = $"武器 : {ViewParts.GetWeaponName(spec.Weapon)}{(InMatch ? "" : "   [1]大剣  [2]弓  [3]杖")}";
+        _weaponLabel.Text = $"武器 : {ViewParts.GetWeaponName(spec.Weapon)}{(InMatch || InRun ? "" : "   [1]大剣  [2]弓  [3]杖")}";
         _aiLabel.Visible = !InMatch;
         foreach (var child in _slotRow.GetChildren())
         {
@@ -164,10 +168,48 @@ public partial class BattleHud : CanvasLayer
         UpdateCutIn(delta);
     }
 
-    /// <summary>敵AIの状態の表示を切り替える。一時停止中のオプション画面からも呼ばれる。</summary>
+    /// <summary>このランで取った強化カードの一覧を出す。1枚もなければ何も出さない。</summary>
+    public void ShowBuild(in UpgradeStackCounts cards)
+    {
+        foreach (var child in _build.GetChildren())
+        {
+            _build.RemoveChild(child);
+            child.QueueFree();
+        }
+
+        foreach (var card in UpgradeCatalog.All)
+        {
+            var count = cards[card.Id];
+            if (count == 0)
+            {
+                continue;
+            }
+
+            var color = ViewParts.GetRarityColor(card.Rarity);
+            var style = new StyleBoxFlat
+            {
+                BgColor = new Color(0.05f, 0.07f, 0.12f, 0.78f), BorderColor = color, BorderWidthLeft = 4, ContentMarginLeft = 10f, ContentMarginRight = 10f,
+                ContentMarginTop = 1f, ContentMarginBottom = 1f,
+            };
+            style.SetCornerRadiusAll(4);
+            var label = new Label
+            {
+                Text = count > 1 ? $"{card.DisplayName} ×{count}" : card.DisplayName,
+                Modulate = Colors.White,
+                SizeFlagsHorizontal = Control.SizeFlags.ShrinkBegin,
+                TooltipText = card.Description,
+            };
+            label.AddThemeFontSizeOverride("font_size", 13);
+            label.AddThemeColorOverride("font_color", color.Lightened(0.35f));
+            label.AddThemeStyleboxOverride("normal", style);
+            _build.AddChild(label);
+        }
+    }
+
     /// <summary>トレーニングモードの表示を切り替える。</summary>
     public void ShowTraining(bool training) => _trainingBadge.Visible = training;
 
+    /// <summary>敵AIの状態の表示を切り替える。一時停止中のオプション画面からも呼ばれる。</summary>
     public void ShowEnemyAi(bool enabled)
     {
         if (_shownAi == enabled)
@@ -292,8 +334,11 @@ public partial class BattleHud : CanvasLayer
         _meditationBadge = AddBadge(badges, "集中モード", new Color("1c7fa6"));
         _mpGainBadge = AddBadge(badges, string.Empty, new Color("2b52c8"));
         _seriousBadge = AddBadge(badges, string.Empty, new Color("c83a1c"));
-        _trainingBadge = AddBadge(badges, "トレーニングモード（Rキーでダンジョン開始）", new Color("1c7fa6"));
+        _trainingBadge = AddBadge(badges, "トレーニングモード（Rキーで出撃）", new Color("1c7fa6"));
         _trainingBadge.Visible = false;
+        _build = new VBoxContainer { Name = "Build", MouseFilter = Control.MouseFilterEnum.Ignore };
+        _build.AddThemeConstantOverride("separation", 3);
+        status.AddChild(_build);
     }
 
     private static Label AddNote(Control parent, Color color)

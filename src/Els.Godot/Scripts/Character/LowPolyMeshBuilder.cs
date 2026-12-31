@@ -15,6 +15,9 @@ internal readonly record struct Ring(float Y, float Rx, float Rz, float X = 0f, 
 /// </remarks>
 internal sealed class LowPolyMeshBuilder(int seed)
 {
+    /// <summary>光る面の印にする、頂点カラーのアルファ。</summary>
+    private const float GlowAlpha = 0.3f;
+
     private readonly List<Vector3> _vertices = [];
     private readonly List<Vector3> _normals = [];
     private readonly List<Color> _colors = [];
@@ -32,6 +35,9 @@ internal sealed class LowPolyMeshBuilder(int seed)
 
     /// <summary>頂点を不規則にずらす量(m)。同じ位置の頂点は同じだけ動くので、面の間に隙間はできない。</summary>
     public float Wobble { get; set; }
+
+    /// <summary>以降に追加する面を、照明によらず自分で光って見せるか。</summary>
+    public bool Glowing { get; set; }
 
     /// <summary>できあがったメッシュ全体に最後に掛ける拡大率。体格に合わせて服ごと伸ばすときに使う。</summary>
     public Vector3 OutputScale { get; init; } = Vector3.One;
@@ -367,14 +373,14 @@ internal sealed class LowPolyMeshBuilder(int seed)
         return ((h ^ (h >> 16)) % 2001u / 1000f) - 1f;
     }
 
-    /// <summary>色ムラ。頂点カラーのアルファは顔テクスチャの印なので、通常の面では 0 にする。</summary>
+    /// <summary>色ムラ。頂点カラーのアルファは面の種類の印で、顔は1、光る面は <see cref="GlowAlpha"/>、通常の面は0。</summary>
     private Color Jitter(Color color, float amount)
     {
         color.ToHsv(out var h, out var s, out var v);
         h = Mathf.PosMod(h + (Next() * HueJitter * amount), 1f);
         s = Mathf.Clamp(s * (1f + (Next() * 0.06f * amount)), 0f, 1f);
         v = Mathf.Clamp(v * (1f + (Next() * ValueJitter * amount)), 0f, 1f);
-        return Color.FromHsv(h, s, v, 0f);
+        return Color.FromHsv(h, s, v, Glowing ? GlowAlpha : 0f);
     }
 
     private float Next() => (_random.NextSingle() * 2f) - 1f;

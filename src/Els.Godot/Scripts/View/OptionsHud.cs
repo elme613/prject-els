@@ -49,6 +49,9 @@ public partial class OptionsHud : CanvasLayer
     private CheckButton _infiniteHpMp = null!;
     private CheckButton _enemyAi = null!;
     private CheckButton _training = null!;
+    private CheckButton _unlockAll = null!;
+    private Control _trainingSection = null!;
+    private HBoxContainer _footer = null!;
     private Label _keyHeading = null!;
     private Label _hint = null!;
 
@@ -77,6 +80,9 @@ public partial class OptionsHud : CanvasLayer
 
     /// <summary>トレーニングモードのスイッチが操作された。</summary>
     public event Action<bool>? TrainingChanged;
+
+    /// <summary>レア着せ替えの一時解放のスイッチが操作された。</summary>
+    public event Action<bool>? UnlockAllChanged;
 
     /// <summary>着せ替えが操作された。</summary>
     public event Action<ChibiAppearance>? AppearanceChanged;
@@ -131,13 +137,31 @@ public partial class OptionsHud : CanvasLayer
         };
         rows.AddChild(new HSeparator());
 
-        var footer = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
-        rows.AddChild(footer);
-        AddButton(footer, "閉じる (ESC)", () => SetOpen(false)).CustomMinimumSize = new Vector2(180f, 36f);
+        _footer = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
+        _footer.AddThemeConstantOverride("separation", 12);
+        rows.AddChild(_footer);
+        AddButton(_footer, "閉じる (ESC)", () => SetOpen(false)).CustomMinimumSize = new Vector2(180f, 36f);
 
         panel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.CenterRight, Control.LayoutPresetMode.Minsize, (int)PanelMargin);
         panel.GrowHorizontal = Control.GrowDirection.Begin;
         panel.GrowVertical = Control.GrowDirection.Both;
+    }
+
+    /// <summary>「閉じる」の横に、ウインドウを閉じてから行う操作を足す。</summary>
+    public void AddFooterAction(string text, Action pressed) => AddButton(_footer, text, () =>
+    {
+        SetOpen(false);
+        pressed();
+    }).CustomMinimumSize = new Vector2(180f, 36f);
+
+    /// <summary>戦闘のない画面で、トレーニングモードの切り替えを隠す。</summary>
+    public void HideTraining() => _trainingSection.Visible = false;
+
+    /// <summary>今使えるレアパーツと、一時解放のスイッチの状態を反映する。</summary>
+    public void SetUnlocks(UnlockSet unlocks, bool unlockAll)
+    {
+        _customizer.SetUnlocks(unlocks);
+        ShowSwitch(_unlockAll, unlockAll);
     }
 
     /// <summary>キー設定と、今の音量（0〜1）・ミュートの状態を画面へ反映する。</summary>
@@ -202,7 +226,7 @@ public partial class OptionsHud : CanvasLayer
         GetViewport().SetInputAsHandled();
     }
 
-    private void SetOpen(bool open)
+    public void SetOpen(bool open)
     {
         if (Visible == open)
         {
@@ -314,16 +338,21 @@ public partial class OptionsHud : CanvasLayer
 
     private void BuildPracticeSection(Control parent)
     {
-        AddLabel(parent, "トレーニングモード", 17).Modulate = HeadingColor;
-        _training = AddSwitch(parent, "トレーニングモード ON / OFF", "ON : 敵が動かず倒しても復活する練習場（R キーでダンジョン開始）", on => TrainingChanged?.Invoke(on));
-        parent.AddChild(new HSeparator());
+        var training = new VBoxContainer();
+        training.AddThemeConstantOverride("separation", 8);
+        parent.AddChild(training);
+        _trainingSection = training;
+        AddLabel(training, "トレーニングモード", 17).Modulate = HeadingColor;
+        _training = AddSwitch(training, "トレーニングモード ON / OFF", "ON : 敵が動かず倒しても復活する練習場（R キーで出撃）", on => TrainingChanged?.Invoke(on));
+        training.AddChild(new HSeparator());
         AddLabel(parent, "敵AI", 17).Modulate = HeadingColor;
         _enemyAi = AddSwitch(parent, "敵AI ON / OFF", "ON : 実戦　　OFF : 動かない練習カカシ（B キーでも切替）", on => EnemyAiChanged?.Invoke(on));
         parent.AddChild(new HSeparator());
         AddLabel(parent, "デバッグ機能", 17).Modulate = HeadingColor;
         _zeroCooldowns = AddSwitch(parent, "CD 0秒", "スキルの再使用待ちをなくす", on => ZeroCooldownsChanged?.Invoke(on));
         _infiniteHpMp = AddSwitch(parent, "HP / MP 無限", "HPとMPを常に最大に保つ（F5 キーでも切替）", on => InfiniteHpMpChanged?.Invoke(on));
-        AddLabel(parent, "スイッチの設定は、R キーでやり直しても残ります。\nF12 キー : 画面右上のデバッグ表示を切替", 13).Modulate = HintColor;
+        _unlockAll = AddSwitch(parent, "全レア着せ替え一時解放", "未解放の帽子・服・武器スキンも試せる（ゲームを終了すると戻る）", on => UnlockAllChanged?.Invoke(on));
+        AddLabel(parent, "スイッチの設定は、ランをやり直しても残ります。\nF12 キー : 画面右上のデバッグ表示を切替", 13).Modulate = HintColor;
     }
 
     /// <summary>はみ出したら縦にスクロールする、タブ1枚分の入れ物を作る。</summary>

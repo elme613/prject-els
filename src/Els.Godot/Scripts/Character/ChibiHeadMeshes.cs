@@ -130,13 +130,16 @@ internal static class ChibiHeadMeshes
         return b.Build();
     }
 
+    /// <summary>頭をすっぽり覆い、髪を中に収める帽子か。王冠と天使の輪は、ふくらませた髪の上に載せる。</summary>
+    private static bool CoversHair(HatStyle hat) => hat is not (HatStyle.None or HatStyle.Crown or HatStyle.Halo);
+
     /// <summary>頭頂と後頭部を覆う髪。裾はぎざぎざにする。</summary>
     private static void BuildHairCap(LowPolyMeshBuilder b, ChibiAppearance look)
     {
         var hair = look.HairColor;
 
         // 帽子の中に収める必要がないときは、少しふくらませる。
-        var volume = look.Hat == HatStyle.None ? 1.13f : 1.06f;
+        var volume = CoversHair(look.Hat) ? 1.06f : 1.13f;
         ReadOnlySpan<float> heights = [0.06f, 0.1f, 0.15f, 0.176f];
         for (var i = 0; i + 1 < heights.Length; i++)
         {
@@ -207,7 +210,7 @@ internal static class ChibiHeadMeshes
         };
         foreach (var bang in bangs)
         {
-            AddBang(b, bang, look.Hat == HatStyle.None ? 0.15f : 0.125f, hair);
+            AddBang(b, bang, CoversHair(look.Hat) ? 0.125f : 0.15f, hair);
         }
 
         // 頬の輪郭にかぶさる横髪。
@@ -359,6 +362,9 @@ internal static class ChibiHeadMeshes
             HatStyle.Beret => (12f, 7f),
             HatStyle.Mushroom => (13f, 3f),
             HatStyle.PomBeanie => (12f, 3f),
+            HatStyle.Crown => (5f, 7f),
+            HatStyle.Witch => (15f, 5f),
+            HatStyle.Halo => (9f, 0f),
             _ => (13f, 0f),
         };
         return new Transform3D(Basis.FromEuler(new Vector3(pitch, 0f, roll) * (Mathf.Pi / 180f)), Vector3.Zero);
@@ -386,6 +392,15 @@ internal static class ChibiHeadMeshes
                 break;
             case HatStyle.Mushroom:
                 BuildMushroom(b, look);
+                break;
+            case HatStyle.Crown:
+                BuildCrown(b, look);
+                break;
+            case HatStyle.Witch:
+                BuildWitchHat(b, look);
+                break;
+            case HatStyle.Halo:
+                BuildHalo(b);
                 break;
         }
 
@@ -584,6 +599,175 @@ internal static class ChibiHeadMeshes
         b.ValueJitter = 0.09f;
         b.Icosphere(Vector3.Zero, Vector3.One * 0.108f, look.HatColor);
         b.Wobble = 0f;
+    }
+
+    /// <summary>宝石をはめた黄金の帯から、先に真珠の付いた山が立つ王冠。中には帽子の色のふっくらした布を入れる。</summary>
+    private static void BuildCrown(LowPolyMeshBuilder b, ChibiAppearance look)
+    {
+        const int Peaks = 6;
+        const float Base = 0.128f;
+        var gold = new Color("ffcb45");
+        var shade = new Color("dd8f2a");
+        b.ValueJitter = 0.09f;
+
+        // 帯の上の縁は、山と谷が交互に並ぶ。山の先ほど外へ開かせる。
+        foreach (var (inset, color) in (ReadOnlySpan<(float, Color)>)[(0f, gold), (0.012f, shade)])
+        {
+            Vector3[] Wall(float y, float radius) => GetCrownRing(Peaks * 2, _ => Base + y, _ => radius - inset);
+            Vector3[] rim = GetCrownRing(Peaks * 2, i => Base + (i % 2 == 0 ? 0.168f : 0.082f), i => (i % 2 == 0 ? 0.226f : 0.2f) - inset);
+            b.Loft([Wall(0f, 0.19f), Wall(0.056f, 0.194f), rim], _ => color);
+        }
+
+        // 帯の上下を縁取る、太い輪。
+        AddCrownBand(b, Base, 0.196f, 0.02f, shade);
+        AddCrownBand(b, Base + 0.056f, 0.2f, 0.015f, new Color("ffe08a"));
+        b.Ellipsoid(new Vector3(0f, Base + 0.05f, 0f), new Vector3(0.18f, 0.085f, 0.17f), look.HatColor, 10, 6);
+
+        ReadOnlySpan<Color> gems = [new("f2456b"), new("4fc3f7"), new("5fd98a")];
+        for (var i = 0; i < Peaks; i++)
+        {
+            var (sin, cos) = Mathf.SinCos(Mathf.Tau * i / Peaks);
+            b.Transform = new Transform3D(new Basis(Vector3.Up, -Mathf.Tau * i / Peaks), new Vector3(sin * 0.2f, Base + 0.03f, -cos * 0.19f));
+            b.Glowing = true;
+            b.Icosphere(Vector3.Zero, i == 0 ? new Vector3(0.036f, 0.04f, 0.02f) : new Vector3(0.022f, 0.022f, 0.015f), gems[i % gems.Length], i == 0 ? 1 : 0);
+            b.Glowing = false;
+            b.AtOrigin();
+            b.Icosphere(new Vector3(sin * 0.227f, Base + 0.178f, -cos * 0.216f), Vector3.One * (i == 0 ? 0.026f : 0.021f), Cream);
+        }
+    }
+
+    /// <summary>頭の形に合わせてわずかに前後へつぶした、王冠の断面。最初の点が正面に来る。</summary>
+    private static Vector3[] GetCrownRing(int points, Func<int, float> getY, Func<int, float> getRadius)
+    {
+        var ring = new Vector3[points];
+        for (var i = 0; i < points; i++)
+        {
+            var (sin, cos) = Mathf.SinCos(Mathf.Tau * i / points);
+            ring[i] = new Vector3(sin * getRadius(i), getY(i), -cos * getRadius(i) * 0.95f);
+        }
+
+        return ring;
+    }
+
+    private static void AddCrownBand(LowPolyMeshBuilder b, float y, float radius, float height, Color color)
+    {
+        Vector3[] Edge(float offset, float r) => GetCrownRing(12, _ => y + offset, _ => r);
+        b.Loft([Edge(-height * 0.5f, radius - 0.012f), Edge(-height * 0.35f, radius + 0.004f), Edge(height * 0.35f, radius + 0.004f), Edge(height * 0.5f, radius - 0.012f)], _ => color);
+    }
+
+    /// <summary>波打つ大きなツバと、途中でくたっと折れ曲がった先端の魔女帽。リボンに星のバックルを付ける。</summary>
+    private static void BuildWitchHat(LowPolyMeshBuilder b, ChibiAppearance look)
+    {
+        var cloth = Shade(look.HatColor, 0.3f);
+        var lining = Shade(look.HatColor, 0.48f);
+        var ribbon = look.HatAccentColor.Lerp(look.LaceColor, 0.45f);
+
+        // ツバ。前後は少し上へ反らせて顔を見せ、左右は下げる。
+        const int Sides = 20;
+        Vector3[] Brim(float radius, float y, float wave)
+        {
+            var ring = new Vector3[Sides];
+            for (var i = 0; i < Sides; i++)
+            {
+                var angle = Mathf.Tau * i / Sides;
+                var (sin, cos) = Mathf.SinCos(angle);
+                var lift = ((cos * cos) - (0.75f * sin * sin)) * 0.05f * wave;
+                ring[i] = new Vector3(sin * radius, y + lift + (Mathf.Sin((angle * 5f) + 0.6f) * 0.009f * wave), -cos * radius * 0.96f);
+            }
+
+            return ring;
+        }
+
+        b.Loft([Brim(0.2f, 0.07f, 0f), Brim(0.31f, 0.046f, 0.6f), Brim(0.41f, 0.048f, 1f)], _ => lining);
+        b.Loft([Brim(0.41f, 0.048f, 1f), Brim(0.416f, 0.06f, 1f), Brim(0.4f, 0.07f, 1f)], _ => ribbon);
+        b.Loft([Brim(0.4f, 0.07f, 1f), Brim(0.31f, 0.074f, 0.6f), Brim(0.225f, 0.1f, 0f)], _ => cloth);
+
+        // 上へ行くほど横へ流れ、最後は垂れ下がる、しわの寄ったとんがり。
+        b.Wobble = 0.006f;
+        b.Loft(12, cloth,
+        [
+            new(0.085f, 0.232f, 0.224f, Color: ribbon), new(0.15f, 0.226f, 0.216f), new(0.156f, 0.216f, 0.207f), new(0.24f, 0.18f, 0.172f, 0.006f, 0.012f),
+            new(0.262f, 0.184f, 0.176f, 0.01f, 0.016f), new(0.35f, 0.126f, 0.12f, 0.024f, 0.034f), new(0.37f, 0.128f, 0.122f, 0.03f, 0.038f),
+            new(0.45f, 0.08f, 0.078f, 0.07f, 0.056f),
+        ]);
+        b.Wobble = 0f;
+
+        // 折れた先端は、横倒しにして継ぐ。
+        b.At(new Vector3(0.066f, 0.44f, 0.054f), new Vector3(8f, 0f, -62f));
+        b.Loft(8, cloth, [new(-0.02f, 0.074f, 0.074f), new(0.05f, 0.064f, 0.062f), new(0.115f, 0.042f, 0.042f, 0.012f), new(0.2f, 0.004f, 0.004f, 0.05f)]);
+        b.AtOrigin();
+        b.Glowing = true;
+        var star = new Color("ffd95a");
+        b.Icosphere(new Vector3(0.262f, 0.496f, 0.076f), Vector3.One * 0.027f, star, 0);
+        b.Glowing = false;
+
+        // 正面の星のバックルと、ツバの上に散らした小さな星。
+        b.At(new Vector3(0f, 0.126f, -0.222f), new Vector3(8f, 0f, 0f));
+        AddStar(b, 0.075f, 0.022f, star);
+        foreach (var (azimuth, height, distance, size) in (ReadOnlySpan<(float, float, float, float)>)[(58f, 0.27f, 0.178f, 0.036f), (-46f, 0.21f, 0.198f, 0.03f), (-104f, 0.3f, 0.146f, 0.034f), (150f, 0.24f, 0.188f, 0.036f)])
+        {
+            var facing = new Basis(Vector3.Up, Mathf.DegToRad(-azimuth));
+            b.Transform = new Transform3D(facing * new Basis(Vector3.Right, Mathf.DegToRad(22f)), (facing * new Vector3(0f, 0f, -distance)) + (Vector3.Up * height));
+            AddStar(b, size, 0.012f, star);
+        }
+
+        b.AtOrigin();
+    }
+
+    /// <summary>正面(-Z)を向いた、丸みのある星。</summary>
+    internal static void AddStar(LowPolyMeshBuilder b, float radius, float depth, Color color)
+    {
+        Span<Vector2> outline = stackalloc Vector2[10];
+        for (var i = 0; i < outline.Length; i++)
+        {
+            var (sin, cos) = Mathf.SinCos(Mathf.Tau * i / outline.Length);
+            outline[i] = new Vector2(sin, cos) * radius * (i % 2 == 0 ? 1f : 0.52f);
+        }
+
+        b.Plate(outline, depth, color);
+    }
+
+    /// <summary>頭の上に浮かぶ、光る輪。小さな羽と星を添える。</summary>
+    private static void BuildHalo(LowPolyMeshBuilder b)
+    {
+        const int Segments = 20;
+        const int Sides = 6;
+        const float Y = 0.3f;
+        const float Radius = 0.17f;
+        const float Thickness = 0.026f;
+        b.ValueJitter = 0.035f;
+        b.Glowing = true;
+
+        // 断面を1周分つないだ輪。最初の断面を最後にも置いて閉じる。
+        var rings = new Vector3[Segments + 1][];
+        for (var i = 0; i <= Segments; i++)
+        {
+            var (sin, cos) = Mathf.SinCos(Mathf.Tau * (i % Segments) / Segments);
+            rings[i] = new Vector3[Sides];
+            for (var j = 0; j < Sides; j++)
+            {
+                var (tubeSin, tubeCos) = Mathf.SinCos(Mathf.Tau * j / Sides);
+                var radius = Radius + (tubeCos * Thickness);
+                rings[i][j] = new Vector3(sin * radius, Y + (tubeSin * Thickness * 0.8f), -cos * radius);
+            }
+        }
+
+        b.Loft(rings, band => band % 5 == 0 ? new Color("ffd768") : new Color("f2b02e"));
+        b.At(new Vector3(0f, Y, -Radius - 0.02f));
+        AddStar(b, 0.056f, 0.02f, new Color("ffcf4a"));
+        foreach (var side in (ReadOnlySpan<int>)[-1, 1])
+        {
+            // 輪の左右から広がる小さな羽。
+            b.At(new Vector3(side * (Radius + 0.01f), Y, 0f), new Vector3(0f, side * -20f, side * 16f));
+            for (var i = 0; i < 3; i++)
+            {
+                var tip = new Vector3(side * (0.115f - (i * 0.024f)), 0.06f - (i * 0.044f), 0.01f);
+                b.Quad(new Vector3(0f, 0.02f - (i * 0.012f), -0.008f), tip + new Vector3(side * -0.03f, 0.022f, 0f), tip, new Vector3(0f, -0.012f - (i * 0.008f), 0.008f), new Color("fffaf0"));
+            }
+        }
+
+        b.AtOrigin();
+        b.Glowing = false;
     }
 
     private static void BuildMushroom(LowPolyMeshBuilder b, ChibiAppearance look)

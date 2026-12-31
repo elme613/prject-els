@@ -15,7 +15,7 @@ namespace Els.Game.Main;
 /// <summary>
 /// 入力収集 → 60Hz固定のSim更新 → 補間描画、の順に全体を駆動する。
 /// Simの状態を持つのはこのクラスだけで、各Viewは渡された状態を表示するだけにする。
-/// ここではソロの進行と、ソロ・オンライン共通の描画を受け持つ。オンラインの試合は BattleRunner.Online.cs にある。
+/// ここでは練習場の進行と、全モード共通の描画を受け持つ。ランは BattleRunner.Run.cs、オンラインの試合は BattleRunner.Online.cs にある。
 /// </summary>
 [GlobalClass]
 public partial class BattleRunner : Node3D
@@ -93,7 +93,7 @@ public partial class BattleRunner : Node3D
     private int _localPlayer;
     private bool _hasEnemies = true;
 
-    /// <summary>トレーニングモードか。敵は動かず、倒しても復活し、ダンジョンは進行しない。</summary>
+    /// <summary>練習場か。敵は動かず、倒しても復活する。</summary>
     private bool _training = true;
 
     /// <summary>カメラが追うプレイヤー。</summary>
@@ -112,6 +112,13 @@ public partial class BattleRunner : Node3D
     private AreaBarrier3D[] _barriers = [];
     private HitSparks3D _sparks = null!;
     private EffectParticles3D _particles = null!;
+
+    /// <summary>暗転の明るさ。1で通常、暗転中は背景と空と太陽だけを落とす。</summary>
+    private float _freezeDim = 1f;
+    private DirectionalLight3D _sun = null!;
+    private Godot.Environment _environment = null!;
+    private float _sunEnergy = 1f;
+    private Color _fogColor;
     private Shockwaves3D _shockwaves = null!;
     private Projectiles3D _projectileView = null!;
 
@@ -167,18 +174,22 @@ public partial class BattleRunner : Node3D
         Audio.Muted = _gameOptions.Muted;
 
         _spec = Spec?.ToSpec() ?? FighterSpec.Default;
-        _spec = _spec with { Weapon = _gameOptions.Weapon, Skills = _skillLoadouts.TableFor(_gameOptions.Weapon) };
+        Save ??= SaveManager.Load(_gameOptions);
+        _spec = _spec with { Weapon = Save.Weapon, Skills = _skillLoadouts.TableFor(Save.Weapon) };
         for (var i = 0; i < DungeonRules.MinionCount; i++)
         {
             _enemies[i] = new EnemyView3D(EnemyMeshes.CreateMinion(i)) { Name = $"Minion{i + 1}", StatusHeight = 1.6f + (i % 2 * 0.42f) };
         }
 
         _enemies[^1] = new EnemyView3D(BossMeshes.Create()) { Name = "Boss" };
+        var floor3 = new RunRules(Stage.Map, _spec).GetActiveMap(new RunState { Floor = RunRules.EliteFloor });
         _barriers =
         [
             new AreaBarrier3D { Name = "Area1Exit", S = DungeonRules.Area1MaxS },
             new AreaBarrier3D { Name = "Area2Entrance", S = DungeonRules.Area2MinS, Outward = -1 },
             new AreaBarrier3D { Name = "Area2Exit", S = DungeonRules.Area2MaxS },
+            new AreaBarrier3D { Name = "Floor3Entrance", S = floor3.MinS, Outward = -1 },
+            new AreaBarrier3D { Name = "Floor3Exit", S = floor3.MaxS },
             new AreaBarrier3D { Name = "BossEntrance", S = DungeonRules.BossAreaMinS, Outward = -1 },
         ];
         foreach (var node in (ReadOnlySpan<Node3D>)[.. _enemies, .. _barriers])
@@ -190,6 +201,17 @@ public partial class BattleRunner : Node3D
         Stage.AddChild(_sparks);
         _particles = new EffectParticles3D { Name = "EffectParticles" };
         Stage.AddChild(_particles);
+        if (!RenderingServer.GlobalShaderParameterGetList().Contains("freeze_dim"))
+        {
+            RenderingServer.GlobalShaderParameterAdd("freeze_dim", RenderingServer.GlobalShaderParameterType.Float, 1f);
+        }
+
+        _sun = GetNode<DirectionalLight3D>("Sun");
+        _sunEnergy = _sun.LightEnergy;
+        var worldEnvironment = GetNode<WorldEnvironment>("WorldEnvironment");
+        _environment = (Godot.Environment)worldEnvironment.Environment.Duplicate();
+        worldEnvironment.Environment = _environment;
+        _fogColor = _environment.FogLightColor;
         _shockwaves = new Shockwaves3D { Name = "Shockwaves" };
         Stage.AddChild(_shockwaves);
         _projectileView = new Projectiles3D { Name = "Projectiles" };
@@ -197,7 +219,7 @@ public partial class BattleRunner : Node3D
         BattleHud.Setup(_spec);
         _fighters.Add(Fighter);
         Fighter.SetWeapon(_spec.Weapon);
-        _soloAppearance = _gameOptions.Appearance ?? ChibiAppearance.CreateRandom(new Random());
+        _soloAppearance = Save.Appearance;
         Fighter.ApplyAppearance(_soloAppearance);
         Hud.CooldownResetRequested += ResetCooldowns;
         Hud.InfiniteHpMpToggled += ToggleInfiniteHpMp;
@@ -206,7 +228,20 @@ public partial class BattleRunner : Node3D
         AddSkillWindow();
         AddLobby();
         AddUpdate();
-        ResetAll(training: true);
+        AddRunOverlays();
+        if (Launch == StageLaunch.Run)
+        {
+            StartRun();
+        }
+        else
+        {
+            StartTraining();
+        }
+
+        if (Launch == StageLaunch.Online)
+        {
+            _lobby.SetOpen(true);
+        }
     }
 
     public override void _PhysicsProcess(double delta)
@@ -224,10 +259,10 @@ public partial class BattleRunner : Node3D
             return;
         }
 
-        if (Input.IsActionJustPressed(ResetAction))
+        if (Input.IsActionJustPressed(ResetAction) && _run is null or { Run.IsFinished: true })
         {
-            // Rキーでダンジョンを開始（やり直し）する。
-            ResetAll(training: false);
+            // Rキーで出撃する。途中の強化を失わないよう、ランの最中は効かない。
+            StartRun();
         }
         else if (Input.IsActionJustPressed(RespawnDummyAction))
         {
@@ -239,7 +274,8 @@ public partial class BattleRunner : Node3D
             ResetCooldowns();
         }
 
-        for (var i = 0; i < WeaponActions.Length; i++)
+        // ランの武器は、出撃したときのまま変えられない。
+        for (var i = 0; _run is null && i < WeaponActions.Length; i++)
         {
             if (Input.IsActionJustPressed(WeaponActions[i]))
             {
@@ -247,13 +283,16 @@ public partial class BattleRunner : Node3D
             }
         }
 
-        ApplyDebugSettings();
-        HoldFrame();
-        DungeonSim.Step(_rules, ReadInput(), EnemyAiEnabled && !_training, _current, _ai, ref _bossAi, _events, ref _world, ref _dungeon, _projectiles);
-        if (_training)
+        if (_run is { } run)
         {
-            ReviveTrainingDummies();
+            StepRun(run);
+            return;
         }
+
+        ApplyDebugSettings(ref _world);
+        HoldFrame();
+        DungeonSim.Step(_rules, ReadInput(), enemyAiEnabled: false, _current, _ai, ref _bossAi, _events, ref _world, ref _dungeon, _projectiles);
+        ReviveTrainingDummies();
         PlayEvents();
         UpdateBgm();
     }
@@ -265,10 +304,10 @@ public partial class BattleRunner : Node3D
         _projectiles.CopyTo(_previousProjectiles, 0);
     }
 
-    /// <summary>ソロの武器を持ち替える。出している技は安全に打ち切り、すでに放った弾と再使用待ちはそのまま残す。試合中は変えられない。</summary>
+    /// <summary>ソロの武器を持ち替える。出している技は安全に打ち切り、すでに放った弾と再使用待ちはそのまま残す。ラン中と試合中は変えられない。</summary>
     private void SetWeapon(WeaponKind weapon)
     {
-        if (_session is not null)
+        if (_session is not null || _run is not null)
         {
             _options.SetWeapon(_spec.Weapon);
             return;
@@ -287,7 +326,7 @@ public partial class BattleRunner : Node3D
         _specs = _rules.Specs.ToArray();
         Fighter.SetWeapon(weapon);
         BattleHud.Setup(_spec);
-        SaveOptions();
+        SavePlayer();
     }
 
     /// <summary>道中とボス戦で曲を替え、対戦ではボス戦の曲を使う。決着後は、直前の曲を流し続ける。</summary>
@@ -316,7 +355,27 @@ public partial class BattleRunner : Node3D
         _options.SetWeapon(_spec.Weapon);
         _options.AppearanceChanged += SetAppearance;
         _options.WeaponSelected += SetWeapon;
-        _options.TrainingChanged += on => ResetAll(training: on);
+        _options.TrainingChanged += on =>
+        {
+            if (on)
+            {
+                StartTraining();
+            }
+            else
+            {
+                StartRun();
+            }
+
+            // 試合中は切り替わらないので、スイッチを実際の状態へ戻す。
+            ShowSwitches();
+        };
+        _options.SetUnlocks(Save!.Unlocks, Save.UnlockAllCosmetics);
+        _options.UnlockAllChanged += SetUnlockAllCosmetics;
+        if (ReturnRequested is not null)
+        {
+            _options.AddFooterAction("拠点へ戻る", ReturnToHub);
+        }
+
         _options.ZeroCooldownsChanged += on => { ZeroCooldowns = on; SaveOptions(); };
         _options.InfiniteHpMpChanged += on => { InfiniteHpMp = on; SaveOptions(); };
         _options.EnemyAiChanged += on =>
@@ -341,9 +400,17 @@ public partial class BattleRunner : Node3D
         _skillWindow.OpenChanged += _ => UpdatePause();
     }
 
-    /// <summary>更新の通知を作り、配布したビルドなら新しいバージョンを1度だけ探す。最後に足し、キー入力を最初に受け取れるようにする。</summary>
+    /// <summary>
+    /// 更新の通知を作り、配布したビルドなら新しいバージョンを1度だけ探す。最後に足し、キー入力を最初に受け取れるようにする。
+    /// タイトルから来たときは、タイトルが調べ終えているので何もしない。
+    /// </summary>
     private void AddUpdate()
     {
+        if (ReturnRequested is not null)
+        {
+            return;
+        }
+
         _update = new UpdateHud { Name = "UpdateHud" };
         AddChild(_update);
         _update.OpenChanged += _ => UpdatePause();
@@ -371,7 +438,11 @@ public partial class BattleRunner : Node3D
         if (weapon == _spec.Weapon)
         {
             _spec = _spec with { Skills = _skillLoadouts.TableFor(weapon) };
-            if (_session is null)
+            if (_run is { } run)
+            {
+                RebuildRunRules(run);
+            }
+            else if (_session is null)
             {
                 _rules = new DungeonRules(Stage.Map, _spec);
                 _specs = _rules.Specs.ToArray();
@@ -413,9 +484,24 @@ public partial class BattleRunner : Node3D
         _gameOptions.ZeroCooldowns = ZeroCooldowns;
         _gameOptions.InfiniteHpMp = InfiniteHpMp;
         _gameOptions.EnemyAiEnabled = EnemyAiEnabled;
-        _gameOptions.Weapon = _spec.Weapon;
-        _gameOptions.Appearance = _soloAppearance;
         _gameOptions.Save();
+    }
+
+    /// <summary>武器と見た目を保存する。</summary>
+    private void SavePlayer()
+    {
+        Save!.Weapon = _spec.Weapon;
+        Save.Appearance = _soloAppearance;
+        Save.Save();
+    }
+
+    /// <summary>レアな着せ替えの一時解放を切り替える。戻したときは、未解放のパーツを外す。</summary>
+    private void SetUnlockAllCosmetics(bool unlockAll)
+    {
+        Save!.SetUnlockAllCosmetics(unlockAll);
+        _options.SetUnlocks(Save.Unlocks, unlockAll);
+        _options.SetAppearance(Save.Appearance);
+        SetAppearance(Save.Appearance);
     }
 
     /// <summary>今のスイッチの状態を、オプションウインドウへ反映する。</summary>
@@ -429,11 +515,11 @@ public partial class BattleRunner : Node3D
         }
     }
 
-    /// <summary>デバッグ用の設定をSimへ渡す。<see cref="DungeonSim.Start"/> で消えるので、毎ティック渡し直す。</summary>
-    private void ApplyDebugSettings()
+    /// <summary>デバッグ用の設定をSimへ渡す。戦闘を始め直すと消えるので、毎ティック渡し直す。</summary>
+    private void ApplyDebugSettings(ref WorldState world)
     {
-        _world.ZeroCooldowns = ZeroCooldowns;
-        _world.InfiniteHpMp = InfiniteHpMp || _training;
+        world.ZeroCooldowns = ZeroCooldowns;
+        world.InfiniteHpMp = InfiniteHpMp || _training;
     }
 
     public override void _Process(double delta)
@@ -466,8 +552,11 @@ public partial class BattleRunner : Node3D
         UpdateFocus();
         ref readonly var previous = ref _previous[_focusPlayer];
         ref readonly var focus = ref _current[_focusPlayer];
+        var focusMove = focus.ActiveMove != MoveId.None ? _specs[_focusPlayer].Moves[focus.ActiveMove] : null;
         var skillFocus = _world.IsSkillFreezing ? 1f
-            : focus.ActiveMove != MoveId.None ? MoveCue.GetRechargeFocus(_specs[_focusPlayer].Moves[focus.ActiveMove], focus.MoveTick)
+            // 暗転は、技の判定が出始めるまで明けない（時間停止が先に終わっても見た目は保つ）。
+            : focusMove is { SkillFreezeTicks: > 0 } && focus.MoveTick < MoveCue.GetBurstTick(focusMove) ? 1f
+            : focusMove is not null ? MoveCue.GetRechargeFocus(focusMove, focus.MoveTick)
             : 0f;
         CameraRig.Follow(
             Stage,
@@ -480,10 +569,30 @@ public partial class BattleRunner : Node3D
         ref readonly var local = ref _current[_localPlayer];
         Hud.Render(local, _specs[_localPlayer], FindNearestEnemy(), _world);
         BattleHud.Render(local, _specs[_localPlayer], skillFocus, EnemyAiEnabled, dt);
+        UpdateFreezeLighting(skillFocus, dt);
         if (_session is not null)
         {
             RenderMatchHud(dt);
         }
+    }
+
+    /// <summary>
+    /// 暗転はライティングで落とす。背景マテリアルの明るさ・空・太陽を下げ、
+    /// キャラクターとエフェクト（発光・無シェーディング）は暗くならない。
+    /// </summary>
+    private void UpdateFreezeLighting(float skillFocus, float dt)
+    {
+        const float darkest = 0.05f;
+        var target = Mathf.Lerp(1f, darkest, skillFocus);
+
+        // 暗くなるのは一瞬、明けるのは行動できるようになってから1秒かけてゆっくり戻す。
+        _freezeDim = target < _freezeDim
+            ? Mathf.Lerp(_freezeDim, target, ViewParts.Damp(40f, dt))
+            : Mathf.Min(target, _freezeDim + (dt * (1f - darkest)));
+        RenderingServer.GlobalShaderParameterSet("freeze_dim", _freezeDim);
+        _sun.LightEnergy = _sunEnergy * _freezeDim;
+        _environment.BackgroundEnergyMultiplier = _freezeDim;
+        _environment.FogLightColor = _fogColor * _freezeDim;
     }
 
     private void RenderEnemies(float alpha, float dt)
@@ -771,9 +880,9 @@ public partial class BattleRunner : Node3D
     private void PlaySkillEffects(int index)
     {
         ref readonly var player = ref _current[index];
-        if ((_events[index] & FighterEvents.SeriousModeActivated) != 0)
+        if (_previous[index].SeriousTransformTimer > 0 && player.SeriousTransformTimer == 0)
         {
-            // 本気モードの演出は、他のスキルと同じ衝撃波と画面の染めだけにする。
+            // 本気モードの演出は、変身が終わって行動できるようになる瞬間に出す。
             var color = new Color("ff8a2a");
             _shockwaves.SpawnBuffRing(Stage, player.S, player.Y, color, 2.4f);
             _particles.SpawnBurst(Stage, player.S, player.Y + 0.2f, color, count: 130, speed: 5f, size: 0.1f, life: 0.7f, rise: 0.85f);
@@ -895,21 +1004,23 @@ public partial class BattleRunner : Node3D
         return nearest;
     }
 
-    /// <summary>ソロを最初からやり直す。トレーニングでは敵を目の前に並べ、ダンジョンは進行しない。</summary>
-    private void ResetAll(bool training)
+    /// <summary>練習場を最初から始める。敵を目の前に並べ、ダンジョンは進行しない。</summary>
+    private void StartTraining()
     {
-        _training = training;
+        if (_session is not null)
+        {
+            return;
+        }
+
+        _training = true;
         _rules = new DungeonRules(Stage.Map, _spec);
         SetUpBattle(_rules.Specs, playerCount: 1, localPlayer: 0, CombatWorld.MaxProjectiles);
         DungeonSim.Start(_rules, SpawnS, _current, _ai, out _bossAi, out _world, out _dungeon);
-        ApplyDebugSettings();
-        if (_training)
-        {
-            PlaceEnemiesInFront();
-        }
-
+        BattleHud.Setup(_spec);
+        ApplyDebugSettings(ref _world);
+        PlaceEnemiesInFront();
         ResetViews();
-        BattleHud.ShowTraining(_training);
+        BattleHud.ShowTraining(true);
         ShowSwitches();
     }
 
@@ -936,6 +1047,7 @@ public partial class BattleRunner : Node3D
     /// <param name="specs">各ファイターの性能。プレイヤーより後があれば、敵のいる戦闘とみなす。</param>
     private void SetUpBattle(ReadOnlySpan<FighterSpec> specs, int playerCount, int localPlayer, int projectileCount)
     {
+        LeaveRun();
         _specs = specs.ToArray();
         _playerCount = playerCount;
         _localPlayer = _focusPlayer = localPlayer;
@@ -975,12 +1087,12 @@ public partial class BattleRunner : Node3D
     /// <summary>デバッグ用に、残っている敵を全快させ、プレイヤーと同じ床の目の前に並べ直す。</summary>
     private void PlaceEnemiesInFront()
     {
-        if (_dungeon.IsFinished)
+        if (_dungeon.IsFinished || _run is { Run.IsAwaitingDraft: true })
         {
             return;
         }
 
-        var map = _rules.GetActiveMap(_dungeon);
+        var map = _run is { } run ? _runRules.GetActiveMap(run.Run) : _rules.GetActiveMap(_dungeon);
         var player = _current[_localPlayer];
         var floorY = map.GetFloorBelow(player.S, player.Y);
         var distance = 1.6f;

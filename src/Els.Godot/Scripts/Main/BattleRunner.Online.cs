@@ -61,7 +61,7 @@ public partial class BattleRunner
         }
 
         _lobby.RefreshProfile();
-        SaveOptions();
+        SavePlayer();
     }
 
     // --- 接続の移り変わり ---
@@ -124,6 +124,8 @@ public partial class BattleRunner
 
         SetUpBattle(_session.Simulation.Specs, message.Players.Length, _net.LocalPlayerIndex, _session.CurrentProjectiles.Length);
         LoadFrame(_session);
+        _training = false;
+        BattleHud.ShowTraining(false);
         for (var i = 0; i < message.Players.Length; i++)
         {
             var player = message.Players[i];
@@ -157,7 +159,7 @@ public partial class BattleRunner
         BattleHud.Setup(_spec);
         BattleHud.Dungeon.ResultPrompt = null;
         BattleHud.Match.Clear();
-        ResetAll(training: true);
+        StartTraining();
         HideExtraFighters();
     }
 

@@ -116,6 +116,7 @@ public partial class FighterView3D : Node3D
     private MeshInstance3D _bowLowerString = null!;
     private MeshInstance3D _nockedArrow = null!;
     private Node3D _staff = null!;
+    private MeshInstance3D _staffShaft = null!;
     private MeshInstance3D _staffHead = null!;
 
     /// <summary>今持っている武器の、溜めで光らせる部分。</summary>
@@ -146,7 +147,7 @@ public partial class FighterView3D : Node3D
     private float _lean;
     private float _stretch = 1f;
     private float _impact;
-    private readonly ShaderMaterial _steel = LowPolyShader.CreateMaterial();
+    private readonly ShaderMaterial _steel = LowPolyShader.CreateMaterial(dimExempt: true);
     private float _heat;
     private float _flash;
 
@@ -194,6 +195,11 @@ public partial class FighterView3D : Node3D
         get => _boxes.Visible;
         set => _boxes.Visible = value;
     }
+
+    /// <summary>体の向き（ラジアン）を外から決める。タイトルや拠点で、キャラを回して見せるときに使う。null なら Sim の向きに従う。</summary>
+    public float? FixedYaw { get; set; }
+
+    private WeaponSkin _weaponSkin;
 
     /// <summary>今の見た目。変更は <see cref="ApplyAppearance"/> で行う。</summary>
     public ChibiAppearance Appearance => _rig.Appearance;
@@ -297,12 +303,27 @@ public partial class FighterView3D : Node3D
     {
         _staff = new Node3D { Name = "Staff" };
         _pose.AddChild(_staff);
-        AddMesh(_staff, "Shaft", WeaponMeshes.BuildStaffShaft(), _steel, Vector3.Zero);
+        _staffShaft = AddMesh(_staff, "Shaft", WeaponMeshes.BuildStaffShaft(), _steel, Vector3.Zero);
         _staffHead = AddMesh(_staff, "Head", WeaponMeshes.BuildStaffHead(), _steel, Vector3.Zero);
     }
 
     /// <summary>着せ替える。動作の途中でも、姿勢を保ったまま見た目だけが変わる。</summary>
-    public void ApplyAppearance(ChibiAppearance appearance) => _rig.ApplyAppearance(appearance);
+    public void ApplyAppearance(ChibiAppearance appearance)
+    {
+        _rig.ApplyAppearance(appearance);
+        if (_weaponSkin == appearance.WeaponSkin)
+        {
+            return;
+        }
+
+        _weaponSkin = appearance.WeaponSkin;
+        _swordHilt.Mesh = ChibiBodyMeshes.BuildSwordHilt(_weaponSkin);
+        _swordBlade.Mesh = ChibiBodyMeshes.BuildSwordBlade(_weaponSkin);
+        _bowMesh.Mesh = WeaponMeshes.BuildBow(_weaponSkin);
+        _bowUpperString.Mesh = _bowLowerString.Mesh = WeaponMeshes.BuildBowString(_weaponSkin);
+        _staffShaft.Mesh = WeaponMeshes.BuildStaffShaft(_weaponSkin);
+        _staffHead.Mesh = WeaponMeshes.BuildStaffHead(_weaponSkin);
+    }
 
     /// <summary>位置リセット時など、補間せずに見た目を初期化する。</summary>
     public void Snap(in FighterState state)
@@ -458,7 +479,14 @@ public partial class FighterView3D : Node3D
     /// <summary>溜めの光と、溜めてから振り切るまでの刃の光を出す。</summary>
     private void UpdateCharge(in FighterState state, FighterSpec spec, float delta)
     {
-        _chargeView.Render(_swing.Color, Charge, delta);
+        // 本気モードの変身中も、暗転スキルの発生前と同じ溜めの光を集める。
+        var seriousCharge = state.SeriousTransformTimer > 0
+            ? 1f - ((float)state.SeriousTransformTimer / FighterState.SeriousTransformTicks)
+            : 0f;
+        _chargeView.Render(
+            seriousCharge > 0f ? new Color("ff8a2a") : _swing.Color,
+            Mathf.Max(Charge, seriousCharge),
+            delta);
 
         var charged = state.ActiveMove != MoveId.None
             && spec.Moves[state.ActiveMove] is { SkillFreezeTicks: > 0 } move
@@ -507,7 +535,7 @@ public partial class FighterView3D : Node3D
         _stretch = Mathf.Lerp(_stretch, stretch, pose);
         _heat = Mathf.Lerp(_heat, state.IsFastFalling || diving ? 1f : 0f, pose);
         _impact = Mathf.Lerp(_impact, 0f, Damp(SquashRecoverySharpness, delta));
-        _yaw = Mathf.Lerp(_yaw, GetFacingYaw(state.Facing, TowardCameraDegrees), Damp(TurnSharpness, delta));
+        _yaw = FixedYaw ?? Mathf.Lerp(_yaw, GetFacingYaw(state.Facing, TowardCameraDegrees), Damp(TurnSharpness, delta));
 
         _flipRemaining = Mathf.Max(_flipRemaining - delta, 0f);
 
@@ -786,7 +814,7 @@ public partial class FighterView3D : Node3D
 
             // 体が前傾しても顔は進行方向を向かせ、さらに首を振ってカメラへ顔を見せる。
             HeadPitch: -_lean * 0.75f,
-            HeadYaw: Mathf.AngleDifference(_yaw, -Mathf.Pi * 0.5f) * HeadTurnRatio);
+            HeadYaw: FixedYaw is null ? Mathf.AngleDifference(_yaw, -Mathf.Pi * 0.5f) * HeadTurnRatio : 0f);
     }
 
     /// <summary>

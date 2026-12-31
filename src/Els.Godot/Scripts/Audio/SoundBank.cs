@@ -63,15 +63,17 @@ internal sealed class SoundBank
     /// </summary>
     private static float GetMp3TrimDb(SoundId id) => id switch
     {
-        SoundId.SwingLight or SoundId.BowShot => 11f,
-        SoundId.Wakeup => 9f,
-        SoundId.MagicCast => 8.5f,
-        SoundId.SkillFreeze => 6f,
-        SoundId.HitLight => 4f,
-        SoundId.Explosion => 3f,
-        SoundId.HitMedium => 2f,
+        SoundId.SwingLight => -1.5f,
+        SoundId.BowShot => 6f,
+        SoundId.Wakeup => 4f,
+        SoundId.MagicCast => -2f,
+        SoundId.SkillFreeze => 0f,
+        SoundId.HitLight => 0f,
+        SoundId.Explosion => 1.5f,
+        SoundId.HitMedium => 0f,
         SoundId.SwingHeavy => 1f,
-        SoundId.SkillBurst => -0.5f,
+        SoundId.HitHeavy => -1.5f,
+        SoundId.SkillBurst => 0f,
         _ => 0f,
     };
 

@@ -12,13 +12,16 @@ public partial class CharacterCustomizerHud : VBoxContainer
 {
     private const int FontSize = 14;
 
-    private static readonly string[] HatNames = ["ウサ耳", "ネコ耳ニット", "ベレー", "クマ耳", "ポンポンニット", "キノコ", "なし"];
+    private static readonly string[] HatNames = ["ウサ耳", "ネコ耳ニット", "ベレー", "クマ耳", "ポンポンニット", "キノコ", "なし", "王冠", "魔女帽", "天使の輪"];
     private static readonly string[] HairNames = ["ツインテール", "ボブ", "三つ編み", "お団子", "ショート"];
-    private static readonly string[] OutfitNames = ["ワンピース", "フーディ+短パン", "プリーツミニ", "カーディガン+短パン"];
+    private static readonly string[] OutfitNames = ["ワンピース", "フーディ+短パン", "プリーツミニ", "カーディガン+短パン", "魔法マント"];
     private static readonly string[] GloveNames = ["もこもこミトン", "小さめ手袋", "素手"];
     private static readonly string[] FaceNames = ["ジト目", "びっくり丸目", "ぱっちり", "たれ目"];
 
+    private static readonly string[] WeaponSkinNames = ["ノーマル", "クリスタル", "炎", "黄金"];
+
     private readonly Random _random = new();
+    private UnlockSet _unlocks;
     private ChibiAppearance _look = ChibiPresets.Default;
     private readonly Button[] _weaponButtons = new Button[Enum.GetValues<WeaponKind>().Length];
 
@@ -27,19 +30,27 @@ public partial class CharacterCustomizerHud : VBoxContainer
 
     public event Action<ChibiAppearance>? AppearanceChanged;
 
+    /// <summary>武器を選ぶボタンを出すか。</summary>
+    public bool ShowsWeapons { get; init; } = true;
+
     /// <summary>武器のボタンが押された。</summary>
     public event Action<WeaponKind>? WeaponSelected;
 
     public override void _Ready()
     {
         AddThemeConstantOverride("separation", 9);
-        AddWeaponButtons();
-        OptionsHud.AddButton(this, "ランダム生成", () => Apply(ChibiAppearance.CreateRandom(_random)));
+        if (ShowsWeapons)
+        {
+            AddWeaponButtons();
+        }
+
+        OptionsHud.AddButton(this, "ランダム生成", () => Apply(ChibiAppearance.CreateRandom(_random, new MetaProgress { Unlocks = _unlocks })));
         AddSelector("帽子", HatNames, look => (int)look.Hat, (look, i) => look with { Hat = (HatStyle)i });
         AddSelector("髪型", HairNames, look => (int)look.Hair, (look, i) => look with { Hair = (HairStyle)i });
         AddSelector("服", OutfitNames, look => (int)look.Outfit, (look, i) => look with { Outfit = (OutfitStyle)i });
         AddSelector("手袋", GloveNames, look => (int)look.Glove, (look, i) => look with { Glove = (GloveStyle)i });
         AddSelector("顔", FaceNames, look => (int)look.Face, (look, i) => look with { Face = (FaceStyle)i });
+        AddSelector("武器スキン", WeaponSkinNames, look => (int)look.WeaponSkin, (look, i) => look with { WeaponSkin = (WeaponSkin)i });
         AddPalette("髪色", ChibiPresets.HairColors, look => look.HairColor, (look, i) => look with { HairColor = ChibiPresets.HairColors[i] });
         AddPalette(
             "服色",
@@ -59,6 +70,9 @@ public partial class CharacterCustomizerHud : VBoxContainer
         AddPalette("肌色", ChibiPresets.SkinColors, look => look.SkinColor, (look, i) => look with { SkinColor = ChibiPresets.SkinColors[i] });
         _refresh?.Invoke();
     }
+
+    /// <summary>今使えるレアパーツ。解放していないものは候補に出さない。</summary>
+    public void SetUnlocks(UnlockSet unlocks) => _unlocks = unlocks;
 
     /// <summary>今着ている見た目を、パネルの表示へ反映する。</summary>
     public void Setup(ChibiAppearance appearance)
@@ -111,7 +125,19 @@ public partial class CharacterCustomizerHud : VBoxContainer
         OptionsHud.AddButton(row, ">", () => Step(1));
         _refresh += () => value.Text = names[get(_look)];
 
-        void Step(int direction) => Apply(set(_look, Mathf.PosMod(get(_look) + direction, names.Length)));
+        void Step(int direction)
+        {
+            // まだ解放していないものは飛ばす。
+            var index = get(_look);
+            ChibiAppearance next;
+            do
+            {
+                index = Mathf.PosMod(index + direction, names.Length);
+                next = set(_look, index);
+            }
+            while (!CosmeticUnlocks.IsAvailable(next, _unlocks) && index != get(_look));
+            Apply(next);
+        }
     }
 
     /// <summary>色見本を並べ、押した色へ切り替える行。選択中の色は白枠で示す。</summary>
@@ -144,7 +170,7 @@ public partial class CharacterCustomizerHud : VBoxContainer
         return row;
     }
 
-    private static void AddTitle(Control parent, string text) => AddLabel(parent, text, expand: false).CustomMinimumSize = new Vector2(56f, 0f);
+    private static void AddTitle(Control parent, string text) => AddLabel(parent, text, expand: false).CustomMinimumSize = new Vector2(72f, 0f);
 
     private static Label AddLabel(Control parent, string text, bool expand)
     {

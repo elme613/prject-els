@@ -93,7 +93,7 @@ internal readonly record struct EnemyPose(
 public partial class EnemyRig3D : Node3D
 {
     private readonly EnemyBody _body;
-    private readonly ShaderMaterial _material = LowPolyShader.CreateMaterial(0.6f);
+    private readonly ShaderMaterial _material = LowPolyShader.CreateMaterial(0.6f, dimExempt: true);
     private readonly StandardMaterial3D _glow = new()
     {
         ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,

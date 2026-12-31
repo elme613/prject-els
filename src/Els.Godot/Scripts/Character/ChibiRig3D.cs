@@ -50,7 +50,7 @@ public partial class ChibiRig3D : Node3D
 
     private const float BlinkDuration = 0.13f;
 
-    private readonly ShaderMaterial _material = LowPolyShader.CreateMaterial();
+    private readonly ShaderMaterial _material = LowPolyShader.CreateMaterial(dimExempt: true);
     private readonly Random _random = new();
     private readonly HairSway _leftSway = new();
     private readonly HairSway _rightSway = new();
@@ -184,6 +184,9 @@ public partial class ChibiRig3D : Node3D
         PlaceFoot(_leftLeg, _leftShoe, pose.LeftFoot, pose.LeftFootPitch, pose.ToeOut, -1);
         PlaceFoot(_rightLeg, _rightShoe, pose.RightFoot, pose.RightFootPitch, pose.ToeOut, 1);
         SwaySkirt();
+
+        // 天使の輪は、呼吸に合わせてふわふわ浮かせる。
+        _hatMesh.Position = Appearance.Hat == HatStyle.Halo ? new Vector3(0f, breath * 0.014f, 0f) : Vector3.Zero;
 
         var weight = Appearance.Hair switch { HairStyle.TwinTails => 1f, HairStyle.TwinBraids => 0.9f, HairStyle.TwinBuns => 0.3f, HairStyle.Bob => 0.35f, _ => 0.3f };
         _hairLeft.Basis = _leftSway.Update(_hairLeft, _head.GlobalBasis, -1, weight, delta);

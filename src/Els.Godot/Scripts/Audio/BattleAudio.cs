@@ -67,6 +67,21 @@ public partial class BattleAudio : Node
     /// <summary>BGMの基準音量。<see cref="BgmVolume"/> が1のときの大きさ。</summary>
     [Export] public float BgmVolumeDb { get; set; } = -12f;
 
+    /// <summary>タイトルや拠点で、BGMを抑える量。</summary>
+    private const float CalmVolumeDb = -6f;
+    private bool _calm;
+
+    /// <summary>BGMを落ち着いた音量に抑えるか。</summary>
+    public bool Calm
+    {
+        get => _calm;
+        set
+        {
+            _calm = value;
+            ApplyBgmVolume();
+        }
+    }
+
     /// <summary>効果音とBGMをまとめて消す。</summary>
     public bool Muted
     {
@@ -209,6 +224,18 @@ public partial class BattleAudio : Node
 
     private void PlaySwing(in FighterState previous, in FighterState current, FighterEvents events, FighterSpec spec)
     {
+        // 本気モードも暗転スキルと同じく、発動で暗転音、行動できる瞬間に炸裂音を鳴らす。
+        if ((events & FighterEvents.SeriousModeActivated) != 0)
+        {
+            Play(SoundId.SkillFreeze);
+            Play(SoundId.SkillCharge);
+        }
+
+        if (previous.SeriousTransformTimer > 0 && current.SeriousTransformTimer == 0)
+        {
+            Play(SoundId.SkillBurst);
+        }
+
         if (current.ActiveMove == MoveId.None)
         {
             return;
@@ -319,7 +346,7 @@ public partial class BattleAudio : Node
         return oldest;
     }
 
-    private void ApplyBgmVolume() => ApplyBusVolume(_bgmBus, BgmVolumeDb, _bgmVolume);
+    private void ApplyBgmVolume() => ApplyBusVolume(_bgmBus, BgmVolumeDb + (_calm ? CalmVolumeDb : 0f), _bgmVolume);
 
     private void ApplySeVolume() => ApplyBusVolume(_bus, MasterVolumeDb, _seVolume);
 

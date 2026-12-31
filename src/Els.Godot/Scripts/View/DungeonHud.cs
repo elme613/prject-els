@@ -12,7 +12,7 @@ public partial class DungeonHud : Control
     private const string BossName = "FOREST GOLEM KNIGHT";
 
     /// <summary>決着の瞬間を見せるため、結果画面を出すまで待つティック数。</summary>
-    private const int ResultDelayTicks = 75;
+    internal const int ResultDelayTicks = 75;
 
     /// <summary>ボスバーの、削れた分が遅れて縮み始めるまでの速さ。</summary>
     private const float TrailSharpness = 2.6f;
@@ -33,6 +33,9 @@ public partial class DungeonHud : Control
     /// <summary>結果画面の案内。null なら、ソロ用のやり直しのキーを出す。</summary>
     public string? ResultPrompt { get; set; }
 
+    /// <summary>ラン中のフロア番号。null ならダンジョンのエリアを出す。ランの結果は別の画面が出すので、ここでは出さない。</summary>
+    public int? RunFloor { get; set; }
+
     private (int Area, int Tenths) _shownProgress = (-1, -1);
     private DungeonPhase? _shownResult;
     private float _time;
@@ -46,7 +49,9 @@ public partial class DungeonHud : Control
         _bossBar = new BossBar { Name = "BossBar", MouseFilter = MouseFilterEnum.Ignore, Visible = false };
         AddChild(_bossBar);
         _bossBar.SetAnchorsPreset(LayoutPreset.CenterTop);
-        (_bossBar.OffsetLeft, _bossBar.OffsetRight, _bossBar.OffsetTop, _bossBar.OffsetBottom) = (-320f, 320f, 48f, 108f);
+
+        // 横1280でも、左上のステータスに重ならない幅。
+        (_bossBar.OffsetLeft, _bossBar.OffsetRight, _bossBar.OffsetTop, _bossBar.OffsetBottom) = (-268f, 268f, 48f, 108f);
 
         _go = AddLabel(this, "Go", 64, Gold, 16);
         _go.Text = "GO!! →";
@@ -83,8 +88,16 @@ public partial class DungeonHud : Control
         RenderResult(dungeon);
     }
 
+    internal static Color GetRankColor(DungeonRank rank) => rank switch
+    {
+        DungeonRank.S => new Color("ffe15a"),
+        DungeonRank.A => new Color("ff8a6a"),
+        DungeonRank.B => new Color("7fc8ff"),
+        _ => new Color("b9d3a8"),
+    };
+
     /// <summary>ティック数を「00:42.3」の形にする。</summary>
-    private static string FormatTime(int ticks)
+    internal static string FormatTime(int ticks)
     {
         var tenths = ticks * 10 / FighterSim.TicksPerSecond;
         return $"{tenths / 600:00}:{tenths / 10 % 60:00}.{tenths % 10}";
@@ -92,15 +105,24 @@ public partial class DungeonHud : Control
 
     private void RenderProgress(in DungeonState dungeon)
     {
-        var progress = (dungeon.Area, dungeon.ElapsedTicks * 10 / FighterSim.TicksPerSecond);
+        var progress = (RunFloor is { } floor ? -floor : dungeon.Area, dungeon.ElapsedTicks * 10 / FighterSim.TicksPerSecond);
         if (progress == _shownProgress)
         {
             return;
         }
 
         _shownProgress = progress;
-        _progress.Text = $"{(dungeon.Area == 3 ? "BOSS" : $"AREA {dungeon.Area}/3")}     {FormatTime(dungeon.ElapsedTicks)}";
+        _progress.Text = $"{GetStageName(dungeon)}     {FormatTime(dungeon.ElapsedTicks)}";
     }
+
+    private string GetStageName(in DungeonState dungeon) => RunFloor switch
+    {
+        RunRules.BossFloor => $"FLOOR {RunFloor}/{RunRules.FloorCount}  BOSS",
+        RunRules.EliteFloor => $"FLOOR {RunFloor}/{RunRules.FloorCount}  精鋭",
+        not null => $"FLOOR {RunFloor}/{RunRules.FloorCount}",
+        null when dungeon.Area == 3 => "BOSS",
+        null => $"AREA {dungeon.Area}/3",
+    };
 
     private void RenderWarning(in DungeonState dungeon)
     {
@@ -120,8 +142,9 @@ public partial class DungeonHud : Control
 
     private void RenderResult(in DungeonState dungeon)
     {
-        _result.Visible = dungeon.IsFinished && dungeon.PhaseTicks > ResultDelayTicks;
-        _progress.Visible = !_result.Visible;
+        var ended = dungeon.IsFinished && dungeon.PhaseTicks > ResultDelayTicks;
+        _progress.Visible = !ended;
+        _result.Visible = ended && RunFloor is null;
         if (!_result.Visible)
         {
             _shownResult = null;
@@ -152,13 +175,7 @@ public partial class DungeonHud : Control
         _resultTitle.AddThemeColorOverride("font_color", clear ? Gold : new Color("e0646a"));
         _resultRankCaption.Visible = _resultRank.Visible = clear;
         _resultRank.Text = dungeon.Rank.ToString();
-        _resultRank.AddThemeColorOverride("font_color", dungeon.Rank switch
-        {
-            DungeonRank.S => new Color("ffe15a"),
-            DungeonRank.A => new Color("ff8a6a"),
-            DungeonRank.B => new Color("7fc8ff"),
-            _ => new Color("b9d3a8"),
-        });
+        _resultRank.AddThemeColorOverride("font_color", GetRankColor(dungeon.Rank));
         _resultStats.Text = clear
             ? $"クリアタイム　{FormatTime(dungeon.ElapsedTicks)}\n最大コンボ　{dungeon.MaxCombo} HIT\n被ダメージ　{dungeon.DamageTaken}"
             : $"到達　{(dungeon.Area == 3 ? "BOSS" : $"AREA {dungeon.Area}/3")}　　撃破数　{dungeon.TotalEnemiesDefeated}";

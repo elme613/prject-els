@@ -1,0 +1,6 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://Scripts/Flow/AppRoot.cs" id="1_app"]
+
+[node name="AppRoot" type="Node"]
+script = ExtResource("1_app")

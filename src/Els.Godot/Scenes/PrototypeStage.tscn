@@ -8,42 +8,10 @@
 [ext_resource type="Script" path="res://Scripts/View/DebugHud.cs" id="6_hud"]
 [ext_resource type="Script" path="res://Scripts/Audio/BattleAudio.cs" id="7_audio"]
 [ext_resource type="Script" path="res://Scripts/View/BattleHud.cs" id="8_battle_hud"]
+[ext_resource type="Environment" path="res://Scenes/ForestEnvironment.tres" id="9_environment"]
 
 [sub_resource type="Resource" id="FighterSpec"]
 script = ExtResource("2_spec")
-
-[sub_resource type="ProceduralSkyMaterial" id="SkyMaterial"]
-sky_top_color = Color(0.36, 0.63, 0.86, 1)
-sky_horizon_color = Color(0.86, 0.93, 0.85, 1)
-ground_bottom_color = Color(0.42, 0.5, 0.38, 1)
-ground_horizon_color = Color(0.86, 0.93, 0.85, 1)
-
-[sub_resource type="Sky" id="Sky"]
-sky_material = SubResource("SkyMaterial")
-
-[sub_resource type="Environment" id="Environment"]
-background_mode = 2
-sky = SubResource("Sky")
-ambient_light_source = 3
-tonemap_mode = 2
-glow_enabled = true
-glow_intensity = 0.35
-glow_strength = 0.9
-glow_bloom = 0.08
-glow_blend_mode = 0
-glow_hdr_threshold = 1.0
-glow_hdr_scale = 2.0
-adjustment_enabled = true
-adjustment_brightness = 1.02
-adjustment_contrast = 1.06
-adjustment_saturation = 1.14
-fog_enabled = true
-fog_mode = 1
-fog_light_color = Color(0.8, 0.9, 0.82, 1)
-fog_density = 0.6
-fog_sky_affect = 0.0
-fog_depth_begin = 14.0
-fog_depth_end = 62.0
 
 [node name="PrototypeStage" type="Node3D" node_paths=PackedStringArray("Stage", "Fighter", "CameraRig", "Hud", "BattleHud", "Audio")]
 script = ExtResource("1_runner")
@@ -56,7 +24,7 @@ Audio = NodePath("BattleAudio")
 Spec = SubResource("FighterSpec")
 
 [node name="WorldEnvironment" type="WorldEnvironment" parent="."]
-environment = SubResource("Environment")
+environment = ExtResource("9_environment")
 
 [node name="Sun" type="DirectionalLight3D" parent="."]
 transform = Transform3D(0.866, -0.321, 0.383, 0, 0.766, 0.643, -0.5, -0.557, 0.663, 0, 12, 0)

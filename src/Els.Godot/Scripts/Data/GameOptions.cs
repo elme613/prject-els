@@ -5,8 +5,8 @@ using Godot;
 namespace Els.Game.Data;
 
 /// <summary>
-/// オプションで変えた内容（音量・ミュート、着せ替え、武器、練習・デバッグのスイッチ）の保存。
-/// キー割り当ては <see cref="KeyBindings"/>、スキル配置は <see cref="SkillLoadouts"/> が別に持つ。
+/// オプションで変えた内容（音量・ミュート、練習・デバッグのスイッチ）の保存。
+/// キー割り当ては <see cref="KeyBindings"/>、スキル配置は <see cref="SkillLoadouts"/>、武器と見た目は <see cref="SaveManager"/> が別に持つ。
 /// </summary>
 public sealed class GameOptions
 {
@@ -18,10 +18,12 @@ public sealed class GameOptions
     public bool ZeroCooldowns { get; set; }
     public bool InfiniteHpMp { get; set; }
     public bool EnemyAiEnabled { get; set; } = true;
-    public WeaponKind Weapon { get; set; } = WeaponKind.Greatsword;
 
-    /// <summary>保存済みの着せ替え。まだ保存されていなければ null（そのときはランダムな見た目で始める）。</summary>
-    public ChibiAppearance? Appearance { get; set; }
+    // --- セーブデータを分ける前の版が、ここに保存していた武器と見た目。引き継ぐために読むだけで、もう書き出さない ---
+    public WeaponKind LegacyWeapon { get; private set; } = WeaponKind.Greatsword;
+
+    /// <summary>以前の版で保存した見た目。なければ null。</summary>
+    public ChibiAppearance? LegacyAppearance { get; private set; }
 
     public void Load()
     {
@@ -37,10 +39,10 @@ public sealed class GameOptions
         ZeroCooldowns = config.GetValue("practice", "zero_cooldowns", ZeroCooldowns).AsBool();
         InfiniteHpMp = config.GetValue("practice", "infinite_hp_mp", InfiniteHpMp).AsBool();
         EnemyAiEnabled = config.GetValue("practice", "enemy_ai", EnemyAiEnabled).AsBool();
-        Weapon = (WeaponKind)config.GetValue("player", "weapon", (int)Weapon).AsInt32();
+        LegacyWeapon = (WeaponKind)Mathf.Clamp(config.GetValue("player", "weapon", 0).AsInt32(), 0, (int)WeaponKind.Staff);
         if (config.HasSectionKey("appearance", "hat"))
         {
-            Appearance = new ChibiAppearance
+            LegacyAppearance = new ChibiAppearance
             {
                 Hat = (HatStyle)config.GetValue("appearance", "hat", 0).AsInt32(),
                 Hair = (HairStyle)config.GetValue("appearance", "hair", 0).AsInt32(),
@@ -70,26 +72,6 @@ public sealed class GameOptions
         config.SetValue("practice", "zero_cooldowns", ZeroCooldowns);
         config.SetValue("practice", "infinite_hp_mp", InfiniteHpMp);
         config.SetValue("practice", "enemy_ai", EnemyAiEnabled);
-        config.SetValue("player", "weapon", (int)Weapon);
-        if (Appearance is { } look)
-        {
-            config.SetValue("appearance", "hat", (int)look.Hat);
-            config.SetValue("appearance", "hair", (int)look.Hair);
-            config.SetValue("appearance", "outfit", (int)look.Outfit);
-            config.SetValue("appearance", "glove", (int)look.Glove);
-            config.SetValue("appearance", "face", (int)look.Face);
-            SaveColor(config, "skin", look.SkinColor);
-            SaveColor(config, "hair_color", look.HairColor);
-            SaveColor(config, "hat_color", look.HatColor);
-            SaveColor(config, "hat_accent", look.HatAccentColor);
-            SaveColor(config, "top", look.TopColor);
-            SaveColor(config, "bottom", look.BottomColor);
-            SaveColor(config, "shoe", look.ShoeColor);
-            SaveColor(config, "shoe_accent", look.ShoeAccentColor);
-            SaveColor(config, "lace", look.LaceColor);
-            SaveColor(config, "glove_color", look.GloveColor);
-        }
-
         if (config.Save(ConfigPath) is var error and not Error.Ok)
         {
             GD.PushWarning($"オプションを保存できませんでした: {error}");
@@ -98,7 +80,4 @@ public sealed class GameOptions
 
     private static Color LoadColor(ConfigFile config, string key) =>
         Color.FromHtml(config.GetValue("appearance", key, "ffffff").AsString());
-
-    private static void SaveColor(ConfigFile config, string key, Color color) =>
-        config.SetValue("appearance", key, color.ToHtml());
 }

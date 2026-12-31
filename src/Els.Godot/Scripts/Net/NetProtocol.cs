@@ -309,7 +309,9 @@ public static class NetProtocol
             WriteByte((byte)look.Hair);
             WriteByte((byte)look.Outfit);
             WriteByte((byte)look.Glove);
-            WriteByte((byte)look.Face);
+
+            // 武器スキンは顔の上位4ビットに入れ、パケットの長さを変えない。スキンを知らない相手は、顔を既定のものに直して読む。
+            WriteByte((byte)((int)look.Face | ((int)look.WeaponSkin << 4)));
             WriteColor(look.SkinColor);
             WriteColor(look.HairColor);
             WriteColor(look.HatColor);
@@ -397,32 +399,41 @@ public static class NetProtocol
         }
 
         /// <summary>着せ替えの全項目。並びは <see cref="PacketWriter.WriteAppearance"/> と揃える。</summary>
-        public ChibiAppearance ReadAppearance() => new()
+        public ChibiAppearance ReadAppearance()
         {
-            // 初期化子は書いた順に評価される。
-            Hat = ReadStyle<HatStyle>(),
-            Hair = ReadStyle<HairStyle>(),
-            Outfit = ReadStyle<OutfitStyle>(),
-            Glove = ReadStyle<GloveStyle>(),
-            Face = ReadStyle<FaceStyle>(),
-            SkinColor = ReadColor(),
-            HairColor = ReadColor(),
-            HatColor = ReadColor(),
-            HatAccentColor = ReadColor(),
-            TopColor = ReadColor(),
-            BottomColor = ReadColor(),
-            ShoeColor = ReadColor(),
-            ShoeAccentColor = ReadColor(),
-            LaceColor = ReadColor(),
-            GloveColor = ReadColor(),
-        };
+            var (hat, hair, outfit, glove) = (ReadStyle<HatStyle>(), ReadStyle<HairStyle>(), ReadStyle<OutfitStyle>(), ReadStyle<GloveStyle>());
+            var faceAndSkin = ReadByte();
+            return new ChibiAppearance
+            {
+                Hat = hat,
+                Hair = hair,
+                Outfit = outfit,
+                Glove = glove,
+                Face = ToStyle<FaceStyle>(faceAndSkin & 0x0F),
+                WeaponSkin = ToStyle<WeaponSkin>(faceAndSkin >> 4),
+
+                // 初期化子は書いた順に評価される。
+                SkinColor = ReadColor(),
+                HairColor = ReadColor(),
+                HatColor = ReadColor(),
+                HatAccentColor = ReadColor(),
+                TopColor = ReadColor(),
+                BottomColor = ReadColor(),
+                ShoeColor = ReadColor(),
+                ShoeAccentColor = ReadColor(),
+                LaceColor = ReadColor(),
+                GloveColor = ReadColor(),
+            };
+        }
 
         /// <summary>パーツの種類（0からの連番）。見た目だけのことで参加を断らないよう、知らない種類は先頭のものに直す。</summary>
         private T ReadStyle<T>()
+            where T : struct, Enum => ToStyle<T>(ReadByte());
+
+        private static T ToStyle<T>(int index)
             where T : struct, Enum
         {
             var styles = Enum.GetValues<T>();
-            var index = ReadByte();
             return index < styles.Length ? styles[index] : default;
         }
 

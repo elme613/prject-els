@@ -1,4 +1,6 @@
 using System;
+using System.Linq;
+using Els.Sim;
 using Godot;
 
 namespace Els.Game.Character;
@@ -12,6 +14,9 @@ public enum HatStyle
     PomBeanie,
     Mushroom,
     None,
+    Crown,
+    Witch,
+    Halo,
 }
 
 public enum HairStyle
@@ -29,6 +34,7 @@ public enum OutfitStyle
     HoodieShorts,
     PleatedSkirt,
     CardiganShorts,
+    MageCloak,
 }
 
 public enum GloveStyle
@@ -44,6 +50,15 @@ public enum FaceStyle
     Wide,
     Cute,
     Gentle,
+}
+
+/// <summary>武器の見た目。どの武器種にも同じ配色で反映する。値は保存と通信に使うので、並びを変えない。</summary>
+public enum WeaponSkin : byte
+{
+    Default,
+    Crystal,
+    Flame,
+    Gold,
 }
 
 /// <summary>表情。戦闘の状態に合わせて <see cref="ChibiRig3D"/> が切り替える。</summary>
@@ -63,6 +78,7 @@ public sealed record ChibiAppearance
     public OutfitStyle Outfit { get; init; }
     public GloveStyle Glove { get; init; }
     public FaceStyle Face { get; init; }
+    public WeaponSkin WeaponSkin { get; init; }
 
     public Color SkinColor { get; init; }
     public Color HairColor { get; init; }
@@ -84,8 +100,10 @@ public sealed record ChibiAppearance
     /// ランダムな見た目を作る。1つの基準色相から補色・類似色を割り振り、部位ごとに彩度と明度の範囲を絞ることで、
     /// どの組み合わせでも色がまとまるようにする。
     /// </summary>
-    public static ChibiAppearance CreateRandom(Random rng)
+    /// <param name="meta">レアパーツの解放状況。null なら、最初から使えるパーツだけで作る。</param>
+    public static ChibiAppearance CreateRandom(Random rng, MetaProgress? meta = null)
     {
+        var unlocks = meta?.Unlocks ?? default;
         var baseHue = rng.NextSingle();
 
         // 帽子・服・靴に割り振る色相のずれ。補色寄り・三色配色・類似色のどれか。
@@ -119,11 +137,12 @@ public sealed record ChibiAppearance
 
         return new ChibiAppearance
         {
-            Hat = Pick<HatStyle>(),
+            Hat = PickUnlocked<HatStyle>(CosmeticUnlocks.Find),
             Hair = Pick<HairStyle>(),
-            Outfit = Pick<OutfitStyle>(),
+            Outfit = PickUnlocked<OutfitStyle>(CosmeticUnlocks.Find),
             Glove = Pick<GloveStyle>(),
             Face = Pick<FaceStyle>(),
+            WeaponSkin = PickUnlocked<WeaponSkin>(CosmeticUnlocks.Find),
             SkinColor = ChibiPresets.SkinColors[rng.Next(ChibiPresets.SkinColors.Length)],
             HairColor = hair,
             HatColor = hat,
@@ -137,9 +156,12 @@ public sealed record ChibiAppearance
         };
 
         T Pick<T>()
+            where T : struct, Enum => PickUnlocked<T>(_ => null);
+
+        T PickUnlocked<T>(Func<T, UnlockId?> find)
             where T : struct, Enum
         {
-            var values = Enum.GetValues<T>();
+            var values = Enum.GetValues<T>().Where(value => find(value) is not { } id || unlocks.Contains(id)).ToArray();
             return values[rng.Next(values.Length)];
         }
 
