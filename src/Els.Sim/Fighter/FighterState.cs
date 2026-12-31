@@ -303,6 +303,8 @@ public record struct FighterState
     {
         Hp = spec.MaxHp;
         Mp = spec.MaxMp;
+        MotivationGauge = MotivationGaugeMax;
+        MotivationStacks = MaxMotivationStacks;
     }
 
     /// <summary>本床の上に立った初期状態を作る。</summary>

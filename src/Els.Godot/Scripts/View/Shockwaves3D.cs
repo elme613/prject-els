@@ -33,7 +33,6 @@ public partial class Shockwaves3D : Node3D
     private Mesh _beam = null!;
     private Mesh _crescent = null!;
     private Mesh _spikes = null!;
-    private Mesh _cracks = null!;
 
     /// <summary>これから出す部品の基準。X がラインの +s、Z がカメラ側。</summary>
     private Transform3D _frame;
@@ -47,7 +46,6 @@ public partial class Shockwaves3D : Node3D
         _beam = GlowMeshes.CreateBeam();
         _crescent = GlowMeshes.CreateCrescent();
         _spikes = GlowMeshes.CreateSpikes();
-        _cracks = GlowMeshes.CreateCracks();
         for (var i = 0; i < Capacity; i++)
         {
             // 半透明度を個別に動かすため、マテリアルは部品ごとに持つ。
@@ -295,14 +293,7 @@ public partial class Shockwaves3D : Node3D
             ScaleFrom = new Vector3(0.8f, 0.5f, 0.8f),
             ScaleTo = new Vector3(radius * 0.72f, 1.9f, radius * 0.72f),
         });
-        Emit(new Glow(_cracks, hot, 1.2f)
-        {
-            From = Vector3.Up * 0.04f,
-            To = Vector3.Up * 0.04f,
-            ScaleFrom = Vector3.One * (radius * 0.4f),
-            ScaleTo = Vector3.One * (radius * 0.95f),
-        });
-        for (var i = 1; i <= 3; i++)
+       for (var i = 1; i <= 3; i++)
         {
             var height = 3.4f - (i * 0.65f);
             SpawnBeam(hot, i * 0.95f, 0.5f, height, i * 0.07f, 0.45f);
@@ -320,14 +311,7 @@ public partial class Shockwaves3D : Node3D
         SpawnFlash(Vector3.Up * 0.4f, color, 1.9f, 0.22f);
         SpawnFloorRing(color, reach, 0f);
         SpawnFloorRing(dust, reach * 1.25f, 0.09f);
-        Emit(new Glow(_cracks, color, 1.1f)
-        {
-            From = Vector3.Up * 0.04f,
-            To = Vector3.Up * 0.04f,
-            ScaleFrom = Vector3.One * (reach * 0.4f),
-            ScaleTo = Vector3.One * (reach * 1.1f),
-        });
-        Emit(new Glow(_spikes, dust, 0.45f)
+       Emit(new Glow(_spikes, dust, 0.45f)
         {
             From = Vector3.Up * 0.03f,
             To = Vector3.Up * 0.03f,

@@ -23,6 +23,8 @@ public partial class DungeonHud : Control
     private Label _progress = null!;
     private BossBar _bossBar = null!;
     private Label _go = null!;
+    private Control _wipeout = null!;
+    private float _wipeoutTime = float.MaxValue;
     private Control _warning = null!;
     private Control _result = null!;
     private Label _resultTitle = null!;
@@ -58,6 +60,7 @@ public partial class DungeonHud : Control
         _go.SetAnchorsPreset(LayoutPreset.CenterRight);
         (_go.OffsetLeft, _go.OffsetRight, _go.OffsetTop, _go.OffsetBottom) = (-300f, -24f, -110f, -20f);
         BuildWarning();
+        BuildWipeout();
         BuildResult();
     }
 
@@ -85,6 +88,7 @@ public partial class DungeonHud : Control
         }
 
         RenderWarning(dungeon);
+        RenderWipeout(delta);
         RenderResult(dungeon);
     }
 
@@ -180,6 +184,50 @@ public partial class DungeonHud : Control
             ? $"クリアタイム　{FormatTime(dungeon.ElapsedTicks)}\n最大コンボ　{dungeon.MaxCombo} HIT\n被ダメージ　{dungeon.DamageTaken}"
             : $"到達　{(dungeon.Area == 3 ? "BOSS" : $"AREA {dungeon.Area}/3")}　　撃破数　{dungeon.TotalEnemiesDefeated}";
         _resultPrompt.Text = ResultPrompt ?? (clear ? "Rキーで再挑戦" : "Rキーでリトライ");
+    }
+
+    /// <summary>フロアを一掃したときの WIPEOUT 表示を出す。</summary>
+    public void ShowWipeout() => _wipeoutTime = 0f;
+
+    private void BuildWipeout()
+    {
+        // ゼンゼロ風に、斜めの黒帯へ黄色い太字を大きく出す。
+        var style = new StyleBoxFlat
+        {
+            BgColor = new Color(0.02f, 0.02f, 0.03f, 0.88f),
+            BorderColor = new Color("ffd23c"), BorderWidthTop = 6, BorderWidthBottom = 6,
+        };
+        var panel = new Panel { Name = "Wipeout", Visible = false, MouseFilter = MouseFilterEnum.Ignore, Rotation = -0.045f };
+        panel.AddThemeStyleboxOverride("panel", style);
+        AddChild(panel);
+        panel.SetAnchorsPreset(LayoutPreset.HcenterWide);
+        (panel.OffsetLeft, panel.OffsetRight, panel.OffsetTop, panel.OffsetBottom) = (0f, 0f, -95f, 55f);
+        _wipeout = panel;
+        Place(AddLabel(panel, "Title", 104, new Color("ffd23c"), 18, "WIPEOUT"), LayoutPreset.TopWide, 0f, 130f);
+        Place(AddLabel(panel, "Sub", 26, Colors.White, 8, "— NEXT FLOOR UNLOCKED —"), LayoutPreset.TopWide, 118f, 150f);
+    }
+
+    private void RenderWipeout(float delta)
+    {
+        const float duration = 1.25f;
+        _wipeoutTime += delta;
+        _wipeout.Visible = _wipeoutTime < duration;
+        if (!_wipeout.Visible)
+        {
+            return;
+        }
+
+        var t = _wipeoutTime;
+        _wipeout.PivotOffset = _wipeout.Size * 0.5f;
+
+        // 左から勢いよく入り、少し止まって、右へ抜けながら薄れる。
+        var enter = Mathf.Clamp(t / 0.18f, 0f, 1f);
+        var exit = Mathf.Clamp((t - 0.95f) / 0.3f, 0f, 1f);
+        var slide = Mathf.Lerp(-1400f, 0f, 1f - Mathf.Pow(1f - enter, 3f)) + (exit * exit * 1400f);
+        _wipeout.Position = new Vector2(slide, _wipeout.Position.Y);
+        var pop = 1f + (0.12f * Mathf.Exp(-t * 9f) * Mathf.Sin(t * 22f));
+        _wipeout.Scale = new Vector2(pop, pop);
+        _wipeout.Modulate = Colors.White with { A = 1f - exit };
     }
 
     private void BuildWarning()

@@ -310,6 +310,9 @@ public partial class BattleAudio : Node
 
     public void PlayExplosion() => Play(SoundId.Explosion);
 
+    /// <summary>フロア一掃の WIPEOUT 表示の音。</summary>
+    public void PlayWipeout() => Play(SoundId.SkillBurst);
+
     /// <summary>ボスが降り立つ地響きを鳴らす。</summary>
     public void PlayBossLanding() => Play(SoundId.HitHeavy);
 

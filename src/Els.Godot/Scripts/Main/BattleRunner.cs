@@ -115,11 +115,13 @@ public partial class BattleRunner : Node3D
 
     /// <summary>暗転の明るさ。1で通常、暗転中は背景と空と太陽だけを落とす。</summary>
     private float _freezeDim = 1f;
+
     private DirectionalLight3D _sun = null!;
     private Godot.Environment _environment = null!;
     private float _sunEnergy = 1f;
     private Color _fogColor;
     private Shockwaves3D _shockwaves = null!;
+    private GroundBurst3D _groundBursts = null!;
     private Projectiles3D _projectileView = null!;
 
     [Export] public Stage3D Stage { get; set; } = null!;
@@ -214,6 +216,8 @@ public partial class BattleRunner : Node3D
         _fogColor = _environment.FogLightColor;
         _shockwaves = new Shockwaves3D { Name = "Shockwaves" };
         Stage.AddChild(_shockwaves);
+        _groundBursts = new GroundBurst3D { Name = "GroundBursts" };
+        Stage.AddChild(_groundBursts);
         _projectileView = new Projectiles3D { Name = "Projectiles" };
         Stage.AddChild(_projectileView);
         BattleHud.Setup(_spec);
@@ -229,6 +233,10 @@ public partial class BattleRunner : Node3D
         AddLobby();
         AddUpdate();
         AddRunOverlays();
+        if (System.Array.IndexOf(OS.GetCmdlineUserArgs(), "--els-shot") >= 0)
+        {
+            AddChild(new DebugShot { Name = "DebugShot" });
+        }
         if (Launch == StageLaunch.Run)
         {
             StartRun();
@@ -569,7 +577,9 @@ public partial class BattleRunner : Node3D
         ref readonly var local = ref _current[_localPlayer];
         Hud.Render(local, _specs[_localPlayer], FindNearestEnemy(), _world);
         BattleHud.Render(local, _specs[_localPlayer], skillFocus, EnemyAiEnabled, dt);
-        UpdateFreezeLighting(skillFocus, dt);
+        // 暗転は技が終わって行動できるようになるまで保つ（カメラの寄りとは別）。
+        var dimFocus = _world.IsSkillFreezing || focusMove is { SkillFreezeTicks: > 0 } ? 1f : 0f;
+        UpdateFreezeLighting(dimFocus, dt);
         if (_session is not null)
         {
             RenderMatchHud(dt);
@@ -585,7 +595,7 @@ public partial class BattleRunner : Node3D
         const float darkest = 0.05f;
         var target = Mathf.Lerp(1f, darkest, skillFocus);
 
-        // 暗くなるのは一瞬、明けるのは行動できるようになってから1秒かけてゆっくり戻す。
+        // 暗くなるのは一瞬。明けるのは、行動できるようになってから60fかけて戻す。
         _freezeDim = target < _freezeDim
             ? Mathf.Lerp(_freezeDim, target, ViewParts.Damp(40f, dt))
             : Mathf.Min(target, _freezeDim + (dt * (1f - darkest)));
@@ -765,7 +775,8 @@ public partial class BattleRunner : Node3D
                 Stage, contact.CenterS, contact.CenterY,
                 new Color(1f, Mathf.Lerp(0.95f, 0.55f, heavy), Mathf.Lerp(0.8f, 0.2f, heavy)),
                 count: 32 + (int)(72f * heavy), speed: 3.5f + (4.5f * heavy),
-                size: 0.07f + (0.06f * heavy), life: 0.35f + (0.3f * heavy));
+                size: 0.07f + (0.06f * heavy), life: 0.35f + (0.3f * heavy),
+                dirS: _current[i].VelS != 0f ? Mathf.Sign(_current[i].VelS) : -_current[i].Facing);
             Shake(contact.CenterS, hitstop);
         }
 
@@ -809,8 +820,14 @@ public partial class BattleRunner : Node3D
 
             if (!shot.Active && shot.BlastHalfWidth > 0f && (spawned || _previousProjectiles[i].Active))
             {
-                _shockwaves.SpawnExplosion(
-                    Stage, shot.S, shot.Y, Stage.Map.GetFloorBelow(shot.S, shot.Y), Projectiles3D.GetColor(shot.Kind), shot.BlastHalfWidth);
+                var floorY = Stage.Map.GetFloorBelow(shot.S, shot.Y);
+                var color = Projectiles3D.GetColor(shot.Kind);
+                _shockwaves.SpawnExplosion(Stage, shot.S, shot.Y, floorY, color, shot.BlastHalfWidth);
+                if (shot.SourceMove == MoveId.StaffSkillMeteorDrop && shot.Y - floorY <= shot.BlastHalfWidth)
+                {
+                    _groundBursts.Spawn(Stage, shot.S, floorY, color, shot.BlastHalfWidth * 0.9f);
+                }
+
                 Shake(shot.S, _specs[shot.OwnerIndex].Moves[shot.SourceMove].Hitbox.EffectiveTargetHitstopTicks);
                 Audio.PlayExplosion();
             }
@@ -846,7 +863,11 @@ public partial class BattleRunner : Node3D
 
         if (boss.ActiveMove == MoveId.BossQuake && MoveCue.Reached(_previous[Boss], boss, _specs[Boss].Moves[MoveId.BossQuake].Hitbox.StartTick))
         {
-            _shockwaves.Spawn(Stage, boss, _specs[Boss].Moves[MoveId.BossQuake], hitIndex: 0);
+            var quake = _specs[Boss].Moves[MoveId.BossQuake];
+            _shockwaves.Spawn(Stage, boss, quake, hitIndex: 0);
+            _groundBursts.Spawn(
+                Stage, boss.S, Stage.Map.GetFloorBelow(boss.S, boss.Y),
+                SwingPose.Get(MoveId.BossQuake).Color, quake.Hitbox.Width * 0.45f);
             Shake(boss.S, BossQuakeShake);
         }
 
@@ -930,14 +951,29 @@ public partial class BattleRunner : Node3D
 
         if (MoveCue.Reached(_previous[index], player, MoveCue.GetBurstTick(move)))
         {
-            _shockwaves.Spawn(Stage, player, move, move.SecondHitbox is null ? 0 : 1);
+            var burstHitbox = move.SecondHitbox ?? move.Hitbox;
+            var hitIndex = move.SecondHitbox is null ? 0 : 1;
+            var burstColor = SwingPose.Get(move.Id, hitIndex).Color;
+            _shockwaves.Spawn(Stage, player, move, hitIndex);
+            if (IsGroundSlamSkill(move.Id))
+            {
+                var slamS = player.S + (player.Facing * burstHitbox.OffsetS);
+                _groundBursts.Spawn(Stage, slamS, Stage.Map.GetFloorBelow(slamS, player.Y), burstColor, 1.9f);
+            }
+
             _particles.SpawnBurst(
-                Stage, player.S + (player.Facing * 1.2f), player.Y + 1f, SwingPose.Get(move.Id).Color,
+                Stage, player.S + (player.Facing * 1.2f), player.Y + 1f, burstColor,
                 count: 150, speed: 7f, size: 0.12f, life: 0.8f, rise: 0.45f);
-            Shake(player.S, (move.SecondHitbox ?? move.Hitbox).EffectiveTargetHitstopTicks);
-            BattleHud.Flash(SwingPose.Get(move.Id).Color);
+            Shake(player.S, burstHitbox.EffectiveTargetHitstopTicks);
+            BattleHud.Flash(burstColor);
         }
     }
+
+    private static bool IsGroundSlamSkill(MoveId id) => id is
+        MoveId.SkillMeteor or
+        MoveId.SkillGrandCross or
+        MoveId.SkillTripleGeyser or
+        MoveId.SkillArmageddonBlade;
 
     /// <summary>攻撃を受けたファイターの、当たった場所と重さを求める。重さは残りヒットストップではなく技から決め、SAで短くなった分や前の技の残りに左右されないようにする。</summary>
     private CombatBox FindContact(int target, out int hitstop)
@@ -1066,6 +1102,7 @@ public partial class BattleRunner : Node3D
         _sparks.Clear();
         _particles.Clear();
         _shockwaves.Clear();
+        _groundBursts.Clear();
         BattleHud.Clear();
         UpdateBgm();
         for (var i = 0; i < _current.Length; i++)

@@ -455,9 +455,8 @@ public partial class FighterView3D : Node3D
         _rig.SetOutline(outline, outlineColor);
         LowPolyShader.SetOutline(_steel, outline, color: outlineColor);
 
-        // 倒れている間の無敵は姿勢で分かるので、動ける間の無敵だけを光らせる。
-        var invincible = state.IsInvincible && !state.IsReacting;
-        _aura.Render(superArmor ? SuperArmorColor : InvincibleColor, superArmor ? 0.38f : invincible ? 0.4f : 0f, delta);
+        // SA・無敵の球体オーラは出さない。SAは赤い輪郭線だけで示す。
+        _aura.Render(SuperArmorColor, 0f, delta);
         _meditationAura.Render(MeditationColor, state.IsMeditating ? 0.6f : 0f, delta);
     }
 

@@ -28,29 +28,35 @@ public partial class EffectParticles3D : Node3D
                 VertexColorUseAsAlbedo = true,
 
                 // グローのしきい値を超える明るさにして、粒を滲ませる。
-                AlbedoColor = new Color(1.3f, 1.3f, 1.3f, 1f),
+                AlbedoColor = new Color(2.6f, 2.6f, 2.6f, 1f),
             };
             var fade = new Gradient();
             fade.SetColor(0, Colors.White);
-            fade.SetColor(1, new Color(1f, 1f, 1f, 0f));
+            fade.AddPoint(0.35f, Colors.White);
+            fade.SetColor(2, new Color(1f, 1f, 1f, 0f));
+
             var emitter = new GpuParticles3D
             {
                 Name = $"Particles{i}",
                 Amount = 32,
                 Lifetime = 0.5f,
                 OneShot = true,
-                Explosiveness = 0.92f,
+                Explosiveness = 0.85f,
                 LocalCoords = false,
                 Emitting = false,
-                DrawPass1 = new QuadMesh { Size = new Vector2(0.32f, 1.7f), Material = material },
+                DrawPass1 = new QuadMesh { Size = new Vector2(0.09f, 0.09f), Material = material },
                 ProcessMaterial = new ParticleProcessMaterial
                 {
                     Direction = Vector3.Up,
                     Spread = 180f,
                     ColorRamp = new GradientTexture1D { Gradient = fade },
+                    EmissionShape = ParticleProcessMaterial.EmissionShapeEnum.Sphere,
+                    EmissionSphereRadius = 0.05f,
+                    LifetimeRandomness = 0.88f,
+                    TurbulenceEnabled = true,
+                    TurbulenceNoiseStrength = 1.6f,
+                    TurbulenceNoiseScale = 2.2f,
 
-                    // 粒の長辺を飛ぶ向きへそろえて、火花の筋にする。
-                    ParticleFlagAlignY = true,
                 },
             };
             AddChild(emitter);
@@ -64,25 +70,42 @@ public partial class EffectParticles3D : Node3D
     /// <param name="size">粒の大きさ(m)。</param>
     /// <param name="life">粒の寿命(秒)。</param>
     /// <param name="rise">上向きの初速の割合。0で全方位、1で真上へ噴き上がる。</param>
+    /// <param name="dirS">飛ぶ向き。0で全方位、±1でライン方向へ偏る（攻撃を受けた向きの逆）。</param>
     public void SpawnBurst(
-        Stage3D stage, float s, float y, Color color, int count, float speed, float size, float life, float rise = 0.25f)
+        Stage3D stage, float s, float y, Color color, int count, float speed, float size, float life,
+        float rise = 0.25f, float dirS = 0f)
     {
         var emitter = _emitters[_next];
         _next = (_next + 1) % Capacity;
         emitter.Transform = stage.SampleTransform(s, y, 1);
-        emitter.Amount = count;
+        emitter.Amount = count * 3 / 4;
         emitter.Lifetime = life;
         var process = (ParticleProcessMaterial)emitter.ProcessMaterial;
-        process.Color = color;
-        process.Direction = new Vector3(0f, 1f, 0f);
-        process.Spread = Mathf.Lerp(180f, 35f, rise);
-        process.InitialVelocityMin = speed * 0.55f;
-        process.InitialVelocityMax = speed * 1.5f;
-        process.Gravity = new Vector3(0f, -speed * 0.9f, 0f);
-        process.DampingMin = speed * 0.5f;
-        process.DampingMax = speed * 1.1f;
-        process.ScaleMin = size * 0.5f;
-        process.ScaleMax = size;
+        process.Color = Colors.White;
+
+        // 白熱して生まれ、技の色になって、透明に溶けて消える。
+        var ramp = ((GradientTexture1D)process.ColorRamp).Gradient;
+        ramp.SetColor(0, color.Lerp(Colors.White, 0.85f) * 2.2f);
+        ramp.SetColor(1, color * 1.8f);
+        ramp.SetColor(2, color with { A = 0f });
+        if (dirS != 0f)
+        {
+            // 受けた向きの逆へ、少し上向きに弾ける。
+            process.Direction = new Vector3(dirS, 0.35f, 0f).Normalized();
+            process.Spread = 55f;
+        }
+        else
+        {
+            process.Direction = new Vector3(0f, 1f, 0f);
+            process.Spread = Mathf.Lerp(180f, 35f, rise);
+        }
+        process.InitialVelocityMin = speed * 0.22f;
+        process.InitialVelocityMax = speed * 1.65f;
+        process.Gravity = new Vector3(0f, -speed * 0.75f, 0f);
+        process.DampingMin = speed * 0.35f;
+        process.DampingMax = speed * 1.25f;
+        process.ScaleMin = size * 1.2f;
+        process.ScaleMax = size * 3.5f;
         emitter.Restart();
     }
 
@@ -94,7 +117,7 @@ public partial class EffectParticles3D : Node3D
         }
     }
 
-    /// <summary>硬い芯と細い筋だけの、火花のテクスチャ。ぼやけた丸にはしない。</summary>
+    /// <summary>白熱した芯の周りに柔らかい光の滲みを持つ、丸い粒のテクスチャ。</summary>
     private static ImageTexture CreateGlowTexture()
     {
         const int size = 64;
@@ -107,10 +130,10 @@ public partial class EffectParticles3D : Node3D
                 var ny = (y - (size / 2f)) / (size / 2f);
                 var distance = Mathf.Sqrt((nx * nx) + (ny * ny));
 
-                // 芯は小さく硬く、縦の筋は細く長く伸ばす。
-                var core = Mathf.Pow(Mathf.Clamp(1f - (distance * 3.2f), 0f, 1f), 1.5f);
-                var streak = Mathf.Exp(-Mathf.Abs(nx) * 14f) * Mathf.Clamp(1f - Mathf.Abs(ny), 0f, 1f);
-                var alpha = Mathf.Clamp(core + (streak * 0.85f), 0f, 1f);
+                // 白熱した小さい芯と、その周りの狭い滲み。
+                var core = Mathf.Clamp((0.34f - distance) / 0.1f, 0f, 1f);
+                var halo = Mathf.Exp(-distance * distance * 7f) * 0.55f;
+                var alpha = Mathf.Clamp(core + halo, 0f, 1f);
                 image.SetPixel(x, y, new Color(1f, 1f, 1f, alpha));
             }
         }

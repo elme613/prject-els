@@ -263,23 +263,23 @@ internal sealed class StageScenery
     private void BuildForest()
     {
         Mesh[] trees = [.. Build(5, i => SceneryMeshes.BuildTree(100 + i)), .. Build(3, i => SceneryMeshes.BuildConifer(120 + i))];
-        for (var s = -14f; s < _stage.Length + 14f; s += 1.25f)
+        for (var s = -14f; s < _stage.Length + 14f; s += 0.85f)
         {
             // 奥ほど大きく密に植え、祭壇の周りは空けて広場にする。
-            var lateral = -Range(6.2f, 17f);
-            if (s > SanctuaryS && s < _stage.Length + 1f && lateral > -12.5f)
+            var lateral = -Range(4.2f, 13f);
+            if (s > SanctuaryS && s < _stage.Length + 1f && lateral > -10f)
             {
-                lateral = -Range(12.5f, 17f);
+                lateral = -Range(10f, 13f);
             }
 
-            var scale = Range(0.8f, 1.25f) * Mathf.Lerp(0.95f, 1.6f, Mathf.InverseLerp(-6f, -17f, lateral));
+            var scale = Range(1.0f, 1.5f) * Mathf.Lerp(1.05f, 1.7f, Mathf.InverseLerp(-4f, -13f, lateral));
             Place("Tree", trees[_random.Next(trees.Length)], s + Scatter(0.6f), lateral, Range(0f, 360f), new Vector3(scale, scale * Range(0.9f, 1.2f), scale), _backgroundPaint);
         }
 
         Mesh[] bushes = [.. Build(4, i => SceneryMeshes.BuildBush(140 + i))];
-        for (var s = -12f; s < _stage.Length + 12f; s += 1.9f)
+        for (var s = -12f; s < _stage.Length + 12f; s += 1.3f)
         {
-            Place("Bush", bushes[_random.Next(bushes.Length)], s + Scatter(0.8f), -Range(4.4f, 9f), Range(0f, 360f), Vector3.One * Range(0.7f, 1.4f), _paint);
+            Place("Bush", bushes[_random.Next(bushes.Length)], s + Scatter(0.8f), -Range(3.6f, 7f), Range(0f, 360f), Vector3.One * Range(0.9f, 1.7f), _paint);
         }
     }
 
@@ -350,7 +350,7 @@ internal sealed class StageScenery
     private void BuildUndergrowth()
     {
         Mesh[] grass = [.. Build(4, i => SceneryMeshes.BuildGrass(400 + i))];
-        for (var s = -10f; s < _stage.Length + 10f; s += 0.55f)
+        for (var s = -10f; s < _stage.Length + 10f; s += 0.4f)
         {
             Place("Grass", grass[_random.Next(grass.Length)], s + Scatter(0.25f), -Range(3.35f, 6.5f), Range(0f, 360f), Vector3.One * Range(0.8f, 1.5f), _paint);
 

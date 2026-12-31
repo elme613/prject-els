@@ -85,7 +85,7 @@ public partial class SkillCharge3D : Node3D
 
         var pulse = 0.5f + (0.5f * Mathf.Sin(_cycle * Mathf.Tau * 2f));
         Place(_floor, Vector3.Up * 0.05f, Basis.Identity, Vector3.One * (1.2f + (0.25f * pulse)), 0.9f);
-        Place(_core, center, Basis.Identity, Vector3.One * (0.5f + (0.55f * charge) + (0.1f * pulse)), 0.12f + (0.2f * charge));
+        Place(_core, center, Basis.Identity, Vector3.One * (0.28f + (0.3f * charge) + (0.05f * pulse)), 0.08f + (0.12f * charge));
     }
 
     private void Place(MeshInstance3D node, Vector3 position, Basis rotation, Vector3 scale, float alpha)

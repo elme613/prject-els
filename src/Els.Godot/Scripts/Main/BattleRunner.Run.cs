@@ -34,6 +34,9 @@ public partial class BattleRunner
 
     /// <summary>このランの報酬を受け取ったか。2度受け取らないよう、決着の瞬間に1度だけ計算する。</summary>
     private bool _isRewarded;
+
+    /// <summary>WIPEOUT 表示の残りティック。終わったら強化カードを自動で開く。</summary>
+    private int _wipeoutTicks;
     private MetaProgress _metaBefore;
     private RunReward _reward;
 
@@ -133,11 +136,23 @@ public partial class BattleRunner
     private void StepRun(RunSnapshot run)
     {
         HoldFrame();
-        if (_isChangingFloor || run.Run.IsAwaitingDraft)
+        if (_isChangingFloor)
         {
             return;
         }
 
+        if (run.Run.IsAwaitingDraft)
+        {
+            // WIPEOUT を見せてから、次のフロアへの強化カードを自動で開く。
+            if (_wipeoutTicks > 0 && --_wipeoutTicks == 0)
+            {
+                _draft.Open(run.Run);
+            }
+
+            return;
+        }
+
+        var wasFinished = run.Run.IsFinished;
         ApplyDebugSettings(ref run.World);
         RunSim.Step(_runRules, run, ReadInput(), _events, EnemyAiEnabled);
         LoadRun(run);
@@ -145,10 +160,18 @@ public partial class BattleRunner
         UpdateBgm();
         if (run.Run.IsAwaitingDraft)
         {
-            _draft.Open(run.Run);
+            BattleHud.Dungeon.ShowWipeout();
+            Audio.PlayWipeout();
+            _wipeoutTicks = 75;
         }
         else if (run.Run.IsFinished)
         {
+            if (!wasFinished && run.Run.Phase == RunPhase.StageClear)
+            {
+                BattleHud.Dungeon.ShowWipeout();
+                Audio.PlayWipeout();
+            }
+
             FinishRun(run);
         }
     }
