@@ -81,6 +81,7 @@ internal static class ProjectileSim
             ShotIndex = shot,
             Kind = def.Kind,
             SourceMove = owner.ActiveMove,
+            FiredInAir = !owner.Grounded,
             S = map.ClampS(owner.S + (owner.Facing * offsetS)),
             Y = owner.Y + def.OffsetY,
             VelS = owner.Facing * ((def.VelS * cos) - (def.VelY * sin)),

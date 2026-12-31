@@ -75,6 +75,7 @@ internal struct StateHasher
         Add(fighter.SkillCd3);
         Add((uint)fighter.SkillBufferButton);
         Add(fighter.SkillBufferTimer);
+        Add(fighter.SeriousBufferTimer);
         Add((uint)fighter.AttackBufferButton);
         Add(fighter.AttackBufferTimer);
         Add(fighter.DashBufferDir);
@@ -102,6 +103,7 @@ internal struct StateHasher
         Add(fighter.CounterTriggered);
         Add(fighter.GiantSwordTimer);
         Add(fighter.MeditationTicks);
+        Add(fighter.TeleportBuffTimer);
     }
 
     public void Add(in ProjectileState projectile)
@@ -113,6 +115,7 @@ internal struct StateHasher
         Add(projectile.ShotIndex);
         Add((uint)projectile.Kind);
         Add((uint)projectile.SourceMove);
+        Add(projectile.FiredInAir);
         Add(projectile.S);
         Add(projectile.Y);
         Add(projectile.VelS);
@@ -169,6 +172,30 @@ internal struct StateHasher
         Add(dungeon.DamageTaken);
         Add(dungeon.IsBossEnraged);
         Add((uint)dungeon.Rank);
+    }
+
+    public void Add(in RunState run)
+    {
+        Add(run.Seed);
+        Add((uint)run.Phase);
+        Add(run.Floor);
+        Add(run.PhaseTicks);
+        Add(run.ElapsedTicks);
+        Add(run.ActiveMinS);
+        Add(run.ActiveMaxS);
+        Add(run.EnemiesAlive);
+        Add(run.TotalEnemiesDefeated);
+        Add(run.MaxCombo);
+        Add(run.DamageTaken);
+        Add(run.IsBossEnraged);
+        Add((uint)run.Rank);
+        Add((uint)run.Cards.Packed);
+        Add((uint)(run.Cards.Packed >> 32));
+        Add(run.RerollsLeft);
+        Add(run.RerollsUsed);
+        Add((uint)run.Draft0);
+        Add((uint)run.Draft1);
+        Add((uint)run.Draft2);
     }
 
     public void Add(in PvpState pvp)

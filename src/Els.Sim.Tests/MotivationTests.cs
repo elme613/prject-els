@@ -73,12 +73,85 @@ public class MotivationTests
     }
 
     [Fact]
+    public void SeriousMode_AdvantageWalk_DoesNotPassThroughOpponent()
+    {
+        var fighters = new[]
+        {
+            FighterState.CreateGrounded(Map, 10f, Spec) with { MotivationStacks = 1 },
+            FighterState.CreateGrounded(Map, 11f, Spec, facing: -1, team: FighterState.EnemyTeam),
+        };
+        var specs = new[] { Spec, Spec };
+        var events = new FighterEvents[2];
+        var world = new WorldState();
+        var projectiles = new ProjectileState[CombatWorld.MaxProjectiles];
+
+        void Step(InputButtons p1) =>
+            CombatWorld.Step(fighters, [new InputFrame(p1), new InputFrame(None)], specs, Map, events, ref world, projectiles);
+
+        Step(SeriousMode);
+        while (world.IsSkillFreezing)
+        {
+            Step(Right | Dash);
+        }
+
+        Assert.Equal(11f, fighters[1].S);
+        Assert.True(fighters[0].S < fighters[1].S, $"owner passed through: {fighters[0].S}");
+    }
+
+    [Fact]
+    public void SeriousMode_AdvantageAttack_HitsFrozenOpponent()
+    {
+        var fighters = new[]
+        {
+            FighterState.CreateGrounded(Map, 10f, Spec) with { MotivationStacks = 1 },
+            FighterState.CreateGrounded(Map, 11f, Spec, facing: -1, team: FighterState.EnemyTeam),
+        };
+        var specs = new[] { Spec, Spec };
+        var events = new FighterEvents[2];
+        var world = new WorldState();
+        var projectiles = new ProjectileState[CombatWorld.MaxProjectiles];
+        var hpBefore = fighters[1].Hp;
+
+        void Step(InputButtons p1) =>
+            CombatWorld.Step(fighters, [new InputFrame(p1), new InputFrame(None)], specs, Map, events, ref world, projectiles);
+
+        Step(SeriousMode);
+        for (var i = 0; i < FighterState.SeriousTransformTicks; i++)
+        {
+            Step(None);
+        }
+
+        // 有利中に攻撃すると、暗転が明ける前に当たる。
+        Step(AttackZ);
+        while (world.IsSkillFreezing && fighters[1].Hp >= hpBefore)
+        {
+            Step(None);
+        }
+
+        Assert.True(world.IsSkillFreezing);
+        Assert.True(fighters[1].Hp < hpBefore, $"hp {fighters[1].Hp} / {hpBefore}");
+    }
+
+    [Fact]
     public void SeriousMode_NeedsAStack()
     {
         var state = FighterState.CreateGrounded(Map, 10f, Spec);
         state = FighterSim.Step(state, new InputFrame(SeriousMode), Spec, Map, out var events);
         Assert.Equal(FighterEvents.None, events & FighterEvents.SeriousModeActivated);
         Assert.Equal(0, state.SeriousModeTimer);
+    }
+
+    [Fact]
+    public void SeriousMode_CancelsCommandAttack_LikeSkill()
+    {
+        var state = FighterState.CreateGrounded(Map, 10f, Spec);
+        state.MotivationStacks = 1;
+        state = FighterSim.Step(state, new InputFrame(AttackZ), Spec, Map, out _);
+        Assert.NotEqual(MoveId.None, state.ActiveMove);
+        state = FighterSim.Step(state, new InputFrame(SeriousMode), Spec, Map, out var events);
+        Assert.NotEqual(FighterEvents.None, events & FighterEvents.SeriousModeActivated);
+        Assert.Equal(MoveId.None, state.ActiveMove);
+        Assert.Equal(0, state.MotivationStacks);
     }
 
     [Fact]

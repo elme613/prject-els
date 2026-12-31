@@ -66,6 +66,9 @@ public sealed record MoveDef
 
     public required HitboxDef Hitbox { get; init; }
 
+    /// <summary>この技の与ダメージの倍率。<see cref="BuildModifiers"/> による強化を表す。</summary>
+    public float DamageMultiplier { get; init; } = 1f;
+
     /// <summary>2段目の判定。<see cref="Hitbox"/> が消えた後に出て、同じ相手へもう一度当たる。</summary>
     public HitboxDef? SecondHitbox { get; init; }
 
@@ -97,6 +100,9 @@ public sealed record MoveDef
     /// <summary>溜めている間、上下キーで1ティックに変わる発射角度と、その上限（度、45 以下）。</summary>
     public float AimStepDeg { get; init; }
     public float MaxAimDeg { get; init; }
+
+    /// <summary>1ティック溜めるごとに増える <see cref="FighterState.ChargeTicks"/>。2 なら倍の速さで溜まる。</summary>
+    public int ChargeTicksPerTick { get; init; } = 1;
 
     /// <summary>発動した瞬間に、入力方向へ瞬間移動する距離。0 なら移動しない。</summary>
     public float TeleportDistance { get; init; }

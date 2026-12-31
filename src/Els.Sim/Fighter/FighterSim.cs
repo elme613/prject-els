@@ -51,14 +51,19 @@ public static partial class FighterSim
         var dashHeld = (held & InputButtons.Dash) != 0;
         var dashReleased = (previous.PrevButtons & InputButtons.Dash) != 0 && !dashHeld;
 
-        // 本気モードは、技も被弾もしていない自由な状態でのみ発動できる。暗転は CombatWorld が付ける。
+        // 本気モードはスキルと同じく、コマンド行動のどのティックからでもキャンセルして発動できる。
+        // スキルの最中と被弾中は発動できない。暗転は CombatWorld が付ける。
         var seriousJustActivated = false;
         if (!state.IsReacting
-            && state.ActiveMove == MoveId.None
+            && (state.ActiveMove == MoveId.None || !spec.Moves[state.ActiveMove].IsSkill)
             && state.SeriousTransformTimer <= 0
-            && (pressed & InputButtons.SeriousMode) != 0
+            && state.SeriousBufferTimer > 0
             && state.MotivationStacks > 0)
         {
+            state.SeriousBufferTimer = 0;
+            ClearAttack(ref state);
+            state.PendingLandingShockwave = false;
+            SetLocomotion(ref state, state.Grounded ? FighterLocomotionState.Idle : FighterLocomotionState.Fall);
             state.MotivationStacks--;
             state.SeriousTransformTimer = FighterState.SeriousTransformTicks;
             state.SeriousModeTimer = FighterState.SeriousModeTicks;
@@ -94,9 +99,10 @@ public static partial class FighterSim
         // 技を出した・派生したのと同じティックに押した↓も拾えるよう、技の処理の後に見る。
         TryStartAttackFastFall(ref state, pressed, spec, ref events);
         Integrate(ref state, spec, map, ref events);
-        state.MeditationTicks = spec.Weapon == WeaponKind.Staff && state is { Grounded: true, Locomotion: FighterLocomotionState.Idle }
-            ? Math.Min(state.MeditationTicks + 1, FighterState.MeditationStartTicks)
-            : 0;
+        var meditating = spec.Weapon == WeaponKind.Staff && state is { Grounded: true, Locomotion: FighterLocomotionState.Idle };
+        state.MeditationTicks = !meditating ? 0
+            : state.MeditationTicks + 1 >= spec.MeditationStartTicks ? FighterState.MeditationStartTicks
+            : state.MeditationTicks + 1;
         return state;
     }
 

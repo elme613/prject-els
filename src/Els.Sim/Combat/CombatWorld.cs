@@ -196,7 +196,7 @@ public static class CombatWorld
         }
     }
 
-    /// <summary>暗転中の1ティック。発動者だけを進め、他の全員は入力の記録も含めて止める。押し出しと当たりは暗転が明けるまで解決しない。</summary>
+    /// <summary>暗転中の1ティック。発動者だけを進め、他の全員は入力の記録も含めて止める。当たりは暗転が明けるまで解決しないが、押し出しだけは発動者を止める形で解決する（すり抜け防止）。</summary>
     private static void StepSkillFreeze(
         Span<FighterState> fighters,
         ReadOnlySpan<InputFrame> inputs,
@@ -209,6 +209,20 @@ public static class CombatWorld
         events.Clear();
         var owner = world.SkillFreezeOwnerIndex;
         StepFighter(ref fighters[owner], owner, inputs[owner], specs[owner], map, out events[owner], projectiles);
+        ResolveFreezePushboxes(fighters, specs, map, owner);
+        if (world.SkillFreezeMove == MoveId.None)
+        {
+            // 本気モードの有利中は、発動者の攻撃と弾だけは当たる（止まっている相手の攻撃は当たらない）。
+            Span<bool> stopped = stackalloc bool[projectiles.Length];
+            for (var i = 0; i < projectiles.Length; i++)
+            {
+                stopped[i] = projectiles[i].Active && projectiles[i].OwnerIndex == owner
+                    && ProjectileSim.Move(ref projectiles[i], map);
+            }
+
+            ResolveHits(fighters, specs, events, friendlyFire: false, world.InfiniteHpMp, onlyAttacker: owner);
+            ResolveProjectiles(fighters, specs, events, projectiles, stopped, world.InfiniteHpMp, onlyOwner: owner);
+        }
         if (--world.SkillFreezeTicks == 0)
         {
             world.EndSkillFreeze();
@@ -236,6 +250,30 @@ public static class CombatWorld
     }
 
     /// <summary>高さの重なる体同士を水平に押し離す。ダウン中・無敵中の相手、頭上を飛び越える相手、すり抜ける技の最中はすり抜ける。</summary>
+    /// <summary>暗転中の押し出し。止まっている相手は動かさず、発動者だけを押し戻してすり抜けを防ぐ。</summary>
+    private static void ResolveFreezePushboxes(Span<FighterState> fighters, ReadOnlySpan<FighterSpec> specs, LineMap map, int owner)
+    {
+        for (var i = 0; i < fighters.Length; i++)
+        {
+            if (i == owner
+                || fighters[owner].IsInvincible || fighters[i].IsInvincible
+                || IsPassingThrough(fighters[owner], specs[owner]) || IsPassingThrough(fighters[i], specs[i])
+                || fighters[owner].Y >= fighters[i].Y + specs[i].HurtboxHeight
+                || fighters[i].Y >= fighters[owner].Y + specs[owner].HurtboxHeight)
+            {
+                continue;
+            }
+
+            var dir = fighters[i].S - fighters[owner].S <= -PushEpsilon ? -1f : 1f;
+            var overlap = ((specs[owner].PushboxWidth + specs[i].PushboxWidth) * 0.5f)
+                - (dir * (fighters[i].S - fighters[owner].S));
+            if (overlap > PushEpsilon)
+            {
+                fighters[owner].S = map.ClampS(fighters[owner].S - (dir * overlap));
+            }
+        }
+    }
+
     private static void ResolvePushboxes(Span<FighterState> fighters, ReadOnlySpan<FighterSpec> specs, LineMap map)
     {
         for (var iteration = 0; iteration < PushIterations; iteration++)
@@ -292,7 +330,8 @@ public static class CombatWorld
         ReadOnlySpan<FighterSpec> specs,
         Span<FighterEvents> events,
         bool friendlyFire,
-        bool infinitePlayerHp)
+        bool infinitePlayerHp,
+        int onlyAttacker = -1)
     {
         var count = fighters.Length;
         Span<Attack> attacks = stackalloc Attack[count];
@@ -302,13 +341,16 @@ public static class CombatWorld
         for (var a = 0; a < count; a++)
         {
             ref readonly var attacker = ref fighters[a];
-            if (attacker.HitstopTimer > 0 || !CombatBox.TryGetHitbox(attacker, specs[a], out var box, out var hitbox, out var hitIndex))
+            if ((onlyAttacker >= 0 && a != onlyAttacker)
+                || attacker.HitstopTimer > 0 || !CombatBox.TryGetHitbox(attacker, specs[a], out var box, out var hitbox, out var hitIndex))
             {
                 continue;
             }
 
             var record = new HitRecord(a, attacker.AttackInstanceId, hitIndex);
-            attacks[a] = new Attack(hitbox, attacker.Facing, attacker.S, record, a, attacker.DamageScale);
+            var scale = attacker.DamageScale
+                * specs[a].Build.GetAttackScale(attacker, specs[a].Moves[attacker.ActiveMove], inAir: !attacker.Grounded);
+            attacks[a] = new Attack(hitbox, attacker.Facing, attacker.S, record, a, scale);
             for (var t = 0; t < count; t++)
             {
                 ref readonly var target = ref fighters[t];
@@ -341,13 +383,20 @@ public static class CombatWorld
             }
         }
 
+        Span<int> kills = stackalloc int[count];
+        kills.Clear();
         for (var i = 0; i < hits.Length; i++)
         {
-            if (hits[i])
+            if (hits[i] && ApplyToTarget(fighters, specs, events, i % count, attacks[i / count], infinitePlayerHp))
             {
-                var t = i % count;
-                ApplyToTarget(fighters, specs, events, t, attacks[i / count], infinitePlayerHp);
+                kills[i / count]++;
             }
+        }
+
+        // 相打ちで倒れた攻撃側が撃破の回復で助かるかどうかも、並び順で変わらないようにする。
+        for (var a = 0; a < count; a++)
+        {
+            fighters[a].Heal(kills[a] * specs[a].Build.HealOnKill, specs[a]);
         }
     }
 
@@ -359,12 +408,13 @@ public static class CombatWorld
         Span<FighterEvents> events,
         Span<ProjectileState> projectiles,
         ReadOnlySpan<bool> stopped,
-        bool infinitePlayerHp)
+        bool infinitePlayerHp,
+        int onlyOwner = -1)
     {
         for (var i = 0; i < projectiles.Length; i++)
         {
             ref var projectile = ref projectiles[i];
-            if (!projectile.Active)
+            if (!projectile.Active || (onlyOwner >= 0 && projectile.OwnerIndex != onlyOwner))
             {
                 continue;
             }
@@ -450,13 +500,15 @@ public static class CombatWorld
             projectile.VelY = 10f;
             projectile.Gravity = MathF.Max(projectile.Gravity, 12f);
             projectile.LifeTicks = Math.Max(projectile.LifeTicks, 70);
+            projectile.FiredInAir = false;
             events[target] |= FighterEvents.HitLanded;
             return true;
         }
 
         projectile.HitTargets |= 1u << target;
         var owner = projectile.OwnerIndex;
-        var hitbox = specs[owner].Moves[projectile.SourceMove].Hitbox;
+        var move = specs[owner].Moves[projectile.SourceMove];
+        var hitbox = move.Hitbox;
 
         // 離れた相手に当たるたびに射手が固まらないよう、ヒットストップは当てられた側にだけかける。
         // 別の技に移った後の弾で、今の技がキャンセル可能になることもない。
@@ -466,8 +518,13 @@ public static class CombatWorld
 
         // 同じ攻撃者の近接攻撃の記録を消して二重に当たらないよう、弾は別の攻撃者番号で記録する。
         var record = new HitRecord(MaxFighters + owner, projectile.AttackInstanceId, projectile.ShotIndex);
-        var attack = new Attack(hitbox, projectile.Facing, projectile.S, record, owner, attacker.DamageScale);
-        ApplyToTarget(fighters, specs, events, target, attack, infinitePlayerHp);
+        var scale = attacker.DamageScale * specs[owner].Build.GetAttackScale(attacker, move, projectile.FiredInAir);
+        var attack = new Attack(hitbox, projectile.Facing, projectile.S, record, owner, scale);
+        if (ApplyToTarget(fighters, specs, events, target, attack, infinitePlayerHp))
+        {
+            attacker.Heal(specs[owner].Build.HealOnKill, specs[owner]);
+        }
+
         return false;
     }
 
@@ -482,17 +539,23 @@ public static class CombatWorld
         CreditHit(ref attacker, hitbox, spec, ref events);
     }
 
-    /// <summary>当てた側のコンボ数とMPを増やす。</summary>
+    /// <summary>当てた側のコンボ数とMPを増やし、コンボの節目では回復する。</summary>
     private static void CreditHit(ref FighterState attacker, in HitboxDef hitbox, FighterSpec spec, ref FighterEvents events)
     {
         attacker.ComboCount++;
         attacker.ComboTimer = ComboTimeoutTicks;
-        attacker.Mp = MathF.Min(spec.MaxMp, attacker.Mp + (hitbox.MpGain * attacker.MpGainScale));
+        attacker.Mp = MathF.Min(spec.MaxMp, attacker.Mp + (hitbox.MpGain * attacker.MpGainScale * spec.Build.MpGainMultiplier));
+        if (attacker.ComboCount % BuildModifiers.HealComboStep == 0)
+        {
+            attacker.Heal(spec.Build.HealPerComboStep, spec);
+        }
+
         events |= FighterEvents.HitLanded;
     }
 
     /// <param name="infinitePlayerHp">プレイヤー陣営のHPを減らさないか（<see cref="WorldState.InfiniteHpMp"/>）。</param>
-    private static void ApplyToTarget(
+    /// <returns>この攻撃で相手を撃破したら true。</returns>
+    private static bool ApplyToTarget(
         Span<FighterState> fighters, ReadOnlySpan<FighterSpec> specs, Span<FighterEvents> allEvents,
         int targetIndex, in Attack attack, bool infinitePlayerHp)
     {
@@ -535,28 +598,37 @@ public static class CombatWorld
                 allEvents[attack.AttackerIndex] |= FighterEvents.HitReceived;
             }
 
-            return;
+            return false;
         }
 
         ref readonly var hitbox = ref attack.Hitbox;
         target.RecentHits.Add(attack.Record);
-        var damage = (int)MathF.Round(hitbox.Damage * attack.DamageScale);
+        var attackerBuild = specs[attack.AttackerIndex].Build;
+        var damage = (int)MathF.Round(
+            hitbox.Damage
+            * attack.DamageScale
+            * (target.IsSuperArmor ? attackerBuild.SaDamageMultiplier : 1f)
+            * (fighters[attack.AttackerIndex].ComboCount >= BuildModifiers.ComboDamageThreshold ? attackerBuild.ComboDamageMultiplier : 1f)
+            * spec.Build.DamageTakenMultiplier);
+        var wasAlive = !target.IsDefeated;
         if (!infinitePlayerHp || target.Team != FighterState.PlayerTeam)
         {
             target.Hp = Math.Max(target.Hp - damage, 0);
         }
 
+        var killed = wasAlive && target.IsDefeated;
+
         // やる気ゲージは、与えたダメージでそのまま、受けたダメージで半分溜まる。
         fighters[attack.AttackerIndex].AddMotivation(damage);
         target.AddMotivation(damage * 0.5f);
 
-        target.Mp = MathF.Min(spec.MaxMp, target.Mp + (spec.MpGainOnHitReceived * target.MpGainScale));
+        target.Mp = MathF.Min(spec.MaxMp, target.Mp + (spec.MpGainOnHitReceived * target.MpGainScale * spec.Build.MpGainMultiplier));
         target.MeditationTicks = 0;
         if (target.IsSuperArmor && !target.IsDefeated)
         {
             target.HitstopTimer = Math.Max(target.HitstopTimer, Math.Min(hitbox.EffectiveTargetHitstopTicks, SuperArmorHitstopTicks));
             events |= FighterEvents.SuperArmorAbsorbed;
-            return;
+            return false;
         }
 
         var airborne = !target.Grounded;
@@ -590,7 +662,7 @@ public static class CombatWorld
         if (!knockdown && !airborne && hitbox.LaunchY <= 0f)
         {
             target.Locomotion = FighterLocomotionState.Hitstun;
-            return;
+            return false;
         }
 
         target.Locomotion = FighterLocomotionState.Launch;
@@ -601,6 +673,7 @@ public static class CombatWorld
             : hitbox.LaunchY > 0f ? hitbox.LaunchY
             : MathF.Max(target.VelY, JuggleVelocity);
         events |= FighterEvents.Launched;
+        return killed;
     }
 
     /// <summary>当たりを調べた時点の攻撃内容。相打ちで攻撃者の状態が変わっても参照できるよう控えておく。</summary>

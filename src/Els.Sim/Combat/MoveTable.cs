@@ -54,6 +54,21 @@ public sealed partial class MoveTable
     public MoveDef this[MoveId id] =>
         _moves[(int)id] ?? throw new KeyNotFoundException($"技 {id} は定義されていません。");
 
+    /// <summary>ビルド補正で変わる技だけを差し替えた表を作る。</summary>
+    internal MoveTable WithBuild(in BuildModifiers build)
+    {
+        var moves = new List<MoveDef>(_moves.Length);
+        foreach (var move in _moves)
+        {
+            if (move is not null)
+            {
+                moves.Add(build.Apply(move));
+            }
+        }
+
+        return new MoveTable(moves);
+    }
+
     private static MoveTable CreateDefault() => new(
     [
         // --- 地上Z連携 ---

@@ -21,6 +21,9 @@ public record struct ProjectileState
     /// <summary>発射した技。当たったときの効果はこの技の <see cref="MoveDef.Hitbox"/> から引く。</summary>
     public MoveId SourceMove;
 
+    /// <summary>空中から撃った弾か。空中攻撃の与ダメージ補正（<see cref="BuildModifiers.AirDamageMultiplier"/>）に使う。</summary>
+    public bool FiredInAir;
+
     /// <summary>判定の中心。</summary>
     public float S;
     public float Y;

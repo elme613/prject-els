@@ -66,7 +66,7 @@ public sealed class SkillTable
     private readonly SkillDef?[] _slots = new SkillDef?[SlotCount];
 
     public SkillTable(IEnumerable<SkillDef> skills)
-        : this([.. skills], null)
+        : this([.. skills], slotIndices: null)
     {
     }
 
@@ -83,6 +83,12 @@ public sealed class SkillTable
             var index = slotIndices?[slot] ?? slot;
             _slots[slot] = index >= 0 && index < pool.Length ? pool[index] with { Slot = slot } : null;
         }
+    }
+
+    private SkillTable(SkillDef[] pool, SkillDef?[] slots)
+    {
+        _pool = pool;
+        _slots = slots;
     }
 
     /// <summary>武器種に応じたプレイヤーのスキル。</summary>
@@ -118,11 +124,19 @@ public sealed class SkillTable
             indices[slot] = loadout[slot];
             if (indices[slot] >= _pool.Length)
             {
-                return new SkillTable(_pool, null);
+                return new SkillTable(_pool, slotIndices: null);
             }
         }
 
         return new SkillTable(_pool, indices);
+    }
+
+    /// <summary>枠への配置はそのままに、全スキルの再使用待ちだけを変えた表を作る。</summary>
+    internal SkillTable WithCooldownScale(float scale)
+    {
+        return new SkillTable(Array.ConvertAll(_pool, Scale), Array.ConvertAll(_slots, s => s is null ? null : Scale(s)));
+
+        SkillDef Scale(SkillDef skill) => skill with { CooldownTicks = (int)MathF.Round(skill.CooldownTicks * scale) };
     }
 
     /// <summary>技IDからスキルを探す。枠に入っていれば枠の番号付きで返す。スキルでなければ null。</summary>

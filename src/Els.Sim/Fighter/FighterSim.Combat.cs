@@ -88,6 +88,15 @@ public static partial class FighterSim
             ClearSkillBuffer(ref state);
         }
 
+        if ((pressed & InputButtons.SeriousMode) != 0)
+        {
+            state.SeriousBufferTimer = spec.AttackBufferFrames;
+        }
+        else if (!frozen && state.SeriousBufferTimer > 0)
+        {
+            state.SeriousBufferTimer--;
+        }
+
         // 通常時のダブルタップは成立した瞬間に使われるので、すぐ使えないときだけ残す。
         if (dashDir != 0 && (attacking || frozen))
         {
@@ -110,6 +119,7 @@ public static partial class FighterSim
         }
 
         state.GiantSwordTimer = Math.Max(state.GiantSwordTimer - 1, 0);
+        state.TeleportBuffTimer = Math.Max(state.TeleportBuffTimer - 1, 0);
         state.SkillCd0 = Math.Max(state.SkillCd0 - 1, 0);
         state.SkillCd1 = Math.Max(state.SkillCd1 - 1, 0);
         state.SkillCd2 = Math.Max(state.SkillCd2 - 1, 0);
@@ -176,6 +186,7 @@ public static partial class FighterSim
             if (spec.Moves[skill.MoveId].TeleportDistance is > 0f and var distance)
             {
                 Teleport(ref state, distance, map, ref events);
+                state.TeleportBuffTimer = spec.Build.TeleportBuffTicks;
             }
 
             return true;
@@ -236,7 +247,7 @@ public static partial class FighterSim
             return false;
         }
 
-        state.ChargeTicks++;
+        state.ChargeTicks = Math.Min(state.ChargeTicks + move.ChargeTicksPerTick, move.MaxChargeTicks);
         state.AimAngleDeg = Math.Clamp(
             state.AimAngleDeg + (GetVerticalDir(state) * move.AimStepDeg), -move.MaxAimDeg, move.MaxAimDeg);
 

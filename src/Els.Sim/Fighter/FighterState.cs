@@ -12,6 +12,9 @@ public record struct FighterState
     /// <summary>杖を持って立ち止まってから、集中モードに入るまでのティック数。</summary>
     public const int MeditationStartTicks = 90;
 
+    /// <summary>テレポート直後の与ダメージ強化が続くティック数（3秒）。</summary>
+    public const int TeleportBuffDurationTicks = 180;
+
     /// <summary><see cref="MpGainBuffTimer"/> が残っている間の、MP回収量の倍率。</summary>
     public const float MpGainBuffScale = 2f;
 
@@ -135,6 +138,9 @@ public record struct FighterState
     public InputButtons SkillBufferButton;
     public int SkillBufferTimer;
 
+    /// <summary>先行入力された本気モードの残りティック。スキルと同じくコマンド行動をキャンセルできる。</summary>
+    public int SeriousBufferTimer;
+
     public InputButtons AttackBufferButton;
     public int AttackBufferTimer;
 
@@ -221,8 +227,14 @@ public record struct FighterState
         }
     }
 
-    /// <summary>杖を持って地上で立ち止まっているティック数。<see cref="MeditationStartTicks"/> で止まる。</summary>
+    /// <summary>
+    /// 杖を持って地上で立ち止まっているティック数。<see cref="FighterSpec.MeditationStartTicks"/> に達すると集中モードに入り、
+    /// 以降は <see cref="MeditationStartTicks"/> のまま止まる。
+    /// </summary>
     public int MeditationTicks;
+
+    /// <summary>テレポート直後の与ダメージ強化（<see cref="BuildModifiers.TeleportDamageMultiplier"/>）の残りティック。</summary>
+    public int TeleportBuffTimer;
 
     /// <summary>杖の集中モード中か。MPの自然回復が速くなる。</summary>
     public readonly bool IsMeditating => MeditationTicks >= MeditationStartTicks;
@@ -276,6 +288,15 @@ public record struct FighterState
 
     /// <summary>全スキルの再使用待ちをなくす（デバッグ用）。</summary>
     public void ResetSkillCooldowns() => SkillCd0 = SkillCd1 = SkillCd2 = SkillCd3 = 0;
+
+    /// <summary>HPを最大値まで回復する。撃破された後は生き返らない。</summary>
+    internal void Heal(int amount, FighterSpec spec)
+    {
+        if (!IsDefeated)
+        {
+            Hp = Math.Min(Hp + amount, spec.MaxHp);
+        }
+    }
 
     /// <summary>HPとMPを最大まで戻す（デバッグ用）。</summary>
     public void RefillResources(FighterSpec spec)

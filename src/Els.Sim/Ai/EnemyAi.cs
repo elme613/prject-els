@@ -24,8 +24,14 @@ public static class EnemyAi
     /// <summary>被弾や起き上がりの直後に、すぐ殴り返さない猶予。</summary>
     private const int RecoveryDelayTicks = 25;
 
-    public static InputFrame DecideInput(in FighterState self, in FighterState target, in WorldState world, ref EnemyAiState ai)
+    /// <summary>精鋭の、攻撃と反撃までの待ち時間の倍率（%）。</summary>
+    private const int EliteCooldownPercent = 65;
+
+    /// <param name="elite">攻撃の間隔が短い精鋭として動くか。</param>
+    public static InputFrame DecideInput(
+        in FighterState self, in FighterState target, in WorldState world, ref EnemyAiState ai, bool elite = false)
     {
+        var cooldownPercent = elite ? EliteCooldownPercent : 100;
         ai.Alerted = ai.Alerted || WasHit(self) || IsInSight(self, target);
         if (world.IsSkillFreezing)
         {
@@ -35,7 +41,7 @@ public static class EnemyAi
         if (self.IsReacting || self.IsDefeated)
         {
             ai.DashStep = 0;
-            ai.AttackCooldown = Math.Max(ai.AttackCooldown, RecoveryDelayTicks);
+            ai.AttackCooldown = Math.Max(ai.AttackCooldown, RecoveryDelayTicks * cooldownPercent / 100);
             return InputFrame.Empty;
         }
 
@@ -74,7 +80,7 @@ public static class EnemyAi
         {
             // 前斬り2回ごとに、溜めの長いSA強撃を1回混ぜる。
             var heavy = ai.AttackCount++ % 3 == 2;
-            ai.AttackCooldown = heavy ? HeavyCooldownTicks : SlashCooldownTicks;
+            ai.AttackCooldown = (heavy ? HeavyCooldownTicks : SlashCooldownTicks) * cooldownPercent / 100;
             return new InputFrame(toward | (heavy ? InputButtons.AttackX : InputButtons.AttackZ));
         }
 

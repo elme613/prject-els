@@ -89,8 +89,8 @@ public sealed record FighterSpec
     /// <summary>足場の端から落ちた後、地上扱いでジャンプできるティック数。</summary>
     public int CoyoteFrames { get; init; } = 4;
 
-    /// <summary>1回の滞空中に出せる空中ジャンプの回数。弓だけが二段ジャンプできる。</summary>
-    public int AirJumps => Weapon == WeaponKind.Bow && !IsEnemy ? 1 : 0;
+    /// <summary>1回の滞空中に出せる空中ジャンプの回数。素の状態では弓だけが二段ジャンプできる。</summary>
+    public int AirJumps => (Weapon == WeaponKind.Bow && !IsEnemy ? 1 : 0) + Build.BonusAirJumps;
 
     /// <summary>空中ジャンプの初速の、<see cref="JumpVelocity"/> に対する倍率。</summary>
     public float AirJumpVelocityScale { get; init; } = 0.92f;
@@ -174,6 +174,9 @@ public sealed record FighterSpec
     public float StartingMp { get; init; } = 100f;
     public float MpRegenPerSecond { get; init; } = 1.5f;
 
+    /// <summary>杖を持って立ち止まってから、集中モードに入るまでのティック数。</summary>
+    public int MeditationStartTicks { get; init; } = FighterState.MeditationStartTicks;
+
     /// <summary>杖の集中モード中の、MP自然回復の倍率。</summary>
     public float MeditationMpRegenScale { get; init; } = 3f;
     public float MpGainOnHitReceived { get; init; } = 4f;
@@ -186,4 +189,43 @@ public sealed record FighterSpec
 
     /// <summary>撃破されたら復帰せず、<see cref="RespawnFrames"/> の間倒れた後に消えるか（<see cref="FighterState.IsVanished"/>）。</summary>
     public bool VanishesOnDefeat { get; init; }
+
+    /// <summary>反映済みのビルド補正。<see cref="ApplyBuild"/> で付ける。</summary>
+    public BuildModifiers Build { get; private init; } = BuildModifiers.None;
+
+    /// <summary>
+    /// ビルド補正を反映した性能を作る。技とスキルの表も作り直すので、毎ティックではなくカードを取ったときに呼ぶ。
+    /// </summary>
+    /// <exception cref="InvalidOperationException">すでに補正済み。二重に掛からないよう、必ず元の性能から作り直す。</exception>
+    public FighterSpec ApplyBuild(in BuildModifiers build)
+    {
+        if (Build != BuildModifiers.None)
+        {
+            throw new InvalidOperationException("ビルド補正は、補正前の性能にだけ反映できます。");
+        }
+
+        if (build == BuildModifiers.None)
+        {
+            return this;
+        }
+
+        var speed = build.MoveSpeedMultiplier;
+        return this with
+        {
+            Build = build,
+            Moves = Moves.WithBuild(build),
+            Skills = Skills.WithCooldownScale(build.CooldownMultiplier),
+            WalkSpeed = WalkSpeed * speed,
+            DashSpeed = DashSpeed * speed,
+            DashJumpSpeed = DashJumpSpeed * speed,
+            ReverseJumpSpeed = ReverseJumpSpeed * speed,
+            AirSpeed = AirSpeed * speed,
+            AirDashSpeed = AirDashSpeed * speed,
+            MaxHp = MaxHp + build.BonusMaxHp,
+            StartingMp = MathF.Min(StartingMp + build.BonusStartingMp, MaxMp),
+            MpRegenPerSecond = MpRegenPerSecond + build.BonusMpRegen,
+            MeditationStartTicks = build.MeditationStartTicks > 0 ? build.MeditationStartTicks : MeditationStartTicks,
+            MeditationMpRegenScale = build.MeditationMpRegenScale > 0f ? build.MeditationMpRegenScale : MeditationMpRegenScale,
+        };
+    }
 }
