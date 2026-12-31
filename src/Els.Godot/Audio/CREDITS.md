@@ -4,21 +4,28 @@
 
 | ファイル | 用途 | 出典 |
 |---|---|---|
-| `SwingLight.mp3` | 軽い素振り | Google Flow Music で生成（`gflow-cli`） |
-| `SwingHeavy.mp3` | 重い素振り | Google Flow Music で生成（`gflow-cli`） |
-| `HitLight.mp3` | 軽いヒット | Google Flow Music で生成（`gflow-cli`） |
-| `HitMedium.mp3` | 中ヒット | Google Flow Music で生成（`gflow-cli`） |
-| `HitHeavy.mp3` | 重いヒット | Google Flow Music で生成（`gflow-cli`） |
-| `SkillFreeze.mp3` | スキル発動（暗転） | Google Flow Music で生成（`gflow-cli`） |
-| `SkillBurst.mp3` | スキル炸裂 | Google Flow Music で生成（`gflow-cli`） |
-| `Wakeup.mp3` | 起き上がり | Google Flow Music で生成（`gflow-cli`） |
-| `BowShot.mp3` | 弓の矢を放つ音 | Google Flow Music で生成（`gflow-cli`） |
-| `MagicCast.mp3` | 杖の魔法弾・火球を放つ音 | Google Flow Music で生成（`gflow-cli`） |
-| `Explosion.mp3` | 火球の着弾・爆発 | Google Flow Music で生成（`gflow-cli`） |
+| `SwingLight.mp3` | 軽い素振り | ElevenLabs Sound Effects v3 で生成 |
+| `SwingHeavy.mp3` | 重い素振り | ElevenLabs Sound Effects v3 で生成 |
+| `SwingDive.mp3` | 急降下攻撃の素振り | ElevenLabs Sound Effects v3 で生成 |
+| `HitLight.mp3` | 軽いヒット | ElevenLabs Sound Effects v3 で生成 |
+| `Land.mp3` | 着地 | ElevenLabs Sound Effects v3 で生成 |
+| `HitMedium.mp3` | 中ヒット | ElevenLabs Sound Effects v3 で生成 |
+| `HitHeavy.mp3` | 重いヒット | ElevenLabs Sound Effects v3 で生成 |
+| `SkillFreeze.mp3` | スキル発動（暗転） | ElevenLabs Sound Effects v3 で生成 |
+| `SkillCharge.mp3` | スキルの溜め | ElevenLabs Sound Effects v3 で生成 |
+| `SkillBurst.mp3` | スキル炸裂 | ElevenLabs Sound Effects v3 で生成 |
+| `SuperArmorHit.mp3` | スーパーアーマー中の相手へのヒット | ElevenLabs Sound Effects v3 で生成 |
+| `BossTelegraph.mp3` | ボスの攻撃予告 | ElevenLabs Sound Effects v3 で生成 |
+| `Wakeup.mp3` | 起き上がり | ElevenLabs Sound Effects v3 で生成 |
+| `BowShot.mp3` | 弓の矢を放つ音 | ElevenLabs Sound Effects v3 で生成 |
+| `MagicCast.mp3` | 杖の魔法弾・火球を放つ音 | ElevenLabs Sound Effects v3 で生成 |
+| `Explosion.mp3` | 火球の着弾・爆発 | ElevenLabs Sound Effects v3 で生成 |
 
-生成した音源から1発分を切り出し、切れ目のノイズを防ぐ短いフェードだけを付けている。EQやフィルタなどの音質加工はしていない。
+生成した音源から1発分を切り出し、切れ目のノイズを防ぐ短いフェードと音量の調整だけを行っている。EQやフィルタなどの音質加工はしていない。
 
 上記にない効果音は起動時にコードで合成する。
+
+ElevenLabs の無料プランで生成した音は商用利用できず、公開時には出典（elevenlabs.io）の表記が必要。
 
 ## BGM
 
