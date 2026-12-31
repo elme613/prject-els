@@ -5,7 +5,8 @@ namespace Els.Game.Character;
 /// <summary>
 /// 手塗りフィギュア風のシェーダー。頂点カラーに淡い塗りムラを重ね、影は黒ではなく青紫へ寄せる。
 /// 頂点カラーのアルファが0.3の面は、暗い所でも自分で光る（天使の輪や水晶）。
-/// 頂点カラーのアルファが1の面は顔。塗りムラを付けず、影も浅くして、顔テクスチャの発色を保つ。
+/// 頂点カラーのアルファが0.7の面は首や手足の肌、1の面は顔。どちらも塗りムラを付けず、影も浅くしてつるんと見せる。
+/// 顔テクスチャを重ねるのは顔の面だけ。
 /// </summary>
 internal static class LowPolyShader
 {
@@ -39,6 +40,8 @@ internal static class LowPolyShader
         uniform float flash_amount : hint_range(0.0, 1.0) = 0.0;
 
         varying vec3 local_position;
+
+        // 面の種類。0 = 通常、0.3 = 光る面、0.7 = 体の肌、1 = 顔。
         varying float face_mask;
 
         float hash(vec3 p) {
@@ -66,9 +69,9 @@ internal static class LowPolyShader
             vec3 base = pow(COLOR.rgb, vec3(2.2));
 
             if (face_mask > 0.5) {
-                // 肌はつるんとした無地にし、絵の色をそのまま重ねる。
+                // 肌はつるんとした無地にし、顔の面だけ、絵の色をそのまま重ねる。
                 vec4 face = texture(face_texture, UV);
-                base = mix(base, face.rgb, face.a);
+                base = mix(base, face.rgb, face.a * step(0.85, face_mask));
             } else {
                 // 彩度をわずかに落とし、絵の具らしいレトロな発色にする。
                 base = mix(vec3(dot(base, vec3(0.3, 0.55, 0.15))), base, 0.86);
@@ -89,7 +92,7 @@ internal static class LowPolyShader
             float sky = (INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).y * 0.5 + 0.5;
             vec3 ambient = shadow_tint * mix(0.54, 0.74, sky);
 
-            // 顔の影は、赤みを残した明るい色にする。
+            // 肌の影は、赤みを残した明るい色にする。
             ambient = mix(ambient, vec3(0.62, 0.53, 0.58), step(0.5, face_mask));
             float dim = mix(freeze_dim, 1.0, dim_exempt);
             EMISSION = (ALBEDO * ambient + glow_color * glow * 0.2) * dim;

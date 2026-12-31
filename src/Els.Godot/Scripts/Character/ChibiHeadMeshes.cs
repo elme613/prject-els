@@ -6,40 +6,47 @@ namespace Els.Game.Character;
 /// <summary>頭・髪・帽子のメッシュ。原点は頭の中心、-Z が正面。髪と帽子は、頭の表面を少し膨らませた面に沿わせて作る。</summary>
 internal static class ChibiHeadMeshes
 {
-    /// <summary>顔テクスチャが覆う幅と高さ(m)。高さを少し縮めて、大きな目と口を平たいあごの上に収める。</summary>
-    private const float FaceWidth = 0.45f;
-    private const float FaceHeight = 0.42f;
+    /// <summary>顔テクスチャが覆う幅と高さ(m)。大きな目を丸い頬の内側に、口をあごの上に収める。</summary>
+    private const float FaceWidth = 0.366f;
+    private const float FaceHeight = 0.366f;
 
     /// <summary>顔の絵の中心の高さ。</summary>
-    private const float FaceLift = -0.004f;
+    private const float FaceLift = -0.002f;
 
     /// <summary>顔の絵を頭の丸みに巻き付ける割合（0で正面からの平面投影）と、その半径。</summary>
-    private const float FaceWrap = 0.3f;
-    private const float FaceWrapRadius = 0.175f;
+    private const float FaceWrap = 0.2f;
+    private const float FaceWrapRadius = 0.172f;
 
     /// <summary>左右に揺れる髪の付け根（右側）。深くかぶった帽子の縁の下に出す。</summary>
-    private static readonly Vector3 TailRoot = new(0.205f, -0.036f, 0.045f);
+    private static readonly Vector3 TailRoot = new(0.196f, -0.036f, 0.042f);
 
     private static readonly Color Cream = new("fdf6e8");
     private static readonly Color DarkBrown = new("5a4238");
 
-    /// <summary>頭の水平断面。<paramref name="Front"/> と <paramref name="Back"/> は中心から正面・後ろまでの距離。</summary>
+    /// <summary>水平断面。<paramref name="Front"/> と <paramref name="Back"/> は中心から正面・後ろまでの距離。</summary>
     private readonly record struct Section(float Y, float Width, float Front, float Back);
 
-    /// <summary>ほぼ垂直な前面と頬から、角丸で折れて平たいあご底につながる輪郭。</summary>
+    /// <summary>頬の下までもっちり丸く、あごが広い U の字に閉じる、おもちのような輪郭。両端は1点に閉じる。</summary>
     private static readonly Section[] HeadProfile =
     [
-        new(-0.153f, 0.002f, 0.002f, 0.002f), new(-0.152f, 0.068f, 0.124f, 0.064f), new(-0.144f, 0.105f, 0.149f, 0.09f), new(-0.127f, 0.142f, 0.162f, 0.118f),
-        new(-0.096f, 0.175f, 0.167f, 0.144f), new(-0.048f, 0.194f, 0.168f, 0.168f), new(0.005f, 0.198f, 0.168f, 0.178f), new(0.055f, 0.194f, 0.167f, 0.178f),
-        new(0.1f, 0.178f, 0.156f, 0.166f), new(0.15f, 0.128f, 0.116f, 0.122f), new(0.176f, 0.05f, 0.046f, 0.05f),
+        new(-0.155f, 0f, 0f, 0f), new(-0.151f, 0.052f, 0.064f, 0.026f), new(-0.14f, 0.093f, 0.107f, 0.056f), new(-0.118f, 0.134f, 0.139f, 0.094f),
+        new(-0.09f, 0.163f, 0.157f, 0.127f), new(-0.055f, 0.18f, 0.166f, 0.153f), new(-0.015f, 0.187f, 0.169f, 0.17f), new(0.035f, 0.185f, 0.168f, 0.177f), new(0.08f, 0.17f, 0.157f, 0.166f),
+        new(0.12f, 0.142f, 0.133f, 0.141f), new(0.155f, 0.097f, 0.092f, 0.097f), new(0.175f, 0.045f, 0.043f, 0.045f), new(0.18f, 0f, 0f, 0f),
     ];
 
-    /// <summary>断面の角ばり（スーパー楕円の指数。2で楕円）。前面は大きくして平らに潰す。</summary>
-    private const float FrontPower = 3f;
-    private const float BackPower = 2.3f;
+    /// <summary>断面の角ばり（スーパー楕円の指数。2で楕円）。前面だけ、両目と口が素直に正面を向くよう、角を立てない程度に張らせる。</summary>
+    private const float FrontPower = 2.45f;
+    private const float BackPower = 2f;
+
+    /// <summary>髪を1周で割る数と、1つ分の角度。頭頂から襟足まで同じ割り方にして、面をつなげる。</summary>
+    private const int HairSides = 16;
+    private const float HairStep = 360f / HairSides;
 
     /// <summary>後頭部を縦に割る角度。0 が正面で、+ が体の右(+X)。残りの正面の範囲だけに顔を貼る。</summary>
     private static readonly float[] BackAzimuths = [100f, 130f, 160f, 200f, 230f, 260f];
+
+    /// <summary>髪のドームの裾の高さ。前は前髪が、後ろは後ろ髪がここから下を受け持つ。</summary>
+    private const float HairlineY = 0.052f;
 
     private const float FaceEdge = 100f;
     private const int FaceSides = 20;
@@ -47,28 +54,30 @@ internal static class ChibiHeadMeshes
 
     /// <summary>頭の表面の点。</summary>
     /// <param name="inflate">中心から外へ膨らませる割合。</param>
-    private static Vector3 HeadPoint(float azimuth, float y, float inflate = 1f)
+    private static Vector3 HeadPoint(float azimuth, float y, float inflate = 1f) => ProfilePoint(HeadProfile, azimuth, y) * inflate;
+
+    /// <summary>断面を積んだ輪郭の、表面の点。</summary>
+    private static Vector3 ProfilePoint(ReadOnlySpan<Section> profile, float azimuth, float y)
     {
         var i = 0;
-        while (i < HeadProfile.Length - 2 && y > HeadProfile[i + 1].Y)
+        while (i < profile.Length - 2 && y > profile[i + 1].Y)
         {
             i++;
         }
 
-        // 前後の断面も使って、断面の間を曲線でつなぐ。あご底の中心は曲線に含めず、平らなまま保つ。
-        var from = HeadProfile[i];
-        var to = HeadProfile[i + 1];
-        var before = HeadProfile[Math.Max(i - 1, Math.Min(i, 1))];
-        var after = HeadProfile[Math.Min(i + 2, HeadProfile.Length - 1)];
+        // 前後の断面も使って、断面の間を曲線でつなぐ。半径の2乗を補間すると、あご先と頭頂が尖らず丸く閉じる。
+        var from = profile[i];
+        var to = profile[i + 1];
+        var before = profile[Math.Max(i - 1, 0)];
+        var after = profile[Math.Min(i + 2, profile.Length - 1)];
         var t = Mathf.Clamp((y - from.Y) / (to.Y - from.Y), 0f, 1f);
-        float Curve(float a, float b, float pre, float post) => i == 0
-            ? Mathf.Lerp(a, b, t)
-            : Mathf.CubicInterpolateInTime(a, b, pre, post, t, to.Y - from.Y, before.Y - from.Y, after.Y - from.Y);
+        float Curve(float a, float b, float pre, float post) => Mathf.Sqrt(Mathf.Max(
+            Mathf.CubicInterpolateInTime(a * a, b * b, pre * pre, post * post, t, to.Y - from.Y, before.Y - from.Y, after.Y - from.Y), 1e-7f));
         var (sin, cos) = Mathf.SinCos(Mathf.DegToRad(azimuth));
         var width = Curve(from.Width, to.Width, before.Width, after.Width);
         var depth = cos > 0f ? Curve(from.Front, to.Front, before.Front, after.Front) : Curve(from.Back, to.Back, before.Back, after.Back);
         var radius = SuperRadius(sin / width, cos / depth, cos > 0f ? FrontPower : BackPower);
-        return new Vector3(radius * sin, y, -radius * cos) * inflate;
+        return new Vector3(radius * sin, y, -radius * cos);
     }
 
     /// <summary>スーパー楕円の、中心からある向きの縁までの距離。引数は向きの成分を各軸の半径で割ったもの。</summary>
@@ -133,58 +142,72 @@ internal static class ChibiHeadMeshes
     /// <summary>頭をすっぽり覆い、髪を中に収める帽子か。王冠と天使の輪は、ふくらませた髪の上に載せる。</summary>
     private static bool CoversHair(HatStyle hat) => hat is not (HatStyle.None or HatStyle.Crown or HatStyle.Halo);
 
-    /// <summary>頭頂と後頭部を覆う髪。裾はぎざぎざにする。</summary>
+    /// <summary>頭から髪の表面までのふくらみ。帽子に収めるときは薄く、見せるときはふんわりさせる。</summary>
+    private static float GetHairVolume(HatStyle hat) => CoversHair(hat) ? 1.05f : 1.1f;
+
+    /// <summary>頭頂から後頭部へ丸くつながり、襟足で不ぞろいな毛先に割れる髪。</summary>
     private static void BuildHairCap(LowPolyMeshBuilder b, ChibiAppearance look)
     {
         var hair = look.HairColor;
-
-        // 帽子の中に収める必要がないときは、少しふくらませる。
-        var volume = CoversHair(look.Hat) ? 1.06f : 1.13f;
-        ReadOnlySpan<float> heights = [0.06f, 0.1f, 0.15f, 0.176f];
+        var volume = GetHairVolume(look.Hat);
+        ReadOnlySpan<float> heights = [HairlineY, 0.09f, 0.123f, 0.15f, 0.17f, 0.18f];
         for (var i = 0; i + 1 < heights.Length; i++)
         {
-            for (var a = -180f; a < 180f; a += 30f)
+            for (var side = 0; side < HairSides; side++)
             {
+                var a = side * HairStep;
                 b.Quad(
-                    HeadPoint(a, heights[i], volume), HeadPoint(a + 30f, heights[i], volume),
-                    HeadPoint(a + 30f, heights[i + 1], volume), HeadPoint(a, heights[i + 1], volume), hair);
+                    HeadPoint(a, heights[i], volume), HeadPoint(a + HairStep, heights[i], volume),
+                    HeadPoint(a + HairStep, heights[i + 1], volume), HeadPoint(a, heights[i + 1], volume), hair, ((i + side) & 1) == 0);
             }
         }
 
-        // 前髪と後ろ髪の間から、こめかみの肌がのぞかないよう埋める。
-        foreach (var a in (ReadOnlySpan<float>)[-100f, -74f, 74f, 100f])
+        // 前髪と後ろ髪の間から、こめかみの肌がのぞかないよう埋める。目尻に掛からないよう、前は斜めに切り上げる。
+        Vector3 Temple(float a) => HeadPoint(a, Mathf.Abs(a) <= 45f ? HairlineY : -0.012f, volume);
+        foreach (var a in (ReadOnlySpan<float>)[-90f, -67.5f, 45f, 67.5f])
         {
-            b.Quad(HeadPoint(a - 14f, -0.01f, volume), HeadPoint(a + 14f, -0.01f, volume), HeadPoint(a + 14f, 0.062f, volume), HeadPoint(a - 14f, 0.062f, volume), hair);
+            b.Quad(Temple(a), Temple(a + HairStep), HeadPoint(a + HairStep, HairlineY, volume), HeadPoint(a, HairlineY, volume), hair);
         }
 
-        b.Ellipsoid(new Vector3(0f, 0.17f * volume, 0f), new Vector3(0.07f, 0.02f, 0.07f), hair, 8, 4);
-
-        // 後ろ髪。横から後ろへ、裾を不ぞろいに垂らす。
-        var (length, flare, start) = look.Hair switch
+        // 後ろ髪の輪郭。ボブは毛先を内へ巻き、ほかは後頭部の丸みから襟足へすぼめる。最後の断面から毛先を尖らせる。
+        ReadOnlySpan<Section> nape = look.Hair switch
         {
-            HairStyle.Bob => (-0.186f, 1.13f, 72f),
-            HairStyle.Short => (-0.125f, 1.12f, 80f),
-            _ => (-0.135f, 1.08f, 84f),
+            HairStyle.Bob => [new(0.005f, 0.211f, 0.19f, 0.202f), new(-0.05f, 0.219f, 0.196f, 0.208f), new(-0.105f, 0.216f, 0.19f, 0.203f), new(-0.15f, 0.196f, 0.168f, 0.18f)],
+            HairStyle.Short => [new(0.005f, 0.206f, 0.186f, 0.2f), new(-0.045f, 0.202f, 0.181f, 0.193f), new(-0.09f, 0.186f, 0.168f, 0.169f), new(-0.12f, 0.162f, 0.15f, 0.142f)],
+            _ => [new(0.005f, 0.203f, 0.184f, 0.194f), new(-0.045f, 0.198f, 0.178f, 0.184f), new(-0.09f, 0.181f, 0.164f, 0.156f), new(-0.125f, 0.148f, 0.14f, 0.12f)],
         };
-        const int Sides = 8;
-        var step = (360f - (start * 2f)) / Sides;
-        for (var i = 0; i < Sides; i++)
-        {
-            var a0 = start + (step * i);
-            var a1 = a0 + step;
-            var middle = (a0 + a1) * 0.5f;
-            var y1 = Mathf.Lerp(0.06f, length, 0.55f);
-            var bulge = Mathf.Lerp(volume, flare, 0.7f) + 0.02f;
-            Vector3 Hem(float a, float y) => HeadPoint(a, Mathf.Max(y, -0.11f), flare) with { Y = y };
-            b.Quad(HeadPoint(a0, 0.06f, volume), HeadPoint(a1, 0.06f, volume), HeadPoint(a1, y1, bulge), HeadPoint(a0, y1, bulge), hair);
 
-            // 裾は1束ごとに尖らせる。
-            var root0 = Hem(a0, length + 0.028f);
-            var root1 = Hem(a1, length + 0.028f);
-            var tip = Hem(middle + ((i & 1) == 0 ? 6f : -6f), length - ((i & 1) == 0 ? 0.022f : 0.006f));
-            b.Quad(HeadPoint(a0, y1, bulge), HeadPoint(a1, y1, bulge), root1, root0, hair, (i & 1) == 0);
-            b.Triangle(root0, root1, tip, hair);
+        // 毛先の、最後の断面からの長さと、内へすぼめる割合。
+        var (tipLength, curl) = look.Hair switch { HairStyle.Bob => (0.034f, 0.84f), HairStyle.Short => (0.036f, 0.92f), _ => (0.036f, 0.86f) };
+        var margin = look.Hair == HairStyle.Bob ? 3 : 4;
+        for (var side = margin; side < HairSides - margin; side++)
+        {
+            var a0 = side * HairStep;
+            var a1 = a0 + HairStep;
+            var (top0, top1) = (HeadPoint(a0, HairlineY, volume), HeadPoint(a1, HairlineY, volume));
+            var even = (side & 1) == 0;
+            for (var i = 0; i < nape.Length; i++)
+            {
+                // 1列おきに浮き沈みさせ、束の流れを見せる。
+                var groove = 1f - (0.012f * (i + 1));
+                var (low0, low1) = (SectionPoint(nape[i], a0, even ? 1f : groove), SectionPoint(nape[i], a1, even ? groove : 1f));
+                b.Quad(low0, low1, top1, top0, hair, ((i + side) & 1) == 0);
+                (top0, top1) = (low0, low1);
+            }
+
+            // 毛先は1束ごとに長さと向きを変える。
+            var tip = SectionPoint(nape[^1], a0 + (HairStep * (even ? 0.66f : 0.4f)));
+            b.Triangle(top1, top0, new Vector3(tip.X * curl, tip.Y - (tipLength * (even ? 1f : 0.6f)), tip.Z * curl), hair);
         }
+    }
+
+    /// <summary>断面の縁の点。</summary>
+    /// <param name="inflate">軸から外へ膨らませる割合。</param>
+    private static Vector3 SectionPoint(in Section section, float azimuth, float inflate = 1f)
+    {
+        var (sin, cos) = Mathf.SinCos(Mathf.DegToRad(azimuth));
+        var radius = SuperRadius(sin / section.Width, cos / (cos > 0f ? section.Front : section.Back), BackPower) * inflate;
+        return new Vector3(radius * sin, section.Y, -radius * cos);
     }
 
     /// <summary>前髪の束。</summary>
@@ -202,15 +225,15 @@ internal static class ChibiHeadMeshes
         // 中央の太い束を眉間へ深く垂らし、左右の束は目尻へ流す。間のすき間から瞳をのぞかせる。
         ReadOnlySpan<Bang> bangs = look.Hair switch
         {
-            HairStyle.Bob => [new(-50f, 21f, -57f, -0.03f), new(51f, 21f, 58f, -0.036f), new(27f, 19f, 34f, 0.02f), new(-4f, 27f, -5f, -0.034f, 0.035f), new(17f, 9f, 20f, 0.002f, 0.055f)],
-            HairStyle.Short => [new(-51f, 20f, -46f, -0.004f), new(-27f, 19f, -17f, 0.004f, 0.03f), new(52f, 20f, 60f, -0.026f), new(6f, 25f, 15f, -0.022f, 0.045f), new(33f, 17f, 42f, 0.016f, 0.02f)],
-            HairStyle.TwinBuns => [new(-50f, 21f, -58f, -0.024f), new(50f, 21f, 58f, -0.024f), new(-19f, 21f, -28f, 0.014f, 0.02f), new(13f, 24f, 3f, -0.032f, 0.04f)],
-            HairStyle.TwinBraids => [new(-50f, 21f, -59f, -0.026f), new(50f, 21f, 59f, -0.026f), new(24f, 21f, 34f, 0.016f, 0.015f), new(-10f, 27f, -3f, -0.024f, 0.045f)],
-            _ => [new(-51f, 20f, -58f, -0.028f), new(50f, 21f, 58f, -0.024f), new(-28f, 18f, -34f, 0.014f, 0.015f), new(10f, 28f, 4f, -0.03f, 0.045f), new(-13f, 9f, -17f, 0f, 0.055f)],
+            HairStyle.Bob => [new(-52f, 21f, -63f, -0.018f), new(53f, 21f, 64f, -0.022f), new(27f, 19f, 34f, 0.02f), new(-4f, 27f, -5f, -0.034f, 0.035f), new(17f, 9f, 20f, 0.002f, 0.055f)],
+            HairStyle.Short => [new(-52f, 20f, -54f, -0.002f), new(-27f, 19f, -17f, 0.004f, 0.03f), new(53f, 20f, 64f, -0.018f), new(6f, 25f, 15f, -0.022f, 0.045f), new(33f, 17f, 42f, 0.016f, 0.02f)],
+            HairStyle.TwinBuns => [new(-52f, 21f, -63f, -0.014f), new(52f, 21f, 63f, -0.014f), new(-19f, 21f, -28f, 0.014f, 0.02f), new(13f, 24f, 3f, -0.032f, 0.04f)],
+            HairStyle.TwinBraids => [new(-52f, 21f, -64f, -0.014f), new(52f, 21f, 64f, -0.014f), new(24f, 21f, 34f, 0.016f, 0.015f), new(-10f, 27f, -3f, -0.024f, 0.045f)],
+            _ => [new(-52f, 20f, -63f, -0.016f), new(52f, 21f, 63f, -0.014f), new(-28f, 18f, -34f, 0.014f, 0.015f), new(10f, 28f, 4f, -0.03f, 0.045f), new(-13f, 9f, -17f, 0f, 0.055f)],
         };
         foreach (var bang in bangs)
         {
-            AddBang(b, bang, CoversHair(look.Hat) ? 0.125f : 0.15f, hair);
+            AddBang(b, bang, CoversHair(look.Hat) ? 0.115f : 0.142f, GetHairVolume(look.Hat), hair);
         }
 
         // 頬の輪郭にかぶさる横髪。
@@ -232,46 +255,75 @@ internal static class ChibiHeadMeshes
         b.AtOrigin();
         if (look.Hat == HatStyle.None)
         {
-            // 帽子がないときは、つむじからアホ毛を立てる。
-            b.At(new Vector3(0f, 0.19f, -0.01f), new Vector3(-24f, 0f, -14f));
-            b.Loft(4, hair, [new(0f, 0.022f, 0.016f), new(0.05f, 0.02f, 0.014f, Z: -0.006f), new(0.11f, 0.001f, 0.001f, Z: -0.04f)]);
-            b.AtOrigin();
+            AddCowlick(b, hair);
         }
     }
 
-    /// <summary>頭の表面に沿い、中央が盛り上がって先の尖る、厚みのある前髪の束。</summary>
-    private static void AddBang(LowPolyMeshBuilder b, in Bang bang, float topY, Color color)
+    /// <summary>つむじから立ち上がり、片側へくるんと垂れるアホ毛。大小2束を重ねる。</summary>
+    private static void AddCowlick(LowPolyMeshBuilder b, Color hair)
     {
-        var edge = 1.075f + bang.Lift;
-        var ridge = 1.155f + bang.Lift;
-        ReadOnlySpan<(float Drop, float Width)> sections = [(0f, 1f), (0.42f, 0.96f), (0.74f, 0.6f)];
+        ReadOnlySpan<(float Yaw, float Size)> tufts = [(-20f, 1f), (145f, 0.72f)];
+        foreach (var (yaw, size) in tufts)
+        {
+            b.Transform = new Transform3D(new Basis(Vector3.Up, Mathf.DegToRad(yaw)).Scaled(Vector3.One * size), new Vector3(0f, 0.186f, 0.01f));
+            ReadOnlySpan<(Vector2 Center, Vector2 Normal, float Half)> path =
+            [
+                (new(-0.006f, 0f), new(1f, -0.1f), 0.018f), (new(0.002f, 0.026f), new(0.9f, -0.42f), 0.025f), (new(0.022f, 0.05f), new(0.56f, -0.83f), 0.023f),
+                (new(0.052f, 0.059f), new(0f, -1f), 0.015f), (new(0.08f, 0.046f), new(-0.6f, -0.8f), 0.0008f),
+            ];
+            var rings = new Vector3[path.Length][];
+            for (var i = 0; i < path.Length; i++)
+            {
+                var (center, normal, half) = path[i];
+                var across = new Vector3(normal.X, normal.Y, 0f) * half;
+                var middle = new Vector3(center.X, center.Y, 0f);
+                var depth = new Vector3(0f, 0f, half * 0.6f);
+                rings[i] = [middle + across, middle + depth, middle - across, middle - depth];
+            }
+
+            b.Loft(rings, _ => hair);
+        }
+
+        b.AtOrigin();
+    }
+
+    /// <summary>髪のドームの表面から生えて厚くふくらみ、毛先へ向かって細く尖る前髪の束。</summary>
+    /// <param name="topY">付け根の高さ。</param>
+    /// <param name="volume">付け根をなじませる、髪のドームのふくらみ。</param>
+    private static void AddBang(LowPolyMeshBuilder b, in Bang bang, float topY, float volume, Color color)
+    {
+        // Edge と Ridge は、ドームの表面から束の両脇と中央の峰までの浮き。付け根はドームの中に沈める。
+        ReadOnlySpan<(float Drop, float Width, float Edge, float Ridge, float Lift)> sections =
+            [(0f, 0.7f, -0.05f, -0.032f, 0f), (0.24f, 0.92f, -0.016f, 0.016f, 0.5f), (0.52f, 1f, 0.004f, 0.05f, 1f), (0.77f, 0.6f, 0f, 0.044f, 1f)];
         Span<Vector3> previous = stackalloc Vector3[5];
         Span<Vector3> current = stackalloc Vector3[5];
         for (var i = 0; i < sections.Length; i++)
         {
-            var (drop, width) = sections[i];
+            var (drop, width, edge, ridge, lift) = sections[i];
             var azimuth = Mathf.Lerp(bang.Azimuth, bang.TipAzimuth, drop * drop);
             var y = Mathf.Lerp(topY, bang.TipY, drop);
             var half = bang.Width * width;
+            var surface = volume + (bang.Lift * lift);
 
             // 両脇は頭の表面まで折り返して、束の厚みを見せる。
             current[0] = HeadPoint(azimuth - (half * 0.94f), y, 1.01f);
-            current[1] = HeadPoint(azimuth - half, y, edge);
-            current[2] = HeadPoint(azimuth, y, ridge);
-            current[3] = HeadPoint(azimuth + half, y, edge);
+            current[1] = HeadPoint(azimuth - half, y, surface + edge);
+            current[2] = HeadPoint(azimuth, y, surface + ridge);
+            current[3] = HeadPoint(azimuth + half, y, surface + edge);
             current[4] = HeadPoint(azimuth + (half * 0.94f), y, 1.01f);
             for (var side = 0; i > 0 && side < 4; side++)
             {
-                b.Quad(previous[side], previous[side + 1], current[side + 1], current[side], color, flipDiagonal: side >= 2);
+                b.Quad(current[side], current[side + 1], previous[side + 1], previous[side], color, flipDiagonal: side < 2);
             }
 
             current.CopyTo(previous);
         }
 
-        var tip = HeadPoint(bang.TipAzimuth, bang.TipY, edge);
+        // 毛先は額へ向けて少し巻き込む。
+        var tip = HeadPoint(bang.TipAzimuth, bang.TipY, Mathf.Lerp(1f, volume + bang.Lift, 0.7f));
         for (var side = 0; side < 4; side++)
         {
-            b.Triangle(previous[side], previous[side + 1], tip, color);
+            b.Triangle(previous[side + 1], previous[side], tip, color);
         }
     }
 
@@ -334,20 +386,22 @@ internal static class ChibiHeadMeshes
                 break;
             case HairStyle.TwinBuns:
                 b.Wobble = 0.004f;
-                b.Icosphere(new Vector3(side * 0.07f, 0.006f, 0f), new Vector3(0.094f, 0.096f, 0.092f), hair);
+
+                // 魔女帽の下がったツバを、下から突き抜けない高さに収める。
+                b.Icosphere(new Vector3(side * 0.07f, look.Hat == HatStyle.Witch ? -0.014f : 0.006f, 0f), new Vector3(0.094f, 0.096f, 0.092f), hair);
                 b.Wobble = 0f;
                 b.Loft(8, look.ShoeColor, [new(-0.02f, 0.02f, 0.05f, side * -0.018f), new(0.04f, 0.02f, 0.05f, side * -0.018f)]);
                 break;
             case HairStyle.Bob:
-                // 頬にかかる、毛先の重い横髪。
+                // 頬にかかり、毛先を内へ巻く横髪。上端は髪のドームに沈める。
                 b.Loft(6, hair,
                 [
-                    new(0.02f, 0.02f, 0.044f, side * 0.004f), new(-0.08f, 0.028f, 0.062f, side * 0.022f, -0.012f), new(-0.17f, 0.03f, 0.066f, side * 0.026f, -0.02f),
-                    new(-0.225f, 0.008f, 0.018f, side * 0.014f, -0.05f),
+                    new(0.03f, 0.006f, 0.02f, side * -0.012f), new(-0.02f, 0.019f, 0.05f, side * 0.003f, -0.004f), new(-0.095f, 0.027f, 0.062f, side * 0.012f, -0.012f),
+                    new(-0.16f, 0.025f, 0.056f, side * 0.002f, -0.02f), new(-0.2f, 0.004f, 0.012f, side * -0.022f, -0.042f),
                 ]);
                 break;
             default:
-                b.Loft(5, hair, [new(0.01f, 0.014f, 0.034f, side * 0.004f), new(-0.05f, 0.024f, 0.042f, side * 0.016f), new(-0.12f, 0.001f, 0.001f, side * 0.034f, 0.026f)]);
+                b.Loft(5, hair, [new(0.025f, 0.006f, 0.018f, side * -0.012f), new(-0.04f, 0.02f, 0.042f, side * 0.006f), new(-0.112f, 0.001f, 0.001f, side * 0.018f, 0.024f)]);
                 break;
         }
 
@@ -416,8 +470,8 @@ internal static class ChibiHeadMeshes
     /// <summary>半楕円体のドーム。縁の高さを中心に、横に <paramref name="Width"/>、上に <paramref name="Height"/> 広がる。</summary>
     /// <param name="Droop">耳を包むように、縁の左右を下げる量。</param>
     /// <param name="Taper">上へ向かうすぼまり方。1 で楕円、小さいほど肩が張ってもっちりする。</param>
-    /// <param name="Power">上から見た角ばり。頭に合わせて、2より大きくすると角丸の四角に近づく。</param>
-    private readonly record struct Dome(float Base, float Width, float Height, float Droop, float Taper = 0.66f, float Power = 2.4f)
+    /// <param name="Power">上から見た角ばり。2 で円、大きくすると角丸の四角に近づく。</param>
+    private readonly record struct Dome(float Base, float Width, float Height, float Droop, float Taper = 0.66f, float Power = 2.05f)
     {
         /// <summary>向き（ラジアン）ごとの、円からのふくらみ。</summary>
         public float GetSquare(float azimuth)
@@ -543,7 +597,7 @@ internal static class ChibiHeadMeshes
         // 四角錐の大きな耳。
         foreach (var side in (ReadOnlySpan<int>)[-1, 1])
         {
-            b.At(new Vector3(side * 0.134f, 0.255f, 0.01f), new Vector3(2f, side * -12f, side * -17f));
+            b.At(new Vector3(side * 0.122f, 0.245f, 0.01f), new Vector3(2f, side * -12f, side * -17f));
             b.Loft(4, look.HatColor.Lerp(look.HatAccentColor, 0.25f), [new(0f, 0.114f, 0.076f), new(0.09f, 0.086f, 0.054f), new(0.225f, 0.014f, 0.012f, side * 0.014f)]);
             b.Transform *= new Transform3D(new Basis(Vector3.Right, Mathf.DegToRad(15f)), new Vector3(0f, 0.035f, -0.047f));
             b.Plate([new(-0.052f, 0f), new(0.052f, 0f), new(0.01f * side, 0.14f)], 0.008f, dark);
@@ -605,7 +659,7 @@ internal static class ChibiHeadMeshes
     private static void BuildCrown(LowPolyMeshBuilder b, ChibiAppearance look)
     {
         const int Peaks = 6;
-        const float Base = 0.128f;
+        const float Base = 0.12f;
         var gold = new Color("ffcb45");
         var shade = new Color("dd8f2a");
         b.ValueJitter = 0.09f;
@@ -702,7 +756,7 @@ internal static class ChibiHeadMeshes
         b.Glowing = false;
 
         // 正面の星のバックルと、ツバの上に散らした小さな星。
-        b.At(new Vector3(0f, 0.126f, -0.222f), new Vector3(8f, 0f, 0f));
+        b.At(new Vector3(0f, 0.17f, -0.21f), new Vector3(20f, 0f, 0f));
         AddStar(b, 0.075f, 0.022f, star);
         foreach (var (azimuth, height, distance, size) in (ReadOnlySpan<(float, float, float, float)>)[(58f, 0.27f, 0.178f, 0.036f), (-46f, 0.21f, 0.198f, 0.03f), (-104f, 0.3f, 0.146f, 0.034f), (150f, 0.24f, 0.188f, 0.036f)])
         {
