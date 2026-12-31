@@ -8,7 +8,8 @@ namespace Els.Game.Character;
 internal readonly record struct Ring(float Y, float Rx, float Rz, float X = 0f, float Z = 0f, Color? Color = null);
 
 /// <summary>
-/// フラットシェーディング専用のメッシュビルダー。頂点を面ごとに分け、面法線と、シードで決まる面ごとのわずかな色ムラを付ける。
+/// ローポリ用のメッシュビルダー。頂点を面ごとに分け、面法線と、シードで決まる面ごとのわずかな色ムラを付ける。
+/// <see cref="SmoothSkin"/> の間に追加した面だけは、顔と同じ無地のなめらかな肌になる。
 /// </summary>
 /// <remarks>
 /// 法線は常に「表から見える側」を向く。マテリアルは両面描画で裏面の法線を反転するため、面の巻き順を気にせず積み上げられる。
@@ -18,10 +19,16 @@ internal sealed class LowPolyMeshBuilder(int seed)
     /// <summary>光る面の印にする、頂点カラーのアルファ。</summary>
     private const float GlowAlpha = 0.3f;
 
+    /// <summary>なめらかに陰影を付ける体の肌の印にする、頂点カラーのアルファ。</summary>
+    private const float SkinAlpha = 0.7f;
+
     private readonly List<Vector3> _vertices = [];
     private readonly List<Vector3> _normals = [];
     private readonly List<Color> _colors = [];
     private readonly List<Vector2> _uvs = [];
+
+    /// <summary>断面をふさぐフタの、三角ごとの最初の頂点。</summary>
+    private readonly HashSet<int> _caps = [];
     private readonly Random _random = new(seed);
 
     /// <summary>以降に追加する頂点へ掛ける変換。</summary>
@@ -39,6 +46,9 @@ internal sealed class LowPolyMeshBuilder(int seed)
     /// <summary>以降に追加する面を、照明によらず自分で光って見せるか。</summary>
     public bool Glowing { get; set; }
 
+    /// <summary>以降に追加する面を、顔と同じ、色ムラも角もない肌にするか。</summary>
+    public bool SmoothSkin { get; set; }
+
     /// <summary>できあがったメッシュ全体に最後に掛ける拡大率。体格に合わせて服ごと伸ばすときに使う。</summary>
     public Vector3 OutputScale { get; init; } = Vector3.One;
 
@@ -53,6 +63,19 @@ internal sealed class LowPolyMeshBuilder(int seed)
     {
         Transform = Transform3D.Identity;
         return this;
+    }
+
+    /// <summary>追加済みの肌を、中心ほど濃く染める。縁は元の色へなじませる。</summary>
+    public void Blush(Vector3 center, float radius, Color color)
+    {
+        for (var i = 0; i < _vertices.Count; i++)
+        {
+            if (IsSkin(i))
+            {
+                var weight = Mathf.SmoothStep(1f, 0f, Mathf.Min(_vertices[i].DistanceTo(center) / radius, 1f));
+                _colors[i] = _colors[i].Lerp(color with { A = SkinAlpha }, weight);
+            }
+        }
     }
 
     public void Triangle(Vector3 a, Vector3 b, Vector3 c, Color color) => Emit(a, b, c, Jitter(color, 1f));
@@ -115,12 +138,12 @@ internal sealed class LowPolyMeshBuilder(int seed)
 
         if (capStart)
         {
-            Cap(rings[0], bandColors(0));
+            Cap(rings[0], bandColors(0), start: true);
         }
 
         if (capEnd)
         {
-            Cap(rings[^1], bandColors(rings.Count - 2));
+            Cap(rings[^1], bandColors(rings.Count - 2), start: false);
         }
 
         FaceOutward(first);
@@ -251,7 +274,7 @@ internal sealed class LowPolyMeshBuilder(int seed)
         var arrays = new Godot.Collections.Array();
         arrays.Resize((int)Mesh.ArrayType.Max);
         arrays[(int)Mesh.ArrayType.Vertex] = _vertices.ToArray();
-        arrays[(int)Mesh.ArrayType.Normal] = _normals.ToArray();
+        arrays[(int)Mesh.ArrayType.Normal] = GetShadingNormals();
         arrays[(int)Mesh.ArrayType.Color] = _colors.ToArray();
         arrays[(int)Mesh.ArrayType.TexUV] = _uvs.ToArray();
         arrays[(int)Mesh.ArrayType.Custom0] = GetSmoothNormals();
@@ -294,11 +317,48 @@ internal sealed class LowPolyMeshBuilder(int seed)
         }
     }
 
+    private static Vector3I Key(Vector3 point) => (Vector3I)(point * 10000f).Round();
+
+    private bool IsSkin(int vertex) => _colors[vertex].A == SkinAlpha;
+
+    /// <summary>
+    /// 陰影に使う法線。通常の面は面法線のままにし、肌だけを、同じ位置に集まる肌の面どうしでならす。
+    /// フタは、関節の継ぎ目に暗い輪が出ないよう平均に含めず、縁を側面の法線に合わせる。
+    /// </summary>
+    private Vector3[] GetShadingNormals()
+    {
+        var sums = new Dictionary<Vector3I, Vector3>();
+        for (var i = 0; i < _vertices.Count; i += 3)
+        {
+            if (!IsSkin(i) || _caps.Contains(i))
+            {
+                continue;
+            }
+
+            for (var corner = 0; corner < 3; corner++)
+            {
+                // 四角面の割り方で偏らないよう、頂点を挟む角の大きさで重み付けする。
+                var point = _vertices[i + corner];
+                var angle = (_vertices[i + ((corner + 1) % 3)] - point).AngleTo(_vertices[i + ((corner + 2) % 3)] - point);
+                sums[Key(point)] = sums.GetValueOrDefault(Key(point)) + (_normals[i] * angle);
+            }
+        }
+
+        var result = _normals.ToArray();
+        for (var i = 0; i < result.Length; i++)
+        {
+            if (IsSkin(i) && sums.TryGetValue(Key(_vertices[i]), out var sum) && !sum.IsZeroApprox())
+            {
+                result[i] = sum.Normalized();
+            }
+        }
+
+        return result;
+    }
+
     /// <summary>同じ位置の頂点の法線をならしたもの（頂点ごとに xyz）。輪郭線の押し出しに使う。</summary>
     private float[] GetSmoothNormals()
     {
-        static Vector3I Key(Vector3 point) => (Vector3I)(point * 10000f).Round();
-
         var sums = new Dictionary<Vector3I, Vector3>();
         for (var i = 0; i < _vertices.Count; i++)
         {
@@ -316,7 +376,8 @@ internal sealed class LowPolyMeshBuilder(int seed)
         return result;
     }
 
-    private void Cap(Vector3[] ring, Color color)
+    /// <summary>断面をふさぐ。側面と表裏がそろうよう、始点と終点で巻き順を逆にする。</summary>
+    private void Cap(Vector3[] ring, Color color, bool start)
     {
         var center = Vector3.Zero;
         foreach (var point in ring)
@@ -328,7 +389,13 @@ internal sealed class LowPolyMeshBuilder(int seed)
         var face = Jitter(color, 0.7f);
         for (var i = 0; i < ring.Length; i++)
         {
-            Emit(center, ring[i], ring[(i + 1) % ring.Length], Jitter(face, 0.4f));
+            var first = _vertices.Count;
+            var (from, to) = (ring[i], ring[(i + 1) % ring.Length]);
+            Emit(center, start ? to : from, start ? from : to, Jitter(face, 0.4f));
+            if (_vertices.Count > first)
+            {
+                _caps.Add(first);
+            }
         }
     }
 
@@ -373,9 +440,17 @@ internal sealed class LowPolyMeshBuilder(int seed)
         return ((h ^ (h >> 16)) % 2001u / 1000f) - 1f;
     }
 
-    /// <summary>色ムラ。頂点カラーのアルファは面の種類の印で、顔は1、光る面は <see cref="GlowAlpha"/>、通常の面は0。</summary>
+    /// <summary>
+    /// 色ムラ。頂点カラーのアルファは面の種類の印で、顔は1、肌は <see cref="SkinAlpha"/>、光る面は <see cref="GlowAlpha"/>、通常の面は0。
+    /// 肌にはムラを付けない。
+    /// </summary>
     private Color Jitter(Color color, float amount)
     {
+        if (SmoothSkin)
+        {
+            return color with { A = SkinAlpha };
+        }
+
         color.ToHsv(out var h, out var s, out var v);
         h = Mathf.PosMod(h + (Next() * HueJitter * amount), 1f);
         s = Mathf.Clamp(s * (1f + (Next() * 0.06f * amount)), 0f, 1f);
