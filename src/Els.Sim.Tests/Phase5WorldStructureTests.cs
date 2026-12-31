@@ -1,0 +1,485 @@
+using System.Reflection;
+using static Els.Sim.InputButtons;
+using Loco = Els.Sim.FighterLocomotionState;
+
+namespace Els.Sim.Tests;
+
+/// <summary>1-1〜8-4 とエリアボスの進行、ルート分岐、ステージギミックの検証。</summary>
+public class Phase5WorldStructureTests
+{
+    /// <summary>本編と同じ足場の並び。</summary>
+    private static readonly LineMap StageMap = new(1f, 59f, 0f,
+    [
+        new(8f, 14f, 2.3f), new(12f, 18f, 4.6f), new(24f, 27f, 2.3f), new(29.5f, 32.5f, 4.6f),
+        new(35f, 38f, 2.3f), new(44f, 54f, 2.3f), new(46f, 52f, 4.6f),
+    ]);
+
+    private sealed class Run
+    {
+        public readonly RunRules Rules;
+        public readonly RunSnapshot State = new();
+        public readonly FighterEvents[] Events = new FighterEvents[RunRules.FighterCount];
+
+        public Run(uint seed = 1, FighterSpec? spec = null)
+        {
+            Rules = new RunRules(StageMap, spec ?? FighterSpec.Default);
+            RunSim.Start(Rules, seed, State);
+        }
+
+        public ref RunState Now => ref State.Run;
+
+        public ref FighterState Player => ref State.Fighters[RunRules.Player];
+
+        public ref FighterState Boss => ref State.Fighters[RunRules.Boss];
+
+        public FighterSpec BossSpec => Rules.GetSpecs(State.Run)[RunRules.Boss];
+
+        public Run Step(InputButtons buttons = None, int ticks = 1, bool ai = false)
+        {
+            for (var i = 0; i < ticks; i++)
+            {
+                RunSim.Step(Rules, State, new InputFrame(buttons), Events, ai);
+            }
+
+            return this;
+        }
+
+        /// <summary>登場演出があれば終わらせ、残りの敵をその場に倒す。</summary>
+        public Run Clear()
+        {
+            if (Now.Phase == RunPhase.BossIntro)
+            {
+                Step(None, DungeonRules.BossIntroTicks);
+            }
+
+            foreach (ref var enemy in State.Fighters.AsSpan(RunRules.FirstMinion))
+            {
+                if (!enemy.IsDefeated)
+                {
+                    (enemy.Hp, enemy.Locomotion, enemy.DownTimer) = (0, Loco.Down, 1);
+                }
+            }
+
+            return Step();
+        }
+
+        /// <summary>突破の直後から WIPEOUT 演出を終わらせる。途中でカードも行き先も出ないことを確かめる。</summary>
+        public Run Wipeout()
+        {
+            Assert.Equal((RunPhase.Intermission, RunSubPhase.WipeoutTransition), (Now.Phase, Now.SubPhase));
+            var floor = Now.Floor;
+            Step(Right | AttackZ, RunRules.WipeoutTicks - 1);
+            Assert.Equal((RunSubPhase.WipeoutTransition, floor), (Now.SubPhase, Now.Floor));
+            return Step();
+        }
+
+        public Run Jump(int chapter, int stage, bool isAreaBoss = false)
+        {
+            Assert.True(RunSim.DebugJumpToStage(Rules, State, chapter, stage, isAreaBoss));
+            return this;
+        }
+
+        /// <summary>エリアボス戦を始め、指定した種類のギミックの予告が出るまで進める。</summary>
+        public Run StartGimmick(StageHazardKind kind)
+        {
+            Jump(8, 4, isAreaBoss: true).Step(None, DungeonRules.BossIntroTicks);
+            Now.Seed = 1;
+            State.Gimmick.Count = kind == StageHazardKind.GroundWave ? 0 : 1;
+            State.Gimmick.Timer = 1;
+            Step(ai: true);
+            Assert.Equal(kind, State.Hazards[0].Kind);
+            return this;
+        }
+
+        public void PlacePlayer(float s, float y) =>
+            Player = FighterState.CreateGrounded(Rules.GetActiveMap(Now), s, Rules.GetSpecs(Now)[0]) with { Y = y, Tick = Player.Tick };
+    }
+
+    // ---- 1. 進行 ----
+
+    [Fact]
+    public void FirstStage_LeadsToWipeout_ThenRouteChoice_WithoutDraft()
+    {
+        var r = new Run();
+        Assert.Equal(("1-1", NodeKind.Battle, RunPhase.Combat, 2), (r.Now.StageLabel, r.Now.Node, r.Now.Phase, r.Now.EnemiesAlive));
+        Assert.False(RunSim.ChooseRoute(r.Rules, r.State, 0));
+        r.Clear().Wipeout();
+        Assert.True(r.Now.IsAwaitingRoute);
+        Assert.False(r.Now.IsAwaitingDraft);
+        Assert.InRange(r.Now.RouteCount, 2, 3);
+
+        var paused = r.State.ComputeChecksum();
+        Assert.Equal(paused, r.Step(Right, 20, ai: true).State.ComputeChecksum());
+        Assert.False(RunSim.ChooseRoute(r.Rules, r.State, -1));
+        Assert.False(RunSim.ChooseRoute(r.Rules, r.State, r.Now.RouteCount));
+        Assert.Equal(paused, r.State.ComputeChecksum());
+
+        var node = r.Now.GetRouteNode(1);
+        Assert.True(RunSim.ChooseRoute(r.Rules, r.State, 1));
+        Assert.Equal(("1-2", node), (r.Now.StageLabel, r.Now.Node));
+        Assert.Equal(0, r.Now.RouteCount);
+    }
+
+    [Fact]
+    public void Routes_AreDistinct_Deterministic_AndOfferEveryKind()
+    {
+        var seen = new HashSet<NodeKind>();
+        var counts = new HashSet<int>();
+        for (var seed = 0u; seed < 60; seed++)
+        {
+            var kinds = Roll(seed);
+            Assert.Equal(kinds, Roll(seed));
+            Assert.Equal(kinds.Length, kinds.Distinct().Count());
+            Assert.All(kinds, k => Assert.True(k is NodeKind.Battle or NodeKind.EliteBoss || k.IsSpecial()));
+            seen.UnionWith(kinds);
+            counts.Add(kinds.Length);
+        }
+
+        Assert.Equal(5, seen.Count);
+        Assert.Equal([2, 3], counts.Order());
+
+        static NodeKind[] Roll(uint seed)
+        {
+            var r = new Run(seed).Clear().Wipeout();
+            return [.. Enumerable.Range(0, r.Now.RouteCount).Select(i => r.Now.GetRouteNode(i)!.Value)];
+        }
+    }
+
+    [Theory]
+    [InlineData(NodeKind.Battle)]
+    [InlineData(NodeKind.EliteBoss)]
+    [InlineData(NodeKind.Rest)]
+    [InlineData(NodeKind.Event)]
+    [InlineData(NodeKind.Shop)]
+    public void Chapter_RunsThroughRoute_Elite_Large_ThenDraft(NodeKind node)
+    {
+        var r = new Run();
+        r.Player.Hp = 400;
+        r.Clear().Wipeout();
+        r.Now.Route0 = node;
+        Assert.True(RunSim.ChooseRoute(r.Rules, r.State, 0));
+        if (node == NodeKind.Battle)
+        {
+            Assert.Equal((RunPhase.Combat, 3), (r.Now.Phase, r.Now.EnemiesAlive));
+            Assert.False(RunSim.CompleteSpecialNode(r.Rules, r.State));
+            r.Clear().Wipeout();
+        }
+        else if (node == NodeKind.EliteBoss)
+        {
+            // 精鋭戦は通常マップの雑魚(3体) + 精鋭ボス(1体) = 4体で、精鋭ボスは一番奥に配置される。
+            var map2 = r.Rules.GetActiveMap(r.Now);
+            Assert.Equal((RunPhase.BossIntro, 4, 900), (r.Now.Phase, r.Now.EnemiesAlive, r.Boss.Hp));
+            Assert.True(r.Boss.S > map2.MaxS - 4f, $"精鋭ボスが最奥にいません: {r.Boss.S} / MaxS={map2.MaxS}");
+            r.Clear().Wipeout();
+        }
+        else
+        {
+            Assert.Equal((true, 0), (r.Now.IsInSpecialNode, r.Now.EnemiesAlive));
+            var paused = r.State.ComputeChecksum();
+            Assert.Equal(paused, r.Step(Right, 20, ai: true).State.ComputeChecksum());
+            Assert.True(RunSim.CompleteSpecialNode(r.Rules, r.State));
+        }
+
+        // X-2 突破後は X-3 のルート選択に入る。
+        var expectedHpAfterStage2 = node switch
+        {
+            NodeKind.Rest => 700,
+            NodeKind.EliteBoss => 650,
+            _ => 400,
+        };
+        Assert.Equal((expectedHpAfterStage2, node == NodeKind.Event ? 15 : 0), (r.Player.Hp, r.Now.BonusShards));
+        Assert.True(r.Now.IsAwaitingRoute);
+
+        var stage2Map = r.Rules.GetActiveMap(r.Now);
+        r.Now.Route0 = NodeKind.EliteBoss;
+        Assert.True(RunSim.ChooseRoute(r.Rules, r.State, 0));
+        var stage3Map = r.Rules.GetActiveMap(r.Now);
+        Assert.True(
+            stage3Map.MaxS - stage3Map.MinS > stage2Map.MaxS - stage2Map.MinS,
+            $"X-3 のマップ長({stage3Map.MaxS - stage3Map.MinS})は X-2({stage2Map.MaxS - stage2Map.MinS})より長い必要があります。");
+        Assert.Equal(("1-3", NodeKind.EliteBoss, RunPhase.BossIntro, 900, 4), (r.Now.StageLabel, r.Now.Node, r.Now.Phase, r.Boss.Hp, r.Now.EnemiesAlive));
+        Assert.True(r.Boss.S > stage3Map.MaxS - 4f, $"X-3 精鋭ボスが最奥にいません: {r.Boss.S} / MaxS={stage3Map.MaxS}");
+
+        var hp = r.Player.Hp;
+        r.Clear().Wipeout();
+        Assert.Equal(hp + 250, r.Player.Hp);
+        Assert.Equal(("1-4", NodeKind.LargeBoss, RunPhase.BossIntro, 1350), (r.Now.StageLabel, r.Now.Node, r.Now.Phase, r.Boss.Hp));
+        Assert.Equal((1.55f, 2.65f, 1.35f, 180f), (r.BossSpec.HurtboxWidth, r.BossSpec.HurtboxHeight, r.BossSpec.PushboxWidth, r.BossSpec.KdMax));
+
+        r.Clear().Wipeout();
+        Assert.True(r.Now.IsAwaitingDraft);
+        Assert.Equal(0, r.Now.Cards.Total);
+        Assert.True(RunSim.ChooseDraft(r.Rules, r.State, 0));
+        Assert.Equal(("2-1", NodeKind.Battle, 1), (r.Now.StageLabel, r.Now.Node, r.Now.Cards.Total));
+    }
+
+    [Fact]
+    public void Chapters_ScaleEnemies_AndLabelsCoverAllFloors()
+    {
+        var r = new Run();
+        Assert.Equal((2, 220), (r.Now.EnemiesAlive, r.State.Fighters[1].Hp));
+        r.Jump(8, 1);
+        Assert.Equal((3, 374), (r.Now.EnemiesAlive, r.State.Fighters[1].Hp));
+        r.Jump(3, 3);
+
+        Assert.Equal(33, RunRules.FloorCount);
+        Assert.Equal(["1-1", "1-4", "2-1", "8-4", "AREA BOSS"], new[] { 1, 4, 5, 32, 33 }.Select(RunRules.GetFloorLabel));
+        for (var floor = 1; floor <= RunRules.FloorCount; floor++)
+        {
+            var (chapter, stage, isAreaBoss) = RunRules.FromFloor(floor);
+            Assert.Equal(floor, RunRules.ToFloor(chapter, stage, isAreaBoss));
+        }
+    }
+
+    [Fact]
+    public void DebugJump_WorksFromPausedAndDefeated_AndRejectsUnknownStages()
+    {
+        var r = new Run().Clear().Wipeout();
+        var before = r.State.ComputeChecksum();
+        Assert.False(RunSim.DebugJumpToStage(r.Rules, r.State, 0, 1));
+        Assert.False(RunSim.DebugJumpToStage(r.Rules, r.State, 9, 1));
+        Assert.False(RunSim.DebugJumpToStage(r.Rules, r.State, 1, 5));
+        Assert.Equal(before, r.State.ComputeChecksum());
+
+        r.Jump(1, 3);
+        Assert.Equal(("1-3", RunSubPhase.None, 0), (r.Now.StageLabel, r.Now.SubPhase, r.Now.RouteCount));
+        r.Step(None, DungeonRules.BossIntroTicks);
+        (r.Player.Hp, r.Player.Locomotion, r.Player.DownTimer) = (0, Loco.Down, 100);
+        Assert.Equal(RunPhase.GameOver, r.Step().Now.Phase);
+        r.Jump(1, 4);
+        Assert.Equal((RunPhase.BossIntro, 1000, Loco.Idle), (r.Now.Phase, r.Player.Hp, r.Player.Locomotion));
+    }
+
+    // ---- 2. 大型ボス ----
+
+    [Fact]
+    public void LargeBoss_UsesSlam_WhichHitsNearThenFarAfterLongWindup()
+    {
+        var r = new Run().Jump(1, 4).Step(None, DungeonRules.BossIntroTicks);
+        r.PlacePlayer(r.Boss.S - 6f, 0f);
+        r.State.BossAi = new BossAiState { AttackCount = 3 };
+        r.Step(ai: true);
+        Assert.Equal(MoveId.LargeBossSlam, r.Boss.ActiveMove);
+        var hitTick = 0;
+        for (var i = 0; i < 90 && hitTick == 0; i++)
+        {
+            r.Step(ai: true);
+            hitTick = r.Player.Hp < 1000 ? r.Boss.MoveTick : 0;
+        }
+
+        Assert.Equal(62, hitTick);
+        Assert.Equal(1000 - 60, r.Player.Hp);
+
+        var slam = r.BossSpec.Moves[MoveId.LargeBossSlam];
+        Assert.True(slam.Hitbox.StartTick > 48 && slam.HasSuperArmorAt(48));
+        Assert.True(r.BossSpec.Moves[MoveId.BossQuake].Hitbox.Damage > MoveTable.Default[MoveId.BossQuake].Hitbox.Damage);
+    }
+
+    // ---- 3. エリアボス ----
+
+    [Fact]
+    public void LastDraft_LeadsToAreaBoss()
+    {
+        var r = new Run().Jump(8, 4).Clear().Wipeout();
+        Assert.True(r.Now.IsAwaitingDraft);
+        Assert.True(RunSim.ChooseDraft(r.Rules, r.State, 0));
+        Assert.Equal(("AREA BOSS", true, NodeKind.AreaBoss, RunPhase.BossIntro), (r.Now.StageLabel, r.Now.IsAreaBoss, r.Now.Node, r.Now.Phase));
+        Assert.Equal((53.5f, 2200, 33), (r.Boss.S, r.Boss.Hp, r.Now.Floor));
+        Assert.Equal((2.6f, 4f, 2f, 240f), (r.BossSpec.HurtboxWidth, r.BossSpec.HurtboxHeight, r.BossSpec.PushboxWidth, r.BossSpec.KdMax));
+
+        // 何もしなくても、最初のギミックが自分から始まる。
+        r.Step(None, DungeonRules.BossIntroTicks);
+        r.Step(None, 90, ai: true);
+        Assert.Equal(StageHazardKind.GroundWave, r.State.Hazards[0].Kind);
+    }
+
+    [Theory]
+    [InlineData(0f, true)]
+    [InlineData(2.3f, false)]
+    [InlineData(4.6f, false)]
+    public void GroundWave_HitsOnlyOnGround_AfterWindup(float y, bool hits)
+    {
+        var r = new Run().StartGimmick(StageHazardKind.GroundWave);
+        r.PlacePlayer(47f, y);
+        r.Step(None, StageHazardSim.GroundWaveWindupTicks, ai: true);
+        Assert.Equal((1000, true), (r.Player.Hp, r.State.Hazards[0].IsTelegraphing));
+        r.Step(ai: true);
+        Assert.Equal(hits, r.Player.Hp < 1000);
+        Assert.Equal(hits, (r.Events[0] & FighterEvents.Launched) != 0);
+        var hp = r.Player.Hp;
+        r.Step(None, 10, ai: true);
+        Assert.Equal(hp, r.Player.Hp);
+        Assert.Equal(1000 - hp, r.Now.DamageTaken);
+
+        // 避けたときだけコアが露出する。
+        Assert.Equal(!hits, r.Boss.IsCoreExposed);
+        Assert.All(r.State.Hazards, h => Assert.False(h.IsPresent));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void CrystalFall_LandsAfterTelegraph_AndIsAvoidedSideways(bool dodges)
+    {
+        var r = new Run();
+        r.StartGimmick(StageHazardKind.CrystalFall);
+        var pillars = r.State.Hazards.Where(h => h.IsPresent).ToArray();
+        Assert.InRange(pillars.Length, 3, 4);
+        Assert.Equal(r.Player.S, pillars[0].S);
+        Assert.Equal(pillars.Length, pillars.Select(h => h.WindupTicks).Distinct().Count());
+        Assert.All(pillars, h => Assert.InRange(h.S, 39f, 53.5f));
+
+        // 避けるときは、柱と柱の間に立つ。
+        r.PlacePlayer(r.Player.S + (dodges ? 1.2f : 0f), 0f);
+        r.Step(None, StageHazardSim.CrystalWindupTicks, ai: true);
+        Assert.Equal(1000, r.Player.Hp);
+        r.Step(ai: true);
+        Assert.Equal(dodges ? 1000 : 910, r.Player.Hp);
+        r.Step(None, 40, ai: true);
+        Assert.Equal(dodges, r.Boss.IsCoreExposed);
+    }
+
+    [Fact]
+    public void CoreExposure_LiftsSuperArmor_AndRaisesDamageByHalf_For120Ticks()
+    {
+        var (armored, armoredBoss) = Hit(exposed: false);
+        var (exposed, exposedBoss) = Hit(exposed: true);
+        Assert.True(armored > 0);
+        Assert.Equal((int)MathF.Round(armored * 1.5f), exposed);
+        Assert.Equal((true, false), (armoredBoss.IsSuperArmor, armoredBoss.IsReacting));
+        Assert.Equal((false, Loco.Hitstun, 53.5f, 0f), (exposedBoss.IsSuperArmor, exposedBoss.Locomotion, exposedBoss.S, exposedBoss.Y));
+
+        var r = new Run().StartGimmick(StageHazardKind.GroundWave);
+        r.PlacePlayer(47f, 2.3f);
+        r.Step(None, 61, ai: true);
+        Assert.Equal(StageHazardSim.CoreExposedTicks, r.Boss.CoreExposedTimer);
+        r.Step(None, 119, ai: true);
+        Assert.True(r.Boss is { IsCoreExposed: true, IsSuperArmor: false });
+        r.Step(None, 2, ai: true);
+        Assert.True(r.Boss is { IsCoreExposed: false, IsSuperArmor: true });
+
+        static (int Damage, FighterState Boss) Hit(bool exposed)
+        {
+            var r = new Run().Jump(8, 4, isAreaBoss: true).Step(None, DungeonRules.BossIntroTicks);
+            r.PlacePlayer(51.8f, 0f);
+            r.Boss.CoreExposedTimer = exposed ? 60 : 0;
+            for (var i = 0; i < 30 && r.Boss.Hp == 2200; i++)
+            {
+                r.Step(i == 0 ? AttackZ : None);
+            }
+
+            return (2200 - r.Boss.Hp, r.Boss);
+        }
+    }
+
+    // ---- 4. ワールドクリア ----
+
+    [Fact]
+    public void AreaBossDefeat_ClearsWorld_AndGrantsReward()
+    {
+        var r = new Run().Jump(8, 4, isAreaBoss: true);
+        r.Now.BonusShards = 30;
+        r.Now.TotalEnemiesDefeated = 50;
+        r.Clear();
+        Assert.Equal((RunPhase.StageClear, true), (r.Now.Phase, r.Now.IsFinished));
+        Assert.Equal(RunRules.CalculateRank(r.Now.ElapsedTicks, 0, 0), r.Now.Rank);
+        var elapsed = r.Now.ElapsedTicks;
+        Assert.Equal(elapsed, r.Step(None, 60, ai: true).Now.ElapsedTicks);
+        Assert.All(r.State.Hazards, h => Assert.False(h.IsPresent));
+
+        var result = RunSim.GetResult(r.Rules, r.Now);
+        Assert.True(result is { Cleared: true, FloorReached: 33, EnemiesDefeated: 50, BonusShards: 30 });
+        var reward = MetaRules.ResolveRunReward(new MetaProgress(), result);
+        var withoutBonus = MetaRules.ResolveRunReward(new MetaProgress(), result with { BonusShards = 0 });
+        Assert.Equal(withoutBonus.ShardsGained + 30, reward.ShardsGained);
+        Assert.Equal((1, 33), (reward.After.ClearCount, reward.After.BestFloor));
+        Assert.True(reward.NewUnlocks.Contains(UnlockId.HatCrown));
+    }
+
+    // ---- 5. 決定論 ----
+
+    /// <summary>敵を実際に殴りつつ、時間のかかるステージは打ち切って、全ステージとギミックを通す。</summary>
+    private static void PlayAll(Run r)
+    {
+        var limit = 0;
+        while (!r.Now.IsFinished && limit++ < 60000)
+        {
+            if (r.Now.IsAwaitingDraft)
+            {
+                RunSim.ChooseDraft(r.Rules, r.State, 0);
+            }
+
+            RunSim.ChooseRoute(r.Rules, r.State, r.Now.RouteCount - 1);
+            RunSim.CompleteSpecialNode(r.Rules, r.State);
+            if (r.Now.Phase == RunPhase.Combat && r.Now.PhaseTicks > (r.Now.IsAreaBoss ? 1500 : 200))
+            {
+                r.Clear();
+                continue;
+            }
+
+            var tick = r.Player.Tick;
+            r.Step((tick % 90 < 60 ? Right : Left) | (tick % 12 == 0 ? AttackZ : tick % 70 == 1 ? Jump : None), ai: true);
+        }
+    }
+
+    private static Run CreateTough() => new(5, FighterSpec.Default with { MaxHp = 100000 });
+
+    [Fact]
+    public void WholeWorld_IsDeterministic_RollsBack_AndDoesNotAllocate()
+    {
+        var (a, b) = (CreateTough(), CreateTough());
+        PlayAll(a);
+        PlayAll(b);
+        Assert.Equal((RunPhase.StageClear, 8), (a.Now.Phase, a.Now.Cards.Total));
+        Assert.Equal(a.Now, b.Now);
+        Assert.Equal(a.State.ComputeChecksum(), b.State.ComputeChecksum());
+
+        // ギミックの予告中へ巻き戻しても、同じ結果になる。
+        var r = CreateTough().StartGimmick(StageHazardKind.CrystalFall).Step(None, 30, ai: true);
+        var saved = new RunSnapshot();
+        saved.CopyFrom(r.State);
+        r.Step(Right, 400, ai: true);
+        var end = r.State.ComputeChecksum();
+        r.State.CopyFrom(saved);
+        Assert.Equal(saved.Hazards, r.State.Hazards);
+        Assert.Equal(saved.ComputeChecksum(), r.State.ComputeChecksum());
+        Assert.Equal(end, r.Step(Right, 400, ai: true).State.ComputeChecksum());
+
+        // 性能の表が作られた後は、ラン全体を通しても確保しない。
+        RunSim.Start(a.Rules, 5, a.State);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        PlayAll(a);
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.Equal(b.State.ComputeChecksum(), a.State.ComputeChecksum());
+    }
+
+    [Fact]
+    public void Checksum_CoversEveryHazardAndGimmickField()
+    {
+        var baseline = new RunSnapshot().ComputeChecksum();
+        foreach (var hazard in Variants<StageHazard>())
+        {
+            var state = new RunSnapshot();
+            state.Hazards[StageHazardSim.MaxHazards - 1] = hazard;
+            Assert.NotEqual(baseline, state.ComputeChecksum());
+        }
+
+        foreach (var gimmick in Variants<StageGimmickState>())
+        {
+            Assert.NotEqual(baseline, new RunSnapshot { Gimmick = gimmick }.ComputeChecksum());
+        }
+
+        static IEnumerable<T> Variants<T>()
+            where T : struct
+        {
+            foreach (var field in typeof(T).GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+            {
+                object boxed = default(T);
+                field.SetValue(boxed, field.FieldType.IsEnum
+                    ? Enum.ToObject(field.FieldType, 1)
+                    : Convert.ChangeType(1, field.FieldType));
+                yield return (T)boxed;
+            }
+        }
+    }
+}

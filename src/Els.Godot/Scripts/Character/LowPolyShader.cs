@@ -20,6 +20,9 @@ internal static class LowPolyShader
     private static readonly StringName OutlineColor = "outline_color";
     private static readonly StringName OutlineWidth = "outline_width";
     private static readonly StringName DimExempt = "dim_exempt";
+    private static readonly StringName GlitchAmount = "glitch_amount";
+    private static readonly StringName GlitchTime = "glitch_time";
+    private static readonly StringName GlitchOrigin = "glitch_origin";
 
     private const string Code = """
         shader_type spatial;
@@ -38,6 +41,11 @@ internal static class LowPolyShader
         uniform float heat_amount : hint_range(0.0, 1.0) = 0.0;
         uniform vec3 flash_color : source_color = vec3(1.0, 0.16, 0.1);
         uniform float flash_amount : hint_range(0.0, 1.0) = 0.0;
+
+        // デジタル転送の乱れ（0で通常、1で完全に消える）と、その時刻(秒)・足元のワールド座標。
+        uniform float glitch_amount : hint_range(0.0, 1.0) = 0.0;
+        uniform float glitch_time = 0.0;
+        uniform vec3 glitch_origin = vec3(0.0);
 
         varying vec3 local_position;
 
@@ -63,6 +71,21 @@ internal static class LowPolyShader
         void vertex() {
             local_position = VERTEX;
             face_mask = COLOR.a;
+            if (glitch_amount > 0.001) {
+                // 部品ごとに原点が違うので、足元から測ったワールドの高さで、体全体を同じ帯に切り分ける。
+                vec3 world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+                vec3 body = world - glitch_origin;
+                vec3 band = vec3(floor(body.y * 13.0) + 0.37, floor(glitch_time * 22.0) + 0.61, 3.7);
+                float torn = step(1.0 - glitch_amount * 0.85, hash(band));
+                vec2 slide = vec2(hash(band + 11.3), hash(band + 23.9)) - 0.5;
+
+                // 縦に伸びながら、体の軸へ向かって細る。
+                float warp = glitch_amount * glitch_amount;
+                body.xz *= 1.0 - warp * 0.78;
+                body.y *= 1.0 + warp * 1.35;
+                body.xz += slide * torn * mix(0.22, 0.95, glitch_amount);
+                VERTEX += inverse(mat3(MODEL_MATRIX)) * (glitch_origin + body - world);
+            }
         }
 
         void fragment() {
@@ -100,6 +123,27 @@ internal static class LowPolyShader
             // 光る面。白く飛ばさず、色を保ったまま少しだけグローに掛ける。
             float glowing = step(0.15, face_mask) * step(face_mask, 0.5);
             EMISSION += base * glowing * 0.75 * dim;
+
+            if (glitch_amount > 0.001) {
+                vec3 body = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz - glitch_origin;
+                float line = hash(vec3(floor(body.y * 46.0) + 0.37, floor(glitch_time * 28.0) + 0.61, 5.1));
+
+                // 左の縁をシアン、右の縁をマゼンタへずらし、走査線ごとに色を入れ替える。
+                float side = smoothstep(-0.35, 0.35, NORMAL.x + (line - 0.5) * 1.1);
+                vec3 split = mix(vec3(0.25, 0.95, 1.0), vec3(1.0, 0.25, 0.85), side);
+                float strength = clamp(glitch_amount * 1.5, 0.0, 1.0) * mix(0.3, 1.0, step(0.52, line));
+                ALBEDO = mix(ALBEDO, split, strength * 0.7);
+                EMISSION = mix(EMISSION, split * 1.7, strength * 0.85);
+
+                if (glitch_amount > 0.35) {
+                    // 細かな走査線の粒から欠けていき、1で跡形もなく消える。
+                    float dissolve = (glitch_amount - 0.35) / 0.65;
+                    vec3 cell = vec3(floor(body.y * 88.0), floor((body.x + body.z) * 30.0), floor(glitch_time * 16.0)) + 0.43;
+                    if (mix(hash(cell), line, 0.35) < dissolve * 1.01) {
+                        discard;
+                    }
+                }
+            }
         }
 
         void light() {
@@ -124,9 +168,11 @@ internal static class LowPolyShader
         uniform float outline_amount : hint_range(0.0, 1.0) = 0.0;
         uniform float outline_width = 0.026;
         uniform vec3 outline_color : source_color = vec3(1.0, 0.14, 0.08);
+        uniform float glitch_amount : hint_range(0.0, 1.0) = 0.0;
 
         void vertex() {
-            if (outline_amount <= 0.01) {
+            // 体が乱れている間は、輪郭だけが元の形で残らないよう消す。
+            if (outline_amount <= 0.01 || glitch_amount > 0.001) {
                 // 面を潰して、何も塗らないようにする。
                 VERTEX = vec3(0.0);
             } else {
@@ -174,6 +220,18 @@ internal static class LowPolyShader
         material.SetShaderParameter(HeatAmount, heat);
         material.SetShaderParameter(FlashColor, flashColor);
         material.SetShaderParameter(FlashAmount, flash);
+    }
+
+    /// <summary>デジタル転送の乱れを設定する。シアンとマゼンタに割れながら縦に伸び、1 で完全に消える。</summary>
+    /// <param name="amount">乱れの強さ（0〜1）。0 なら通常の見た目になる。</param>
+    /// <param name="time">乱れを動かす時刻(秒)。</param>
+    /// <param name="origin">足元のワールド座標。体のすべての部品へ同じ値を渡す。</param>
+    public static void SetGlitch(ShaderMaterial material, float amount, float time, Vector3 origin = default)
+    {
+        material.SetShaderParameter(GlitchAmount, amount);
+        material.SetShaderParameter(GlitchTime, time);
+        material.SetShaderParameter(GlitchOrigin, origin);
+        ((ShaderMaterial)material.NextPass).SetShaderParameter(GlitchAmount, amount);
     }
 
     public static void SetFace(ShaderMaterial material, Texture2D face) => material.SetShaderParameter(FaceTexture, face);

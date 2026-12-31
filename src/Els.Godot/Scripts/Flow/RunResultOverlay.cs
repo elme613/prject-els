@@ -88,7 +88,7 @@ public partial class RunResultOverlay : CanvasLayer
         _rank.AddThemeColorOverride("font_color", !result.Cleared ? new Color("8a94a6") : DungeonHud.GetRankColor(result.Rank));
 
         MenuUi.Clear(_stats);
-        AddStat("到達フロア", result.FloorReached == RunRules.BossFloor ? $"{result.FloorReached} / {RunRules.FloorCount}（BOSS）" : $"{result.FloorReached} / {RunRules.FloorCount}");
+        AddStat("到達ステージ", RunRules.GetFloorLabel(result.FloorReached));
         AddStat("タイム", DungeonHud.FormatTime(result.ElapsedTicks), result.Cleared && reward.After.BestClearTicks == result.ElapsedTicks);
         AddStat("最大コンボ", $"{result.MaxCombo} HIT", result.MaxCombo > before.BestCombo);
         AddStat("撃破数", $"{result.EnemiesDefeated}");

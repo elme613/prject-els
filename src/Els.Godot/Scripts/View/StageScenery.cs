@@ -16,7 +16,7 @@ internal sealed class StageScenery
     private const float PathFar = -3.2f;
 
     /// <summary>ラインの両端より外側へ、地面を延ばす長さ。</summary>
-    private const float Overhang = 16f;
+    private const float Overhang = 26f;
 
     /// <summary>石畳の目地の深さ。</summary>
     private const float GroutDepth = 0.05f;
@@ -38,10 +38,15 @@ internal sealed class StageScenery
     private static readonly Color[] SanctuaryFlags = [new("c9c6b8"), new("b9bab0"), new("d5cfbd"), new("a9b0a8")];
     private static readonly Color[] Planks = [new("c68d52"), new("b67c45"), new("d3a064"), new("a8703f")];
 
+    public const int DefaultSeed = 20261230;
+
     private readonly Stage3D _stage;
     private readonly Node3D _root;
     private readonly float _near;
-    private readonly Random _random = new(20261230);
+    private readonly int _seed;
+    private readonly Random _random;
+    private bool _useActiveFrame;
+    private bool _buildingPlatform;
 
     /// <summary>通路用の細かい塗りと、背景用の大きな塗り。</summary>
     private readonly ShaderMaterial _paint = LowPolyShader.CreateMaterial(0.35f);
@@ -57,22 +62,19 @@ internal sealed class StageScenery
         CullMode = BaseMaterial3D.CullModeEnum.Disabled,
     };
 
-    public StageScenery(Stage3D stage, Node3D root)
+    public StageScenery(Stage3D stage, Node3D root, int seed = DefaultSeed)
     {
         _stage = stage;
         _root = root;
         _near = stage.LaneHalfWidth;
+        _seed = seed;
+        _random = new Random(seed);
     }
 
     public void Build()
     {
         BuildTerrain();
         BuildFlagstones();
-        foreach (var platform in _stage.Map.Platforms)
-        {
-            BuildPlatform(platform);
-        }
-
         BuildForest();
         BuildRuins();
         BuildSanctuary();
@@ -80,9 +82,25 @@ internal sealed class StageScenery
         BuildEnds();
     }
 
+    /// <summary>すり抜け足場だけを構築する。フロア切り替え時に背景を作り直さず地形だけ差し替えるために使う。</summary>
+    public void BuildPlatforms(IReadOnlyList<PlatformDef>? platforms = null, bool useActiveFrame = false)
+    {
+        _useActiveFrame = useActiveFrame;
+        _buildingPlatform = true;
+        foreach (var platform in platforms ?? _stage.Map.Platforms)
+        {
+            BuildPlatform(platform);
+        }
+
+        _buildingPlatform = false;
+        _useActiveFrame = false;
+    }
+
     private Vector3 At(float s, float lateral, float y)
     {
-        var frame = _stage.SampleExtendedFrame(s);
+        var frame = _buildingPlatform
+            ? _stage.SamplePlatformFrame(s, y, _useActiveFrame)
+            : _useActiveFrame ? _stage.SampleExtendedFrame(s) : _stage.SampleSceneryGroundFrame(s);
         return frame.Position + (frame.Lateral * lateral) + (Vector3.Up * y);
     }
 
@@ -97,7 +115,7 @@ internal sealed class StageScenery
     /// <summary>通路の目地・手前の崖・奥の草地を、1続きの断面をラインに沿って並べて作る。</summary>
     private void BuildTerrain()
     {
-        var b = new LowPolyMeshBuilder(11) { ValueJitter = 0.075f, HueJitter = 0.015f };
+        var b = new LowPolyMeshBuilder(11 ^ _seed) { ValueJitter = 0.075f, HueJitter = 0.015f };
         ReadOnlySpan<float> backs = [-4.4f, -6f, -8f, -10.5f, -13.5f, -17f];
         var sections = new List<Vector3[]>();
         for (var s = -Overhang; s <= _stage.Length + Overhang; s += 0.9f)
@@ -133,7 +151,7 @@ internal sealed class StageScenery
         Add("Terrain", b.Build(), _backgroundPaint);
 
         // 森の奥の丘。霞ませて、空との境目を埋める。
-        var hills = new LowPolyMeshBuilder(12) { ValueJitter = 0.06f, Wobble = 0.5f };
+        var hills = new LowPolyMeshBuilder(12 ^ _seed) { ValueJitter = 0.06f, Wobble = 0.5f };
         for (var s = -26f; s < _stage.Length + 26f; s += 6.5f)
         {
             hills.Icosphere(
@@ -157,7 +175,7 @@ internal sealed class StageScenery
     private void BuildFlagstones()
     {
         const int rows = 4;
-        var b = new LowPolyMeshBuilder(21) { ValueJitter = 0.06f };
+        var b = new LowPolyMeshBuilder(21 ^ _seed) { ValueJitter = 0.06f };
         var depth = (_near - PathFar) / rows;
         for (var row = 0; row < rows; row++)
         {
@@ -199,16 +217,18 @@ internal sealed class StageScenery
         b.Loft([Ring(0f, ground - GroutDepth), Ring(0f, ground - (bevel * 0.7f)), Ring(bevel, ground)], _ => color, capEnd: true);
     }
 
-    /// <summary>すり抜け足場。森では木の板、祭壇広場では浮き石にする。上面と両端は論理の足場と厳密に一致する。</summary>
+    /// <summary>すり抜け足場・坂道。森では木の板、祭壇広場では浮き石にする。上面と両端は論理の足場と厳密に一致する。</summary>
     private void BuildPlatform(PlatformDef platform)
     {
         var stone = platform.SStart >= SanctuaryS;
-        var b = new LowPolyMeshBuilder((int)((platform.SStart * 100f) + platform.Y)) { ValueJitter = 0.07f };
+        var b = new LowPolyMeshBuilder(((int)((platform.SStart * 100f) + platform.Y)) ^ _seed) { ValueJitter = 0.07f };
         var count = Mathf.Max(1, Mathf.RoundToInt((platform.SEnd - platform.SStart) / (stone ? 1f : 0.5f)));
         for (var i = 0; i < count; i++)
         {
             var from = Mathf.Lerp(platform.SStart, platform.SEnd, (float)i / count) + (i > 0 ? 0.012f : 0f);
             var to = Mathf.Lerp(platform.SStart, platform.SEnd, (i + 1f) / count) - (i + 1 < count ? 0.012f : 0f);
+            var yFrom = platform.GetYAt(from);
+            var yTo = platform.GetYAt(to);
             var near = PlatformHalfWidth + Scatter(stone ? 0.03f : 0.06f);
             var far = -PlatformHalfWidth + Scatter(stone ? 0.03f : 0.06f);
             var thickness = PlatformThickness + (stone ? Range(0.04f, 0.12f) : 0f);
@@ -216,15 +236,16 @@ internal sealed class StageScenery
             var taper = stone ? 0.16f : 0f;
             Vector3[] bottom =
             [
-                At(from + (taper * 0.5f), near - taper, platform.Y - thickness), At(to - (taper * 0.5f), near - taper, platform.Y - thickness),
-                At(to - (taper * 0.5f), far + taper, platform.Y - thickness), At(from + (taper * 0.5f), far + taper, platform.Y - thickness),
+                At(from + (taper * 0.5f), near - taper, yFrom - thickness), At(to - (taper * 0.5f), near - taper, yTo - thickness),
+                At(to - (taper * 0.5f), far + taper, yTo - thickness), At(from + (taper * 0.5f), far + taper, yFrom - thickness),
             ];
-            Vector3[] top = [At(from, near, platform.Y), At(to, near, platform.Y), At(to, far, platform.Y), At(from, far, platform.Y)];
+            Vector3[] top = [At(from, near, yFrom), At(to, near, yTo), At(to, far, yTo), At(from, far, yFrom)];
             b.Loft([bottom, top], _ => color, capStart: true, capEnd: true);
-            if (stone || i % 3 == 1)
+            var midY = (yFrom + yTo) * 0.5f;
+            if ((stone || i % 3 == 1) && midY > _stage.Map.GroundY + 0.4f)
             {
                 // 縁から垂れる苔。上面には出さない。
-                AddHangingMoss(b, Mathf.Lerp(from, to, 0.5f), near, platform.Y);
+                AddHangingMoss(b, Mathf.Lerp(from, to, 0.5f), near, midY);
             }
         }
 
@@ -240,21 +261,27 @@ internal sealed class StageScenery
         b.Triangle(a, c, At(s + Scatter(0.06f), near + 0.02f, y - Range(0.16f, 0.34f)), SceneryMeshes.Moss);
     }
 
-    /// <summary>足場を奥から支える柱と梁。キャラクターの通る面より奥に立てる。</summary>
+    /// <summary>足場・坂道を奥から支える柱と梁。キャラクターの通る面より奥に立てる。</summary>
     private void AddSupports(LowPolyMeshBuilder b, PlatformDef platform, bool stone)
     {
         const float lateral = -PlatformHalfWidth - 0.16f;
-        var underside = platform.Y - PlatformThickness;
         var posts = Mathf.Max(2, Mathf.CeilToInt((platform.SEnd - platform.SStart) / 4f) + 1);
         for (var i = 0; i < posts; i++)
         {
             var s = Mathf.Lerp(platform.SStart + 0.35f, platform.SEnd - 0.35f, i / (posts - 1f));
-            var frame = _stage.SampleExtendedFrame(s);
+            var y = platform.GetYAt(s);
+            if (y - _stage.Map.GroundY < 0.45f)
+            {
+                continue;
+            }
+
+            var underside = y - PlatformThickness;
+            var frame = _stage.SamplePlatformFrame(s, y, _useActiveFrame);
             var radius = stone ? 0.24f : 0.12f;
             b.Transform = new Transform3D(new Basis(frame.Tangent, Vector3.Up, frame.Lateral), At(s, lateral, 0f));
             b.Loft(
                 stone ? 8 : 6, stone ? SanctuaryFlags[1] : Planks[3],
-                [new(-0.1f, radius * 1.25f, radius * 1.25f), new(0.25f, radius, radius), new(platform.Y - 0.02f, radius * 0.9f, radius * 0.9f)]);
+                [new(-0.1f, radius * 1.25f, radius * 1.25f), new(0.25f, radius, radius), new(y - 0.02f, radius * 0.9f, radius * 0.9f)]);
             b.Box(new Vector3(0f, underside - 0.09f, 1.2f), new Vector3(0.16f, 0.16f, 2.3f), stone ? SanctuaryFlags[3] : Planks[1], 0.02f);
             b.AtOrigin();
         }
@@ -263,7 +290,7 @@ internal sealed class StageScenery
     private void BuildForest()
     {
         Mesh[] trees = [.. Build(5, i => SceneryMeshes.BuildTree(100 + i)), .. Build(3, i => SceneryMeshes.BuildConifer(120 + i))];
-        for (var s = -14f; s < _stage.Length + 14f; s += 0.85f)
+        for (var s = -14f; s < _stage.Length + 24f; s += 0.85f)
         {
             // 奥ほど大きく密に植え、祭壇の周りは空けて広場にする。
             var lateral = -Range(4.2f, 13f);
@@ -277,7 +304,7 @@ internal sealed class StageScenery
         }
 
         Mesh[] bushes = [.. Build(4, i => SceneryMeshes.BuildBush(140 + i))];
-        for (var s = -12f; s < _stage.Length + 12f; s += 1.3f)
+        for (var s = -12f; s < _stage.Length + 24f; s += 1.3f)
         {
             Place("Bush", bushes[_random.Next(bushes.Length)], s + Scatter(0.8f), -Range(3.6f, 7f), Range(0f, 360f), Vector3.One * Range(0.9f, 1.7f), _paint);
         }
@@ -286,30 +313,71 @@ internal sealed class StageScenery
     /// <summary>森の通路の奥に点々と残る遺跡。</summary>
     private void BuildRuins()
     {
-        ReadOnlySpan<(float S, float Lateral, float Height, bool Broken)> pillars =
-        [
-            (2.5f, -4.6f, 2.6f, true), (6.2f, -4.3f, 3.6f, false), (15.5f, -4.8f, 1.7f, true), (19.4f, -4.3f, 3.4f, false),
-            (22.6f, -4.1f, 3.4f, false), (28.2f, -4.7f, 2.2f, true), (33.6f, -4.5f, 3.2f, true), (38.4f, -4.3f, 3.6f, false), (41.4f, -4.1f, 3.6f, false),
-        ];
-        for (var i = 0; i < pillars.Length; i++)
+        if (_seed == DefaultSeed)
         {
-            var (s, lateral, height, broken) = pillars[i];
-            Place("Pillar", SceneryMeshes.BuildPillar(200 + i, height, broken), s, lateral, Range(-12f, 12f), Vector3.One, _paint);
+            ReadOnlySpan<(float S, float Lateral, float Height, bool Broken)> pillars =
+            [
+                (2.5f, -4.6f, 2.6f, true), (6.2f, -4.3f, 3.6f, false), (15.5f, -4.8f, 1.7f, true), (19.4f, -4.3f, 3.4f, false),
+                (22.6f, -4.1f, 3.4f, false), (28.2f, -4.7f, 2.2f, true), (33.6f, -4.5f, 3.2f, true), (38.4f, -4.3f, 3.6f, false), (41.4f, -4.1f, 3.6f, false),
+            ];
+            for (var i = 0; i < pillars.Length; i++)
+            {
+                var (s, lateral, height, broken) = pillars[i];
+                Place("Pillar", SceneryMeshes.BuildPillar(200 + i, height, broken), s, lateral, Range(-12f, 12f), Vector3.One, _paint);
+            }
+
+            Place("Arch", SceneryMeshes.BuildArch(220, 2.6f), 11f, -5.6f, 6f, Vector3.One, _paint);
+            Place("Arch", SceneryMeshes.BuildArch(221, 2.2f), 31f, -6.2f, -14f, Vector3.One * 1.1f, _paint);
+
+            Mesh[] rubble = [.. Build(3, i => SceneryMeshes.BuildRubble(230 + i))];
+            foreach (var s in (ReadOnlySpan<float>)[4.2f, 9f, 17f, 25f, 29.6f, 36.5f, 44f, 57f])
+            {
+                Place("Rubble", rubble[_random.Next(rubble.Length)], s, -Range(3.7f, 4.6f), Range(0f, 360f), Vector3.One * Range(0.7f, 1.1f), _paint);
+            }
+
+            Mesh[] crystals = [.. Build(3, i => SceneryMeshes.BuildCrystals(240 + i, Crystal))];
+            foreach (var s in (ReadOnlySpan<float>)[3.6f, 8f, 14f, 20.6f, 26.5f, 34.6f, 39.6f, 45f, 47.6f, 54.6f, 57.8f])
+            {
+                Place("Crystal", crystals[_random.Next(crystals.Length)], s, -Range(3.6f, 5.2f), Range(0f, 360f), Vector3.One * Range(0.6f, 1.2f), _glow);
+            }
+
+            return;
         }
 
-        Place("Arch", SceneryMeshes.BuildArch(220, 2.6f), 11f, -5.6f, 6f, Vector3.One, _paint);
-        Place("Arch", SceneryMeshes.BuildArch(221, 2.2f), 31f, -6.2f, -14f, Vector3.One * 1.1f, _paint);
-
-        Mesh[] rubble = [.. Build(3, i => SceneryMeshes.BuildRubble(230 + i))];
-        foreach (var s in (ReadOnlySpan<float>)[4.2f, 9f, 17f, 25f, 29.6f, 36.5f, 44f, 57f])
+        // プロシージャルシード時は、森の通路区間(2〜41m)の石柱・アーチ・瓦礫・結晶をシード配置する。
+        var pillarCount = _random.Next(8, 12);
+        for (var i = 0; i < pillarCount; i++)
         {
-            Place("Rubble", rubble[_random.Next(rubble.Length)], s, -Range(3.7f, 4.6f), Range(0f, 360f), Vector3.One * Range(0.7f, 1.1f), _paint);
+            var baseS = Mathf.Lerp(2.2f, 41.2f, (i + 0.5f) / pillarCount);
+            var s = Mathf.Clamp(baseS + Scatter(1.1f), 1.8f, 41.5f);
+            var lateral = -Range(4.0f, 5.2f);
+            var height = Range(1.7f, 3.8f);
+            var broken = _random.NextSingle() < 0.45f;
+            Place("Pillar", SceneryMeshes.BuildPillar(200 + i + (_seed & 0xFF), height, broken), s, lateral, Range(-16f, 16f), Vector3.One, _paint);
         }
 
-        Mesh[] crystals = [.. Build(3, i => SceneryMeshes.BuildCrystals(240 + i, Crystal))];
-        foreach (var s in (ReadOnlySpan<float>)[3.6f, 8f, 14f, 20.6f, 26.5f, 34.6f, 39.6f, 45f, 47.6f, 54.6f, 57.8f])
+        for (var i = 0; i < 2; i++)
         {
-            Place("Crystal", crystals[_random.Next(crystals.Length)], s, -Range(3.6f, 5.2f), Range(0f, 360f), Vector3.One * Range(0.6f, 1.2f), _glow);
+            var archS = i == 0 ? Range(8f, 18f) : Range(24f, 36f);
+            var archScale = Range(0.95f, 1.15f);
+            Place("Arch", SceneryMeshes.BuildArch(220 + i + (_seed & 0xFF), Range(2.1f, 2.8f)), archS, -Range(5.3f, 6.5f), Range(-16f, 16f), Vector3.One * archScale, _paint);
+        }
+
+        Mesh[] procRubble = [.. Build(3, i => SceneryMeshes.BuildRubble(230 + i))];
+        for (var s = Range(3f, 5.5f); s < _stage.Length - 2f; s += Range(4.8f, 7.2f))
+        {
+            if (s > SanctuaryS + 2f && s < _stage.Length - 4f)
+            {
+                continue;
+            }
+
+            Place("Rubble", procRubble[_random.Next(procRubble.Length)], s, -Range(3.7f, 4.7f), Range(0f, 360f), Vector3.One * Range(0.7f, 1.15f), _paint);
+        }
+
+        Mesh[] procCrystals = [.. Build(3, i => SceneryMeshes.BuildCrystals(240 + i, Crystal))];
+        for (var s = Range(2.5f, 4.8f); s < _stage.Length - 1.5f; s += Range(4.2f, 6.4f))
+        {
+            Place("Crystal", procCrystals[_random.Next(procCrystals.Length)], s, -Range(3.6f, 5.3f), Range(0f, 360f), Vector3.One * Range(0.6f, 1.25f), _glow);
         }
     }
 
@@ -350,14 +418,14 @@ internal sealed class StageScenery
     private void BuildUndergrowth()
     {
         Mesh[] grass = [.. Build(4, i => SceneryMeshes.BuildGrass(400 + i))];
-        for (var s = -10f; s < _stage.Length + 10f; s += 0.4f)
+        for (var s = -10f; s < _stage.Length + 22f; s += 0.4f)
         {
             Place("Grass", grass[_random.Next(grass.Length)], s + Scatter(0.25f), -Range(3.35f, 6.5f), Range(0f, 360f), Vector3.One * Range(0.8f, 1.5f), _paint);
 
             // 手前の縁は、足元を隠さない低い草だけにする。
             if (_random.NextSingle() < 0.55f)
             {
-                Place("EdgeGrass", grass[_random.Next(grass.Length)], s + Scatter(0.25f), _near - 0.03f, Range(-20f, 20f), Vector3.One * Range(0.4f, 0.62f), _paint);
+                PlaceOnGround("EdgeGrass", grass[_random.Next(grass.Length)], s + Scatter(0.25f), _near - 0.03f, Range(-20f, 20f), Vector3.One * Range(0.4f, 0.62f), _paint);
             }
         }
 
@@ -401,14 +469,19 @@ internal sealed class StageScenery
         return tool.Commit();
     }
 
-    private void AddLight(float s, float lateral, float y, float range, float energy) => _root.AddChild(new OmniLight3D
+    private void AddLight(float s, float lateral, float y, float range, float energy)
     {
-        Name = "CrystalLight",
-        Position = At(s, lateral, y),
-        LightColor = Crystal,
-        LightEnergy = energy,
-        OmniRange = range,
-    });
+        var frame = _stage.SampleSceneryPropFrame(s);
+        var shift = lateral < 0f ? _stage.ScenerySplitOffset(s) : 0f;
+        _root.AddChild(new OmniLight3D
+        {
+            Name = "CrystalLight",
+            Position = frame.Position + (frame.Lateral * (lateral + shift)) + (Vector3.Up * y),
+            LightColor = Crystal,
+            LightEnergy = energy,
+            OmniRange = range,
+        });
+    }
 
     private static Mesh[] Build(int count, Func<int, Mesh> create)
     {
@@ -421,13 +494,30 @@ internal sealed class StageScenery
         return meshes;
     }
 
-    /// <summary>ラインに沿った向きを基準に、地面の高さへ合わせて置く。</summary>
+    /// <summary>
+    /// ラインに沿った向きを基準に、地面の高さへ合わせて置く。奥側の飾りは道中分岐の上ルートや
+    /// 分岐ルートを避けるため、奥へずらした基準に沿って置く。
+    /// </summary>
     private MeshInstance3D Place(string name, Mesh mesh, float s, float lateral, float yawDegrees, Vector3 scale, Material material)
     {
-        var frame = _stage.SampleExtendedFrame(s);
+        var frame = _stage.SampleSceneryPropFrame(s);
+        if (lateral < 0f)
+        {
+            lateral += _stage.ScenerySplitOffset(s);
+        }
+
+        return PlaceOnFrame(name, mesh, frame, s, lateral, yawDegrees, scale, material);
+    }
+
+    /// <summary>足元の縁など、飾りずらしをしない地面基準で置く。</summary>
+    private MeshInstance3D PlaceOnGround(string name, Mesh mesh, float s, float lateral, float yawDegrees, Vector3 scale, Material material) =>
+        PlaceOnFrame(name, mesh, _stage.SampleSceneryGroundFrame(s), s, lateral, yawDegrees, scale, material);
+
+    private MeshInstance3D PlaceOnFrame(string name, Mesh mesh, LineFrame frame, float s, float lateral, float yawDegrees, Vector3 scale, Material material)
+    {
         var basis = new Basis(frame.Tangent, Vector3.Up, frame.Lateral) * new Basis(Vector3.Up, Mathf.DegToRad(yawDegrees));
         var instance = Add(name, mesh, material);
-        instance.Transform = new Transform3D(basis.ScaledLocal(scale), At(s, lateral, GetBackHeight(s, lateral)));
+        instance.Transform = new Transform3D(basis.ScaledLocal(scale), frame.Position + (frame.Lateral * lateral) + (Vector3.Up * GetBackHeight(s, lateral)));
         return instance;
     }
 

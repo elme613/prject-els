@@ -440,7 +440,7 @@ public class CombatSimTests
     public void DashZ_ChainsIntoZ2()
     {
         var a = new Arena(32f).StartDash().Hold(Right | AttackZ).UntilPlayerHits().Hold(AttackZ);
-        a.UntilMove(MoveId.Z2).UntilPlayerHits();
+        a.UntilMove(MoveId.DashZ2).UntilPlayerHits();
         Assert.Equal(2, a.Player.ComboCount);
     }
 
@@ -624,7 +624,7 @@ public class CombatSimTests
 
         // 真下へ落ちる X2 と違い、前へ進みながら、↓の急降下に劣らない速さで落ちる。
         Assert.True(move.DiveVelS > move.AirOverrideVelS);
-        Assert.True(move.DiveVelY <= Spec.FastFallVelocity);
+        Assert.True(move.DiveVelY < -15f);
 
         var (s, y, ticks) = (a.Player.S, a.Player.Y, 1);
         for (; !a.Player.Grounded; ticks++)
@@ -1084,9 +1084,9 @@ public class CombatSimTests
     {
         var a = new Arena(30f + distance).Hold(AttackZ).UntilPlayerHits().Hold(AttackZ).UntilMove(MoveId.Z2).UntilPlayerHits();
         a.Hold(Right).Hold(None).Hold(Right).Until(x => x.Player.Locomotion == Loco.Dash, Right);
-        a.Hold(Right | AttackZ).UntilPlayerHits().Hold(AttackZ).UntilMove(MoveId.Z2).UntilPlayerHits();
+        a.Hold(Right | AttackZ).UntilPlayerHits().Hold(AttackZ).UntilMove(MoveId.DashZ2).UntilPlayerHits();
         Assert.Equal(4, a.Player.ComboCount);
-        Assert.Equal(10f + 12f + 12f + 12f, a.Dummy.Kd);
+        Assert.Equal(10f + 12f + 12f + 14f, a.Dummy.Kd);
     }
 
     [Theory]
@@ -1633,7 +1633,7 @@ public class CombatSimTests
         Assert.Equal(combat, seen & combat);
 
         // スキルと敵専用技は、この入力列では出ない（Phase3CombatTests で検証する）。攻撃起き上がりも出ない。
-        Assert.Equal(Enum.GetValues<MoveId>().Count(id => id < MoveId.SkillRush && id != MoveId.WakeupAttack), seenMoves.Count);
+        Assert.Equal(Enum.GetValues<MoveId>().Count(id => id < MoveId.SkillRush && id != MoveId.WakeupAttack), seenMoves.Count(id => id < MoveId.SkillRush));
     }
 
     [Fact]

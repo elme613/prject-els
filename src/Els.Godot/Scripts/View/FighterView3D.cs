@@ -196,6 +196,9 @@ public partial class FighterView3D : Node3D
         set => _boxes.Visible = value;
     }
 
+    /// <summary>デジタル転送の乱れの強さ（0〜1）。0 なら通常の見た目。</summary>
+    private float _glitch;
+
     /// <summary>体の向き（ラジアン）を外から決める。タイトルや拠点で、キャラを回して見せるときに使う。null なら Sim の向きに従う。</summary>
     public float? FixedYaw { get; set; }
 
@@ -223,9 +226,9 @@ public partial class FighterView3D : Node3D
         AddStaff();
         SetWeapon(WeaponKind.Greatsword);
         _slash = new SlashArc3D { Name = "SlashArc", Position = Vector3.Up * SwingCenterY };
-        _pose.AddChild(_slash);
+        AddChild(_slash);
         _afterSlash = new SlashArc3D { Name = "AfterSlashArc", Position = _slash.Position };
-        _pose.AddChild(_afterSlash);
+        AddChild(_afterSlash);
         _aura = new Aura3D { Name = "Aura" };
         AddChild(_aura);
         _meditationAura = new Aura3D { Name = "MeditationAura", Size = new Vector3(1.75f, 2.1f, 1.75f), CenterY = 0.8f };
@@ -323,6 +326,27 @@ public partial class FighterView3D : Node3D
         _bowUpperString.Mesh = _bowLowerString.Mesh = WeaponMeshes.BuildBowString(_weaponSkin);
         _staffShaft.Mesh = WeaponMeshes.BuildStaffShaft(_weaponSkin);
         _staffHead.Mesh = WeaponMeshes.BuildStaffHead(_weaponSkin);
+    }
+
+    /// <summary>体と武器を、デジタル転送のように乱す。1 で完全に消え、0 で元に戻る。<see cref="Render"/> の後に呼ぶ。</summary>
+    /// <param name="time">乱れを動かす時刻(秒)。</param>
+    public void SetGlitch(float amount, float time)
+    {
+        if (amount <= 0f && _glitch <= 0f)
+        {
+            return;
+        }
+
+        _glitch = amount;
+        _rig.SetGlitch(amount, time);
+        LowPolyShader.SetGlitch(_steel, amount, time, _rig.GlobalPosition);
+
+        // 体と一緒に消えない、足元の影と刃の光は先に引っ込める。
+        _shadow.Visible = amount < 0.5f;
+        if (amount > 0f)
+        {
+            _glowPart.MaterialOverlay = null;
+        }
     }
 
     /// <summary>位置リセット時など、補間せずに見た目を初期化する。</summary>
@@ -434,6 +458,18 @@ public partial class FighterView3D : Node3D
             + (Vector3.Up * ((LyingLift * _body.Lying) + _action.Lift + rollLift))
             + GetHitstopShake(current, current.IsReacting ? 0.07f : 0.015f);
         _pose.Transform = new Transform3D(rotation.ScaledLocal(new Vector3(scaleXZ, scaleY, scaleXZ)), origin);
+        if (current.ActiveMove == MoveId.SkillGrandCross)
+        {
+            var lineYaw = new Basis(Vector3.Up, current.Facing < 0 ? Mathf.Pi : 0f);
+            var slashLean = _afterSlash.Visible ? new Basis(Vector3.Right, _lean) : Basis.Identity;
+            _slash.Transform = new Transform3D(lineYaw * slashLean * _slash.Basis, Vector3.Up * SwingCenterY);
+            _afterSlash.Transform = new Transform3D(lineYaw * _afterSlash.Basis, Vector3.Up * SwingCenterY);
+        }
+        else
+        {
+            _slash.Transform = _pose.Transform * new Transform3D(_slash.Basis, Vector3.Up * SwingCenterY);
+            _afterSlash.Transform = _pose.Transform * new Transform3D(_afterSlash.Basis, Vector3.Up * SwingCenterY);
+        }
 
         UpdateRig(delta);
         _rig.UpdateExpression(current.ActiveMove != MoveId.None, current.IsReacting, delta);

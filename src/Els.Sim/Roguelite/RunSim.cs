@@ -1,39 +1,39 @@
 namespace Els.Sim;
 
 /// <summary>
-/// 4フロアのラン全体（敵の操作・戦闘・フロア進行・カード選択）を進める純粋関数。
+/// ラン全体（敵の操作・戦闘・ステージ進行・ルート分岐・カード選択）を進める純粋関数。
 /// 結果は <see cref="RunSnapshot"/> と引数だけで決まるので、写し取っておけばどのティックへも巻き戻せる。
 /// </summary>
 public static class RunSim
 {
-    /// <summary>フロア1から始める。</summary>
+    /// <summary>1-1 から始める。</summary>
     /// <param name="seed">カード抽選の種。</param>
     public static void Start(RunRules rules, uint seed, RunSnapshot state)
     {
         state.World = new WorldState();
-        state.Run = new RunState { Seed = seed, Floor = 1, RerollsLeft = rules.StartingRerolls };
+        state.Run = new RunState { Seed = seed, WorldId = rules.World.Id, Chapter = 1, Stage = 1, RerollsLeft = rules.StartingRerolls };
         var map = rules.GetActiveMap(state.Run);
         Array.Fill(state.Fighters, FighterState.CreateVanished(map, map.MaxS));
         state.Fighters[RunRules.Player] = FighterState.CreateGrounded(map, map.MinS, rules.GetSpecs(state.Run)[RunRules.Player]);
-        EnterFloor(rules, state, 1);
+        EnterStage(rules, state, 1, 1);
     }
 
-    /// <summary>1ティック進める。カードを選んでいる間は何も進まない。</summary>
-    /// <param name="input">プレイヤーの入力。ボスの登場演出中と決着後は無視する。</param>
+    /// <summary>1ティック進める。カードや行き先を選んでいる間と、特殊ノードの中では何も進まない。</summary>
+    /// <param name="input">プレイヤーの入力。戦闘中以外は無視する。</param>
     /// <param name="events">各ファイターに起きた出来事の出力先。長さは <see cref="RunRules.FighterCount"/>。</param>
     /// <param name="enemyAiEnabled">敵が自分で動くか。false なら立っているだけになる。</param>
     public static void Step(
         RunRules rules, RunSnapshot state, InputFrame input, Span<FighterEvents> events, bool enemyAiEnabled = true)
     {
         ref var run = ref state.Run;
-        if (run.IsAwaitingDraft)
+        if (run.IsPaused)
         {
             events.Clear();
             return;
         }
 
         run.PhaseTicks++;
-        if (!run.IsFinished)
+        if (run.Phase is RunPhase.Combat or RunPhase.BossIntro)
         {
             run.ElapsedTicks++;
         }
@@ -46,10 +46,19 @@ public static class RunSim
             inputs[RunRules.Player] = input;
             if (enemyAiEnabled)
             {
-                DecideEnemyInputs(specs, state, inputs);
+                DecideEnemyInputs(rules, specs, state, inputs);
             }
         }
 
+        var isGimmickFight = run is { Phase: RunPhase.Combat, Node: NodeKind.AreaBoss };
+        ref var boss = ref state.Fighters[RunRules.Boss];
+        if (isGimmickFight && !boss.IsDefeated && !boss.IsCoreExposed)
+        {
+            // コアが露出するまで、常にスーパーアーマーで耐える。
+            boss.SuperArmorTimer = 2;
+        }
+
+        var wasFrozen = state.World.IsSkillFreezing;
         var previousHp = state.Fighters[RunRules.Player].Hp;
         CombatWorld.Step(state.Fighters, inputs, specs, rules.GetActiveMap(run), events, ref state.World, state.Projectiles);
         if (run.IsFinished)
@@ -57,11 +66,26 @@ public static class RunSim
             return;
         }
 
+        if (run.SubPhase == RunSubPhase.WipeoutTransition)
+        {
+            if (run.PhaseTicks >= RunRules.WipeoutTicks)
+            {
+                LeaveClearedStage(rules, state);
+            }
+
+            return;
+        }
+
+        if (isGimmickFight && !wasFrozen)
+        {
+            StageHazardSim.Step(rules.GetActiveMap(run), specs, state, events, enemyAiEnabled);
+        }
+
         UpdateRecords(specs, state.Fighters, events, previousHp, ref run);
         AdvancePhase(rules, state);
     }
 
-    /// <summary>並んでいるカードを1枚取り、次のフロアを始める。</summary>
+    /// <summary>並んでいるカードを1枚取り、次のチャプター（8-4 の後はエリアボス）を始める。</summary>
     /// <param name="slot">カードの位置（0〜2）。</param>
     /// <returns>カードを選ぶ場面でないか、その位置にカードがなければ false で、何も変えない。</returns>
     public static bool ChooseDraft(RunRules rules, RunSnapshot state, int slot)
@@ -80,7 +104,84 @@ public static class RunSim
             state.Fighters[RunRules.Player].Heal(BuildModifiers.GuardCrystalHp, rules.GetSpecs(run)[RunRules.Player]);
         }
 
-        EnterFloor(rules, state, run.Floor + 1);
+        var isLast = run.Chapter >= RunRules.ChapterCount;
+        EnterStage(rules, state, isLast ? run.Chapter : run.Chapter + 1, isLast ? RunRules.StagesPerChapter : 1, isLast);
+        return true;
+    }
+
+    /// <summary>並んでいる行き先を1つ選び、X-2 へ進む。</summary>
+    /// <param name="slot">行き先の位置（0〜2）。</param>
+    /// <returns>行き先を選ぶ場面でないか、その位置に行き先がなければ false で、何も変えない。</returns>
+    public static bool ChooseRoute(RunRules rules, RunSnapshot state, int slot)
+    {
+        ref var run = ref state.Run;
+        if (!run.IsAwaitingRoute || run.GetRouteNode(slot) is not { } node)
+        {
+            return false;
+        }
+
+        EnterStage(rules, state, run.Chapter, run.Stage + 1, node: node);
+        return true;
+    }
+
+    /// <summary>休憩・イベント・ショップの効果を受け取り、X-3 へ進む。</summary>
+    /// <returns>特殊ノードの中でなければ false で、何も変えない。</returns>
+    public static bool CompleteSpecialNode(RunRules rules, RunSnapshot state)
+    {
+        ref var run = ref state.Run;
+        if (!run.IsInSpecialNode)
+        {
+            return false;
+        }
+
+        if (run.Node == NodeKind.Rest)
+        {
+            HealPlayer(rules, state, RunRules.RestHealPercent);
+        }
+        else if (run.Node == NodeKind.Event)
+        {
+            run.BonusShards += RunRules.EventShards;
+        }
+
+        if (run.Stage < RunRules.StagesPerChapter - 1)
+        {
+            SetPhase(ref run, RunPhase.Intermission, RunSubPhase.RouteSelect);
+            RollRoutes(ref run);
+        }
+        else
+        {
+            EnterStage(rules, state, run.Chapter, RunRules.StagesPerChapter);
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// デバッグ用。取得カードや戦績はそのままに、指定したステージへ移る。倒れていれば全回復し、X-2 は雑魚戦になる。
+    /// </summary>
+    /// <param name="isAreaBoss">エリアボスへ移るか。true なら他の2つは無視する。</param>
+    /// <returns>存在しないステージなら false で、何も変えない。</returns>
+    public static bool DebugJumpToStage(RunRules rules, RunSnapshot state, int chapter, int stage, bool isAreaBoss = false)
+    {
+        if (isAreaBoss)
+        {
+            (chapter, stage) = (RunRules.ChapterCount, RunRules.StagesPerChapter);
+        }
+        else if (chapter is < 1 or > RunRules.ChapterCount || stage is < 1 or > RunRules.StagesPerChapter)
+        {
+            return false;
+        }
+
+        ref var run = ref state.Run;
+        ref var player = ref state.Fighters[RunRules.Player];
+        if (player.IsDefeated)
+        {
+            player.Hp = rules.GetSpecs(run)[RunRules.Player].MaxHp;
+        }
+
+        run.Rank = default;
+        run.Draft0 = run.Draft1 = run.Draft2 = UpgradeId.None;
+        EnterStage(rules, state, chapter, stage, isAreaBoss);
         return true;
     }
 
@@ -107,24 +208,27 @@ public static class RunSim
         Cleared = run.Phase == RunPhase.StageClear,
         FloorReached = run.Floor,
         EnemiesDefeated = run.TotalEnemiesDefeated,
+        BonusShards = run.BonusShards,
         MaxCombo = run.MaxCombo,
         DamageTaken = run.DamageTaken,
         ElapsedTicks = run.ElapsedTicks,
         Rank = run.Rank,
     };
 
-    private static void DecideEnemyInputs(ReadOnlySpan<FighterSpec> specs, RunSnapshot state, Span<InputFrame> inputs)
+    private static void DecideEnemyInputs(RunRules rules, ReadOnlySpan<FighterSpec> specs, RunSnapshot state, Span<InputFrame> inputs)
     {
         ref readonly var player = ref state.Fighters[RunRules.Player];
-        var elite = state.Run.Floor == RunRules.EliteFloor;
+        var elite = state.Run.Chapter >= rules.World.EliteAiFromChapter;
         for (var i = 0; i < RunRules.MinionCount; i++)
         {
             var index = RunRules.FirstMinion + i;
             inputs[index] = EnemyAi.DecideInput(state.Fighters[index], player, state.World, ref state.MinionAi[i], elite);
         }
 
-        inputs[RunRules.Boss] = BossAi.DecideInput(
-            state.Fighters[RunRules.Boss], player, specs[RunRules.Boss], state.World, ref state.BossAi);
+        ref readonly var boss = ref state.Fighters[RunRules.Boss];
+        inputs[RunRules.Boss] = state.Run.Node == NodeKind.AreaBoss
+            ? BossAi.DecideAreaBossInput(boss, player, specs[RunRules.Boss], state.World, !state.Gimmick.IsRunning, ref state.BossAi)
+            : BossAi.DecideInput(boss, player, specs[RunRules.Boss], state.World, ref state.BossAi);
     }
 
     private static void UpdateRecords(
@@ -144,7 +248,7 @@ public static class RunSim
             run.TotalEnemiesDefeated += (events[i] & FighterEvents.Defeated) != 0 ? 1 : 0;
         }
 
-        run.IsBossEnraged = run.Floor == RunRules.BossFloor && BossAi.IsEnraged(fighters[RunRules.Boss], specs[RunRules.Boss]);
+        run.IsBossEnraged = run.Node.IsBoss() && BossAi.IsEnraged(fighters[RunRules.Boss], specs[RunRules.Boss]);
     }
 
     /// <summary>条件を満たしていれば次の段階へ移る。相打ちで同時に倒れたときは、敗北を優先する。</summary>
@@ -164,55 +268,137 @@ public static class RunSim
                 SetPhase(ref run, RunPhase.Combat);
             }
         }
-        else if (run.Floor == RunRules.BossFloor)
+        else if (AreAllEnemiesDefeated(state.Fighters))
         {
-            if (state.Fighters[RunRules.Boss].IsDefeated)
+            run.IsBossEnraged = false;
+            if (run.IsAreaBoss)
             {
                 run.Rank = RunRules.CalculateRank(run.ElapsedTicks, run.MaxCombo, run.DamageTaken);
                 SetPhase(ref run, RunPhase.StageClear);
             }
-        }
-        else if (run.EnemiesAlive == 0)
-        {
-            if (run.Floor == RunRules.EliteFloor)
+            else
             {
-                var spec = rules.GetSpecs(run)[RunRules.Player];
-                player.Heal(spec.MaxHp * RunRules.EliteClearHealPercent / 100, spec);
-            }
+                if (run.Node == NodeKind.EliteBoss)
+                {
+                    HealPlayer(rules, state, RunRules.EliteClearHealPercent);
+                }
 
-            SetPhase(ref run, RunPhase.Draft);
-            RollDraft(rules, ref run);
+                SetPhase(ref run, RunPhase.Intermission, RunSubPhase.WipeoutTransition);
+            }
+        }
+
+        if (run.Phase is not (RunPhase.Combat or RunPhase.BossIntro))
+        {
+            StageHazardSim.Reset(state);
         }
     }
 
-    private static void SetPhase(ref RunState run, RunPhase phase)
+    /// <summary>WIPEOUT 演出の後、突破したステージに応じて次へ進む。</summary>
+    private static void LeaveClearedStage(RunRules rules, RunSnapshot state)
+    {
+        ref var run = ref state.Run;
+        if (run.Stage == RunRules.StagesPerChapter)
+        {
+            SetPhase(ref run, RunPhase.Intermission, RunSubPhase.Draft);
+            RollDraft(rules, ref run);
+        }
+        else if (run.Stage < RunRules.StagesPerChapter - 1)
+        {
+            SetPhase(ref run, RunPhase.Intermission, RunSubPhase.RouteSelect);
+            RollRoutes(ref run);
+        }
+        else
+        {
+            EnterStage(rules, state, run.Chapter, RunRules.StagesPerChapter);
+        }
+    }
+
+    private static void HealPlayer(RunRules rules, RunSnapshot state, int percent)
+    {
+        var spec = rules.GetSpecs(state.Run)[RunRules.Player];
+        state.Fighters[RunRules.Player].Heal(spec.MaxHp * percent / 100, spec);
+    }
+
+    private static bool AreAllEnemiesDefeated(ReadOnlySpan<FighterState> fighters)
+    {
+        for (var i = RunRules.FirstMinion; i < fighters.Length; i++)
+        {
+            if (!fighters[i].IsDefeated)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static void SetPhase(ref RunState run, RunPhase phase, RunSubPhase subPhase = RunSubPhase.None)
     {
         run.Phase = phase;
+        run.SubPhase = subPhase;
         run.PhaseTicks = 0;
     }
 
-    /// <summary>種・フロア・引き直した回数から、その場の3枚を決める。</summary>
+    /// <summary>種・ステージ・引き直した回数から、その場の3枚を決める。</summary>
     private static void RollDraft(RunRules rules, ref RunState run)
     {
         var seed = UpgradeCatalog.Mix(run.Seed + UpgradeCatalog.Mix((uint)((run.Floor << 8) | run.RerollsUsed)));
         UpgradeCatalog.RollDraft(seed, rules.Weapon, run.Cards, out run.Draft0, out run.Draft1, out run.Draft2);
     }
 
-    /// <summary>プレイヤーをフロアの入口へ移し、そのフロアの敵を出す。</summary>
-    private static void EnterFloor(RunRules rules, RunSnapshot state, int floor)
+    /// <summary>種・チャプター・ステージから、重複のない2〜3件の行き先を決める（精鋭戦も含む）。</summary>
+    private static void RollRoutes(ref RunState run)
+    {
+        ReadOnlySpan<NodeKind> kinds = [NodeKind.Battle, NodeKind.EliteBoss, NodeKind.Rest, NodeKind.Event, NodeKind.Shop];
+        Span<NodeKind> pool = stackalloc NodeKind[kinds.Length];
+        kinds.CopyTo(pool);
+        var random = UpgradeCatalog.Mix(run.Seed ^ UpgradeCatalog.Mix(0x526F7574u + ((uint)run.Chapter * 16u) + (uint)run.Stage));
+        for (var i = 0; i < RunRules.MaxRoutes; i++)
+        {
+            var pick = i + (int)(random % (uint)(pool.Length - i));
+            (pool[i], pool[pick]) = (pool[pick], pool[i]);
+            random = UpgradeCatalog.Mix(random + 0x9E3779B9);
+        }
+
+        run.RouteCount = RunRules.MaxRoutes - (int)(random % 2);
+        run.Route0 = pool[0];
+        run.Route1 = pool[1];
+        run.Route2 = run.RouteCount > 2 ? pool[2] : default;
+    }
+
+    /// <summary>プレイヤーをステージの入口へ移し、そのステージの敵を出す。</summary>
+    /// <param name="node">null なら、ステージの番号で決まる種類。</param>
+    private static void EnterStage(
+        RunRules rules, RunSnapshot state, int chapter, int stage, bool isAreaBoss = false, NodeKind? node = null)
     {
         ref var run = ref state.Run;
-        run.Floor = floor;
-        SetPhase(ref run, floor == RunRules.BossFloor ? RunPhase.BossIntro : RunPhase.Combat);
+        (run.Chapter, run.Stage, run.IsAreaBoss) = (chapter, stage, isAreaBoss);
+        run.Node = node ?? (isAreaBoss ? NodeKind.AreaBoss
+            : stage == RunRules.EliteStage ? NodeKind.EliteBoss
+            : stage == RunRules.StagesPerChapter ? NodeKind.LargeBoss
+            : NodeKind.Battle);
+        (run.RouteCount, run.Route0, run.Route1, run.Route2) = (0, default, default, default);
+        run.IsBossEnraged = false;
+        if (run.Node.IsSpecial())
+        {
+            SetPhase(ref run, RunPhase.Intermission, RunSubPhase.SpecialNode);
+        }
+        else
+        {
+            SetPhase(ref run, run.Node.IsBoss() ? RunPhase.BossIntro : RunPhase.Combat);
+        }
+
         var map = rules.GetActiveMap(run);
         run.ActiveMinS = map.MinS;
         run.ActiveMaxS = map.MaxS;
 
         var specs = rules.GetSpecs(run);
+        var layout = rules.World.GetLayout(chapter, stage, isAreaBoss);
         Array.Clear(state.Projectiles);
+        StageHazardSim.Reset(state);
         state.World.EndSkillFreeze();
-        state.Fighters[RunRules.Player] = MoveToFloor(
-            state.Fighters[RunRules.Player], map, RunRules.GetPlayerStartS(floor), specs[RunRules.Player]);
+        state.Fighters[RunRules.Player] = MoveToStage(
+            state.Fighters[RunRules.Player], map, layout.PlayerS, specs[RunRules.Player]);
 
         for (var i = RunRules.FirstMinion; i < RunRules.FighterCount; i++)
         {
@@ -221,23 +407,22 @@ public static class RunSim
 
         Array.Clear(state.MinionAi);
         state.BossAi = BossAiState.Create();
-        var spawns = RunRules.GetMinionSpawns(floor);
-        for (var i = 0; i < spawns.Length; i++)
+        run.EnemiesAlive = rules.World.GetMinionCount(chapter, stage, run.Node);
+        for (var i = 0; i < run.EnemiesAlive; i++)
         {
-            SpawnEnemy(state, specs, map, RunRules.FirstMinion + i, spawns[i].S, spawns[i].Y);
+            SpawnEnemy(state, specs, map, RunRules.FirstMinion + i, layout.Minions[i].S, layout.Minions[i].Y);
             state.MinionAi[i] = EnemyAiState.Create(i);
         }
 
-        run.EnemiesAlive = spawns.Length;
-        if (floor == RunRules.BossFloor)
+        if (run.Node.IsBoss())
         {
-            SpawnEnemy(state, specs, map, RunRules.Boss, RunRules.BossSpawnS, map.GroundY);
-            run.EnemiesAlive = 1;
+            SpawnEnemy(state, specs, map, RunRules.Boss, rules.World.GetBossSpawnS(chapter, stage, isAreaBoss, run.Node), map.GroundY);
+            run.EnemiesAlive++;
         }
     }
 
     /// <summary>HP・MP・再使用待ち・強化の残りだけを引き継ぎ、動きや被弾の途中の状態は捨てて入口に立たせる。</summary>
-    private static FighterState MoveToFloor(in FighterState player, LineMap map, float s, FighterSpec spec) =>
+    private static FighterState MoveToStage(in FighterState player, LineMap map, float s, FighterSpec spec) =>
         FighterState.CreateGrounded(map, s, spec) with
         {
             Tick = player.Tick,

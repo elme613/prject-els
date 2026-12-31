@@ -3,16 +3,34 @@ namespace Els.Sim;
 /// <summary>ランの進行段階。</summary>
 public enum RunPhase : byte
 {
-    /// <summary>今のフロアの敵と戦っている（ボス戦を含む）。</summary>
+    /// <summary>今のステージの敵と戦っている（ボス戦を含む）。</summary>
     Combat,
 
-    /// <summary>フロアを突破し、強化カードを選ぶのを待っている。戦闘は止まる。</summary>
-    Draft,
+    /// <summary>戦闘と戦闘の間。内訳は <see cref="RunState.SubPhase"/>。</summary>
+    Intermission,
 
     /// <summary>ボスの登場演出。互いに行動できない。</summary>
     BossIntro,
     StageClear,
     GameOver,
+}
+
+/// <summary><see cref="RunPhase.Intermission"/> の内訳。</summary>
+public enum RunSubPhase : byte
+{
+    None,
+
+    /// <summary>ステージを突破した直後の演出。操作は効かず、<see cref="RunRules.WipeoutTicks"/> で自動的に次へ進む。</summary>
+    WipeoutTransition,
+
+    /// <summary>X-2 の行き先を選ぶのを待っている。</summary>
+    RouteSelect,
+
+    /// <summary>休憩・イベント・ショップの中。<see cref="RunSim.CompleteSpecialNode"/> を待っている。</summary>
+    SpecialNode,
+
+    /// <summary>強化カードを選ぶのを待っている。</summary>
+    Draft,
 }
 
 /// <summary>ランの進行状態。値型なので、<see cref="FighterState"/> の列などと一緒にコピーすれば巻き戻せる。</summary>
@@ -23,16 +41,37 @@ public record struct RunState
 
     public RunPhase Phase;
 
-    /// <summary>今のフロア（1〜<see cref="RunRules.FloorCount"/>）。カードを選んでいる間は、突破したフロア。</summary>
-    public int Floor;
+    /// <summary><see cref="RunPhase.Intermission"/> の間だけ <see cref="RunSubPhase.None"/> 以外になる。</summary>
+    public RunSubPhase SubPhase;
 
-    /// <summary>今の段階に入ってからの経過ティック。カードを選んでいる間は進まない。</summary>
+    public WorldId WorldId;
+
+    /// <summary>今のチャプター（1〜<see cref="RunRules.ChapterCount"/>）とステージ（1〜<see cref="RunRules.StagesPerChapter"/>）。次へ進むまでは、突破したステージ。</summary>
+    public int Chapter;
+    public int Stage;
+
+    /// <summary>8-4 の後のエリアボスにいるか。このとき <see cref="Chapter"/> と <see cref="Stage"/> は 8-4 のまま。</summary>
+    public bool IsAreaBoss;
+
+    /// <summary>今のステージの種類。</summary>
+    public NodeKind Node;
+
+    /// <summary>並んでいる行き先の数と中身。<see cref="RunSubPhase.RouteSelect"/> の間だけ有効。</summary>
+    public int RouteCount;
+    public NodeKind Route0;
+    public NodeKind Route1;
+    public NodeKind Route2;
+
+    /// <summary>イベントで得た、報酬に足すシャード。</summary>
+    public int BonusShards;
+
+    /// <summary>今の段階に入ってからの経過ティック。選択を待っている間は進まない。</summary>
     public int PhaseTicks;
 
-    /// <summary>戦闘の合計ティック。カードを選んでいる間と決着後は進まない。</summary>
+    /// <summary>戦闘の合計ティック。戦闘の間と決着後は進まない。</summary>
     public int ElapsedTicks;
 
-    /// <summary>今のフロアで移動できる範囲の左右の端。</summary>
+    /// <summary>今のステージで移動できる範囲の左右の端。</summary>
     public float ActiveMinS;
     public float ActiveMaxS;
 
@@ -56,13 +95,28 @@ public record struct RunState
     public int RerollsLeft;
     public int RerollsUsed;
 
-    /// <summary>並んでいる3枚。<see cref="RunPhase.Draft"/> の間だけ有効で、それ以外は <see cref="UpgradeId.None"/>。</summary>
+    /// <summary>並んでいる3枚。<see cref="RunSubPhase.Draft"/> の間だけ有効で、それ以外は <see cref="UpgradeId.None"/>。</summary>
     public UpgradeId Draft0;
     public UpgradeId Draft1;
     public UpgradeId Draft2;
 
     /// <summary>強化カードの選択を待っているか。</summary>
-    public readonly bool IsAwaitingDraft => Phase == RunPhase.Draft;
+    public readonly bool IsAwaitingDraft => SubPhase == RunSubPhase.Draft;
+
+    /// <summary>行き先の選択を待っているか。</summary>
+    public readonly bool IsAwaitingRoute => SubPhase == RunSubPhase.RouteSelect;
+
+    /// <summary>休憩・イベント・ショップの完了を待っているか。</summary>
+    public readonly bool IsInSpecialNode => SubPhase == RunSubPhase.SpecialNode;
+
+    /// <summary>プレイヤーの選択を待って止まっているか。</summary>
+    public readonly bool IsPaused => IsAwaitingDraft || IsAwaitingRoute || IsInSpecialNode;
+
+    /// <summary>通し番号（1〜<see cref="RunRules.FloorCount"/>）。</summary>
+    public readonly int Floor => RunRules.ToFloor(Chapter, Stage, IsAreaBoss);
+
+    /// <summary>「1-1」〜「8-4」、または「AREA BOSS」。</summary>
+    public readonly string StageLabel => RunRules.GetStageLabel(Chapter, Stage, IsAreaBoss);
 
     /// <summary>クリアか敗北で決着したか。</summary>
     public readonly bool IsFinished => Phase is RunPhase.StageClear or RunPhase.GameOver;
@@ -75,6 +129,14 @@ public record struct RunState
         2 => Draft2,
         _ => UpgradeId.None,
     };
+
+    /// <summary>並んでいる行き先（0〜2）。その位置になければ null。</summary>
+    public readonly NodeKind? GetRouteNode(int slot) => slot < 0 || slot >= RouteCount ? null : slot switch
+    {
+        0 => Route0,
+        1 => Route1,
+        _ => Route2,
+    };
 }
 
 /// <summary>ある時点のランの全状態。<see cref="CopyFrom"/> で保存も復元もできる。</summary>
@@ -86,6 +148,10 @@ public sealed class RunSnapshot
 
     public EnemyAiState[] MinionAi { get; } = new EnemyAiState[RunRules.MinionCount];
 
+    /// <summary>エリアボスのステージギミック。</summary>
+    public StageHazard[] Hazards { get; } = new StageHazard[StageHazardSim.MaxHazards];
+
+    public StageGimmickState Gimmick;
     public BossAiState BossAi;
     public WorldState World = new();
     public RunState Run;
@@ -96,6 +162,8 @@ public sealed class RunSnapshot
         source.Fighters.CopyTo(Fighters, 0);
         source.Projectiles.CopyTo(Projectiles, 0);
         source.MinionAi.CopyTo(MinionAi, 0);
+        source.Hazards.CopyTo(Hazards, 0);
+        Gimmick = source.Gimmick;
         BossAi = source.BossAi;
         World = source.World;
         Run = source.Run;
@@ -120,6 +188,12 @@ public sealed class RunSnapshot
             hasher.Add(ai);
         }
 
+        foreach (ref readonly var hazard in Hazards.AsSpan())
+        {
+            hasher.Add(hazard);
+        }
+
+        hasher.Add(Gimmick);
         hasher.Add(BossAi);
         hasher.Add(World);
         hasher.Add(Run);

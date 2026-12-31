@@ -93,7 +93,7 @@ public partial class CharacterCustomizerHud : VBoxContainer
     private void AddWeaponButtons()
     {
         var row = AddRow();
-        AddTitle(row, "武器");
+        AddTitle(row, "職業");
         foreach (var weapon in Enum.GetValues<WeaponKind>())
         {
             var button = OptionsHud.AddButton(row, ViewParts.GetWeaponName(weapon), () => WeaponSelected?.Invoke(weapon));

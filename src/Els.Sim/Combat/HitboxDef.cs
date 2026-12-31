@@ -16,6 +16,9 @@ public readonly record struct HitboxDef
     public int Damage { get; init; }
     public float MpGain { get; init; }
     public float KnockdownValue { get; init; }
+
+    /// <summary>ダウン値が溜まっていても吹っ飛ばさず、その場でのけぞらせるか。</summary>
+    public bool NeverKnockdown { get; init; }
     public int HitstunTicks { get; init; }
 
     /// <summary>当てた側のヒットストップ。<see cref="TargetHitstopTicks"/> が 0 なら、当てられた側にも同じ長さがかかる。</summary>

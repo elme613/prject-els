@@ -25,8 +25,8 @@ public partial class HubScreen : CanvasLayer
     private const float WeaponViewDegrees = 138f;
     private const float FrontViewDegrees = -16f;
 
-    private static readonly string[] TabNames = ["出撃", "武器", "着せ替え", "成長"];
-    private static readonly (string Name, string Note)[] Floors = [("1", "遺跡の入口"), ("2", "遺跡の中層"), ("3", "精鋭エリア"), ("4", "BOSS")];
+    private static readonly string[] TabNames = ["出撃", "職業", "着せ替え", "成長"];
+    private static readonly (string Name, string Note)[] Floors = [("X-1", "雑魚戦"), ("X-2", "ルート分岐"), ("X-3", "精鋭ボス"), ("X-4", "大型ボス"), ("突破", "🃏 カード選択")];
 
     private static readonly (MetaUpgradeKind Kind, string Name, Func<int, string> Effect)[] Upgrades =
     [
@@ -173,23 +173,34 @@ public partial class HubScreen : CanvasLayer
     // --- 出撃 ---
     private void BuildSortiePage(VBoxContainer page)
     {
-        MenuUi.AddLabel(page, "森の古代遺跡", 28, MenuUi.Gold);
-        MenuUi.AddParagraph(page, "全4フロアのローグライト。フロアを突破するたびに強化カードを3枚から1枚選び、最奥のゴーレムナイトを倒そう。倒れても、経験値と遺跡シャードは持ち帰れる。", 15, new Color("dfe7f2"));
-        var route = MenuUi.AddRow(page, 6);
+        AddWorldList(page);
+        MenuUi.AddParagraph(page, "1-1 から 8-4 まで進み、最奥のエリアボスに挑むローグライト。各チャプターの大型ボスを倒すと、強化カードを3枚から1枚選べる。倒れても、経験値と遺跡シャードは持ち帰れる。", 15, new Color("dfe7f2"));
+        var steps = new VBoxContainer();
+        steps.AddThemeConstantOverride("separation", 6);
+        page.AddChild(steps);
+        var route = MenuUi.AddRow(steps, 4);
         for (var i = 0; i < Floors.Length; i++)
         {
             if (i > 0)
             {
-                MenuUi.AddLabel(route, "›", 24, MenuUi.Hint);
+                MenuUi.AddLabel(route, "›", 20, MenuUi.Hint);
             }
 
-            var isBoss = i == Floors.Length - 1;
-            var color = isBoss ? new Color("ff7a6a") : i == RunRules.EliteFloor - 1 ? new Color("ffb35a") : new Color("7fc6a0");
-            var chip = MenuUi.AddLabel(route, $"FLOOR {Floors[i].Name}\n{Floors[i].Note}", 14, color.Lightened(0.4f));
-            chip.HorizontalAlignment = HorizontalAlignment.Center;
-            chip.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
-            chip.AddThemeStyleboxOverride("normal", MenuUi.CreateStyle(color.Darkened(0.7f) with { A = 0.8f }, color with { A = 0.7f }, 1, 8, 7f));
+            var color = (i + 1) switch
+            {
+                RunRules.EliteStage => new Color("ffb35a"),
+                RunRules.StagesPerChapter => new Color("ff7a6a"),
+                > RunRules.StagesPerChapter => new Color("c79bff"),
+                _ => new Color("7fc6a0"),
+            };
+            AddStepChip(route, $"{Floors[i].Name}\n{Floors[i].Note}", color);
         }
+
+        // 8チャプターくり返した後だけ、エリアボスへ続く。
+        var last = MenuUi.AddRow(steps, 4);
+        AddStepChip(last, $"1〜{RunRules.ChapterCount} 章をくり返す", new Color("7f9cc6"));
+        MenuUi.AddLabel(last, "›", 20, MenuUi.Hint);
+        AddStepChip(last, $"{RunRules.ChapterCount}-{RunRules.StagesPerChapter} 突破後 : エリアボス", new Color("ff5a7a"));
 
         _sortieInfo = MenuUi.AddCard(page, 8);
         page.AddChild(new Control { SizeFlagsVertical = Control.SizeFlags.ExpandFill });
@@ -197,6 +208,36 @@ public partial class HubScreen : CanvasLayer
         var others = MenuUi.AddRow(page, 12);
         MenuUi.AddButton(others, "練習場", 17, new Vector2(0f, 46f), new Color("4f9a78"), () => TrainingRequested?.Invoke()).SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
         MenuUi.AddButton(others, "マルチプレイ（協力 / 対戦）", 17, new Vector2(0f, 46f), new Color("7a6bc9"), () => OnlineRequested?.Invoke()).SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+    }
+
+    /// <summary>出撃先のワールドの一覧。2つ目以降はまだ選べない。</summary>
+    private static void AddWorldList(VBoxContainer page)
+    {
+        var list = new VBoxContainer { Name = "Worlds" };
+        list.AddThemeConstantOverride("separation", 6);
+        page.AddChild(list);
+        var world = WorldCatalog.Get(WorldId.AncientRuins);
+        var first = MenuUi.AddToggle(
+            list, $"WORLD 1 : {world.DisplayName}（1-1〜{RunRules.ChapterCount}-{RunRules.StagesPerChapter}＋エリアボス）", 19, new Vector2(0f, 50f), () => { });
+        first.SetPressedNoSignal(true);
+
+        // 選べるワールドは1つだけなので、押しても選択は外れない。
+        first.Toggled += _ => first.SetPressedNoSignal(true);
+        var locked = MenuUi.AddRow(list, 8);
+        for (var number = 2; number <= 3; number++)
+        {
+            var button = MenuUi.AddButton(locked, $"🔒 WORLD {number} : ？？？　Coming Soon", 14, new Vector2(0f, 36f), new Color("5f6b80"), () => { });
+            button.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+            button.Disabled = true;
+        }
+    }
+
+    private static void AddStepChip(Control parent, string text, Color color)
+    {
+        var chip = MenuUi.AddLabel(parent, text, 13, color.Lightened(0.4f));
+        chip.HorizontalAlignment = HorizontalAlignment.Center;
+        chip.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        chip.AddThemeStyleboxOverride("normal", MenuUi.CreateStyle(color.Darkened(0.7f) with { A = 0.8f }, color with { A = 0.7f }, 1, 8, 5f));
     }
 
     private void RefreshSortie()
@@ -214,7 +255,7 @@ public partial class HubScreen : CanvasLayer
             ("クリア / 出撃", $"{meta.ClearCount} / {meta.TotalRuns} 回"),
             ("最速クリア", meta.BestClearTicks > 0 ? DungeonHud.FormatTime(meta.BestClearTicks) : "—"),
             ("最大コンボ", meta.BestCombo > 0 ? $"{meta.BestCombo} HIT" : "—"),
-            ("最高到達", meta.BestFloor > 0 ? $"FLOOR {meta.BestFloor}" : "—"),
+            ("最高到達", meta.BestFloor > 0 ? meta.BestFloor >= RunRules.FloorCount ? "AREA BOSS" : $"STAGE {RunRules.GetFloorLabel(meta.BestFloor)}" : "—"),
         ])
         {
             var label = MenuUi.AddLabel(grid, name, 15, MenuUi.Hint);
@@ -223,7 +264,7 @@ public partial class HubScreen : CanvasLayer
         }
 
         _sortieInfo.AddChild(new HSeparator());
-        MenuUi.AddLabel(_sortieInfo, $"装備中の武器 : {ViewParts.GetWeaponName(Save.Weapon)}", 17, MenuUi.Sky);
+        MenuUi.AddLabel(_sortieInfo, $"職業 : {ViewParts.GetWeaponName(Save.Weapon)}", 17, MenuUi.Sky);
     }
 
     // --- 武器 ---
@@ -257,9 +298,9 @@ public partial class HubScreen : CanvasLayer
         MenuUi.Clear(_skillList);
         MenuUi.AddParagraph(_skillList, Save.Weapon switch
         {
-            WeaponKind.Bow => "離れて戦う遠距離武器。空中でも素早く撃て、貫通する矢で敵をまとめて射抜く。",
-            WeaponKind.Staff => "MPを溜めて大火力を放つ魔法武器。瞬間移動で間合いを自在に操る。",
-            _ => "広い範囲を薙ぎ払う近接武器。重い一撃とスーパーアーマーで正面から押し切る。",
+            WeaponKind.Bow => "弓で離れて戦う遠距離職。空中でも素早く撃て、貫通する矢で敵をまとめて射抜く。",
+            WeaponKind.Staff => "杖でMPを溜めて大火力を放つ魔法職。瞬間移動で間合いを自在に操る。",
+            _ => "大剣で広い範囲を薙ぎ払う近接職。重い一撃とスーパーアーマーで正面から押し切る。",
         }, 15, new Color("dfe7f2"));
         var skills = _loadouts.TableFor(Save.Weapon);
         for (var i = 0; i < SkillTable.SlotCount; i++)
@@ -398,7 +439,7 @@ public partial class HubScreen : CanvasLayer
                 cost is null || meta.Shards < cost;
         }
 
-        MenuUi.AddParagraph(_growth, "遺跡シャードは、ランで倒した敵・到達したフロア・コンボに応じて手に入ります。", 13, MenuUi.Hint);
+        MenuUi.AddParagraph(_growth, "遺跡シャードは、ランで倒した敵・到達したステージ・コンボに応じて手に入ります。", 13, MenuUi.Hint);
     }
 
     private void BuyUpgrade(MetaUpgradeKind kind)

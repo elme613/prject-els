@@ -62,6 +62,7 @@ public partial class BattleRunner : Node3D
     /// <summary>ボスの大技の、画面の揺れの強さ（ヒットストップのティック数に換算）。</summary>
     private const int BossQuakeShake = 20;
     private const int BossLandingShake = 26;
+    private const int BossSlamShake = 24;
 
     /// <summary>試合中に、これより離れた場所の衝撃では画面を揺らさない距離(m)。</summary>
     private const float MatchShakeRange = 14f;
@@ -109,6 +110,9 @@ public partial class BattleRunner : Node3D
 
     /// <summary>敵の表示。並びは <see cref="_current"/> からプレイヤーを除いたもの。</summary>
     private readonly EnemyView3D[] _enemies = new EnemyView3D[EnemyCount];
+
+    /// <summary>ボスの表示。並びは精鋭・大型・エリアボスで、今のステージのものだけを <see cref="_enemies"/> の最後に入れる。</summary>
+    private EnemyView3D[] _bosses = [];
     private AreaBarrier3D[] _barriers = [];
     private HitSparks3D _sparks = null!;
     private EffectParticles3D _particles = null!;
@@ -122,6 +126,9 @@ public partial class BattleRunner : Node3D
     private Color _fogColor;
     private Shockwaves3D _shockwaves = null!;
     private GroundBurst3D _groundBursts = null!;
+    private SkillTypography3D _skillTypography = null!;
+    private RouteFork3D _routeFork = null!;
+    private SpecialNodeStage3D _specialStage = null!;
     private Projectiles3D _projectileView = null!;
 
     [Export] public Stage3D Stage { get; set; } = null!;
@@ -183,8 +190,14 @@ public partial class BattleRunner : Node3D
             _enemies[i] = new EnemyView3D(EnemyMeshes.CreateMinion(i)) { Name = $"Minion{i + 1}", StatusHeight = 1.6f + (i % 2 * 0.42f) };
         }
 
-        _enemies[^1] = new EnemyView3D(BossMeshes.Create()) { Name = "Boss" };
-        var floor3 = new RunRules(Stage.Map, _spec).GetActiveMap(new RunState { Floor = RunRules.EliteFloor });
+        _bosses =
+        [
+            new EnemyView3D(BossMeshes.Create()) { Name = "EliteBoss" },
+            new EnemyView3D(BossMeshes.CreateLargeBoss()) { Name = "LargeBoss" },
+            new EnemyView3D(BossMeshes.CreateAreaBoss()) { Name = "AreaBoss" },
+        ];
+        _enemies[^1] = _bosses[0];
+        var floor3 = new RunRules(Stage.Map, _spec).GetActiveMap(new RunState { Chapter = 3, Stage = 1 });
         _barriers =
         [
             new AreaBarrier3D { Name = "Area1Exit", S = DungeonRules.Area1MaxS },
@@ -194,7 +207,7 @@ public partial class BattleRunner : Node3D
             new AreaBarrier3D { Name = "Floor3Exit", S = floor3.MaxS },
             new AreaBarrier3D { Name = "BossEntrance", S = DungeonRules.BossAreaMinS, Outward = -1 },
         ];
-        foreach (var node in (ReadOnlySpan<Node3D>)[.. _enemies, .. _barriers])
+        foreach (var node in (ReadOnlySpan<Node3D>)[.. _enemies[..^1], .. _bosses, .. _barriers])
         {
             Stage.AddChild(node);
         }
@@ -218,8 +231,15 @@ public partial class BattleRunner : Node3D
         Stage.AddChild(_shockwaves);
         _groundBursts = new GroundBurst3D { Name = "GroundBursts" };
         Stage.AddChild(_groundBursts);
+        _skillTypography = new SkillTypography3D { Name = "SkillTypography" };
+        Stage.AddChild(_skillTypography);
+        _routeFork = new RouteFork3D { Name = "RouteFork" };
+        Stage.AddChild(_routeFork);
+        _specialStage = new SpecialNodeStage3D { Name = "SpecialStage" };
+        Stage.AddChild(_specialStage);
         _projectileView = new Projectiles3D { Name = "Projectiles" };
         Stage.AddChild(_projectileView);
+        AddStageHazards();
         BattleHud.Setup(_spec);
         _fighters.Add(Fighter);
         Fighter.SetWeapon(_spec.Weapon);
@@ -543,19 +563,33 @@ public partial class BattleRunner : Node3D
             HandleShortcuts();
         }
 
-        var alpha = (float)Engine.GetPhysicsInterpolationFraction();
+        var rawAlpha = (float)Engine.GetPhysicsInterpolationFraction();
         var dt = (float)delta;
+        var slowFactor = _wipeoutSlowFactor;
+        var alpha = slowFactor > 1
+            ? Mathf.Clamp((_wipeoutSlowSubTick + rawAlpha) / slowFactor, 0f, 1f)
+            : rawAlpha;
+        var animDt = slowFactor > 1 ? dt / slowFactor : dt;
+        UpdateFocus();
+        ref readonly var preFocusPrev = ref _previous[_focusPlayer];
+        ref readonly var preFocusCurr = ref _current[_focusPlayer];
+        var focusS = Mathf.Lerp(preFocusPrev.S, preFocusCurr.S, alpha);
+        var focusY = Mathf.Lerp(preFocusPrev.Y, preFocusCurr.Y, alpha);
+        _routeFork.Render(Stage, focusS, focusY, dt);
+        Stage.UpdateMidSplitFocus(focusS, focusY, dt);
+        _specialStage.Render(dt);
         for (var i = 0; i < _playerCount; i++)
         {
             // 暗転中は、時間の止まった仲間の姿勢の補間も止める。
-            _fighters[i].Render(_previous[i], _current[i], alpha, Stage, _specs[i], _session is not null && _world.IsTimeStopped(i) ? 0f : dt);
+            _fighters[i].Render(_previous[i], _current[i], alpha, Stage, _specs[i], _session is not null && _world.IsTimeStopped(i) ? 0f : animDt);
         }
 
         if (_hasEnemies)
         {
-            RenderEnemies(alpha, dt);
+            RenderEnemies(alpha, animDt);
         }
 
+        UpdateGlitch(alpha, dt);
         _projectileView.Render(_previousProjectiles, _projectiles, alpha, Stage);
         UpdateFocus();
         ref readonly var previous = ref _previous[_focusPlayer];
@@ -576,9 +610,14 @@ public partial class BattleRunner : Node3D
             dt);
         ref readonly var local = ref _current[_localPlayer];
         Hud.Render(local, _specs[_localPlayer], FindNearestEnemy(), _world);
+        var focusWorldPos = Stage.GlobalTransform * (Stage.SampleFrame(focusS).Position + (Vector3.Up * (focusY + CameraRig.FocusHeight)));
+        _skillTypography.Render(CameraRig.Camera, focusWorldPos, dt);
         BattleHud.Render(local, _specs[_localPlayer], skillFocus, EnemyAiEnabled, dt);
-        // 暗転は技が終わって行動できるようになるまで保つ（カメラの寄りとは別）。
-        var dimFocus = _world.IsSkillFreezing || focusMove is { SkillFreezeTicks: > 0 } ? 1f : 0f;
+        // 暗転は技が終わって行動できるようになるまで保つ。WIPEOUT中はカードを選択するまで背景暗転を維持する。
+        var skillDim = _run is { Run.Phase: RunPhase.Intermission } ? 0f
+            : _world.IsSkillFreezing || focusMove is { SkillFreezeTicks: > 0 } ? 1f : 0f;
+        var wipeoutDim = _wipeoutDimActive ? 0.70f : 0f;
+        var dimFocus = Mathf.Max(skillDim, wipeoutDim);
         UpdateFreezeLighting(dimFocus, dt);
         if (_session is not null)
         {
@@ -596,9 +635,15 @@ public partial class BattleRunner : Node3D
         var target = Mathf.Lerp(1f, darkest, skillFocus);
 
         // 暗くなるのは一瞬。明けるのは、行動できるようになってから60fかけて戻す。
-        _freezeDim = target < _freezeDim
+        var nextDim = target < _freezeDim
             ? Mathf.Lerp(_freezeDim, target, ViewParts.Damp(40f, dt))
             : Mathf.Min(target, _freezeDim + (dt * (1f - darkest)));
+        ApplyFreezeLighting(nextDim);
+    }
+
+    private void ApplyFreezeLighting(float dim)
+    {
+        _freezeDim = dim;
         RenderingServer.GlobalShaderParameterSet("freeze_dim", _freezeDim);
         _sun.LightEnergy = _sunEnergy * _freezeDim;
         _environment.BackgroundEnergyMultiplier = _freezeDim;
@@ -625,6 +670,7 @@ public partial class BattleRunner : Node3D
             }
         }
 
+        _hazards.Render(Stage, _current[_focusPlayer].S, dt);
         if (!_training)
         {
             BattleHud.Dungeon.Render(_dungeon, _current[Boss], _specs[Boss], dt);
@@ -702,12 +748,13 @@ public partial class BattleRunner : Node3D
     private void SetBoxesVisible(bool visible)
     {
         _projectileView.BoxesVisible = visible;
+        _hazards.BoxesVisible = visible;
         foreach (var fighter in _fighters)
         {
             fighter.BoxesVisible = visible;
         }
 
-        foreach (var enemy in _enemies)
+        foreach (var enemy in (ReadOnlySpan<EnemyView3D>)[.. _enemies[..^1], .. _bosses])
         {
             enemy.BoxesVisible = visible;
         }
@@ -871,6 +918,11 @@ public partial class BattleRunner : Node3D
             Shake(boss.S, BossQuakeShake);
         }
 
+        if (boss.ActiveMove == MoveId.LargeBossSlam)
+        {
+            PlayBossSlam(boss, _specs[Boss].Moves[MoveId.LargeBossSlam]);
+        }
+
         if (boss is { ActiveMove: MoveId.BossCharge, HitstopTimer: 0 })
         {
             var move = _specs[Boss].Moves[MoveId.BossCharge];
@@ -879,6 +931,25 @@ public partial class BattleRunner : Node3D
                 _shockwaves.SpawnChargeTrail(Stage, boss);
                 Shake(boss.S, 5);
             }
+        }
+    }
+
+    /// <summary>巨岩砕きの、手前の叩きつけと奥へ走る2段目の衝撃波を、それぞれの判定に合わせて出す。</summary>
+    private void PlayBossSlam(in FighterState boss, MoveDef slam)
+    {
+        for (var i = 0; i < 2; i++)
+        {
+            if ((i == 0 ? slam.Hitbox : slam.SecondHitbox) is not { } hitbox || !MoveCue.Reached(_previous[Boss], boss, hitbox.StartTick))
+            {
+                continue;
+            }
+
+            var s = boss.S + (boss.Facing * hitbox.OffsetS);
+            var color = SwingPose.Get(slam.Id, i).Color;
+            _shockwaves.Spawn(Stage, boss, slam, i);
+            _groundBursts.Spawn(Stage, s, Stage.Map.GetFloorBelow(s, boss.Y), color.Darkened(0.45f), hitbox.Width * 0.3f);
+            _particles.SpawnBurst(Stage, s, boss.Y + 0.3f, color.Darkened(0.3f), count: 20, speed: 6.5f, size: 0.08f, life: 0.6f, rise: 0.6f);
+            Shake(s, BossSlamShake);
         }
     }
 
@@ -932,7 +1003,7 @@ public partial class BattleRunner : Node3D
 
         if ((_events[index] & FighterEvents.SkillActivated) != 0 && _specs[index].Skills.Find(move.Id) is { } skill)
         {
-            BattleHud.ShowCutIn(skill);
+            _skillTypography.Show(skill, SwingPose.Get(skill.MoveId).Color);
             if (move.AllyMpGainBuffTicks > 0)
             {
                 _shockwaves.SpawnBuffRing(Stage, player.S, player.Y, MpGainBuffColor, move.AllyMpGainBuffRadius);
@@ -941,7 +1012,7 @@ public partial class BattleRunner : Node3D
 
         if (_world.IsSkillFreezing)
         {
-            BattleHud.HoldCutIn();
+            _skillTypography.Hold();
         }
 
         if (move.SecondHitbox is not null && MoveCue.Reached(_previous[index], player, move.Hitbox.StartTick))
@@ -1103,6 +1174,15 @@ public partial class BattleRunner : Node3D
         _particles.Clear();
         _shockwaves.Clear();
         _groundBursts.Clear();
+        _hazards.Clear();
+        _wipeoutSlowFactor = 1;
+        _wipeoutSlowSubTick = 0;
+        _wipeoutDimActive = false;
+        _skillTypography.Clear();
+        _routeFork.Clear();
+        _specialStage.Clear();
+        // 道中分岐（上ルート）はフロアの地形として残す。ここではルート選択用の分岐だけ片付ける。
+        Stage.ClearRouteBranches(clearMidSplit: false);
         BattleHud.Clear();
         UpdateBgm();
         for (var i = 0; i < _current.Length; i++)
@@ -1124,7 +1204,7 @@ public partial class BattleRunner : Node3D
     /// <summary>デバッグ用に、残っている敵を全快させ、プレイヤーと同じ床の目の前に並べ直す。</summary>
     private void PlaceEnemiesInFront()
     {
-        if (_dungeon.IsFinished || _run is { Run.IsAwaitingDraft: true })
+        if (_dungeon.IsFinished || _run is { Run.Phase: RunPhase.Intermission })
         {
             return;
         }

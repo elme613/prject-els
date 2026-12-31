@@ -12,6 +12,12 @@ public static class BossAi
     /// <summary>突進が届く水平距離。</summary>
     public const float ChargeRange = 6.5f;
 
+    /// <summary><see cref="MoveId.LargeBossSlam"/> が届く水平距離。</summary>
+    public const float SlamRange = 7f;
+
+    /// <summary>エリアボスの薙ぎ払いが届く水平距離。</summary>
+    public const float AreaBossRange = 4.8f;
+
     /// <summary>これより遠いときは走って近づく。</summary>
     private const float DashRange = 8f;
 
@@ -68,7 +74,7 @@ public static class BossAi
         var sameHeight = !target.Grounded || MathF.Abs(target.Y - self.Y) <= EnemyAi.AttackHeight;
         if (ai.AttackCooldown == 0 && self.Grounded && sameHeight && !target.IsInvincible)
         {
-            var attack = ChooseAttack(distance, enraged, ref ai);
+            var attack = ChooseAttack(distance, enraged, spec.Skills[1] is not null, ref ai);
             if (attack != InputButtons.None)
             {
                 ai.AttackCount++;
@@ -94,9 +100,38 @@ public static class BossAi
         return facingTarget ? InputFrame.Empty : new InputFrame(toward);
     }
 
-    /// <returns>出す攻撃のボタン。まだ近づくなら <see cref="InputButtons.None"/>。</returns>
-    private static InputButtons ChooseAttack(float distance, bool enraged, ref BossAiState ai)
+    /// <summary>エリアボスの操作。その場から動かず、ギミックの合間に近くの相手を薙ぎ払う。</summary>
+    /// <param name="canAttack">ギミックの最中でなく、自分から殴ってよいか。</param>
+    public static InputFrame DecideAreaBossInput(
+        in FighterState self, in FighterState target, FighterSpec spec, in WorldState world, bool canAttack, ref BossAiState ai)
     {
+        if (world.IsSkillFreezing || self.IsReacting || self.IsDefeated || self.HitstopTimer > 0
+            || self.Locomotion == FighterLocomotionState.Attack)
+        {
+            return InputFrame.Empty;
+        }
+
+        ai.AttackCooldown = Math.Max(ai.AttackCooldown - 1, 0);
+        var dx = target.S - self.S;
+        if (!canAttack || self.IsCoreExposed || ai.AttackCooldown > 0 || target.IsInvincible || MathF.Abs(dx) > AreaBossRange)
+        {
+            return InputFrame.Empty;
+        }
+
+        ai.AttackCount++;
+        ai.AttackCooldown = IsEnraged(self, spec) ? EnragedCooldownTicks : CooldownTicks;
+        return new InputFrame((dx >= 0f ? InputButtons.Right : InputButtons.Left) | InputButtons.AttackZ);
+    }
+
+    /// <returns>出す攻撃のボタン。まだ近づくなら <see cref="InputButtons.None"/>。</returns>
+    private static InputButtons ChooseAttack(float distance, bool enraged, bool canSlam, ref BossAiState ai)
+    {
+        // 大型ボスは4回に1回、長い溜めの叩きつけを混ぜる。
+        if (canSlam && ai.AttackCount % 4 == 3 && distance <= SlamRange)
+        {
+            return InputButtons.Skill2;
+        }
+
         if (distance > CloseRange)
         {
             // 怒る前は2回に1回だけ突進し、残りは歩いて間合いを詰める。

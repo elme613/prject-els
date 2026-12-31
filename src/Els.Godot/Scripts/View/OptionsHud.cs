@@ -51,6 +51,8 @@ public partial class OptionsHud : CanvasLayer
     private CheckButton _training = null!;
     private CheckButton _unlockAll = null!;
     private Control _trainingSection = null!;
+    private Control _jumpSection = null!;
+    private HFlowContainer _jumpButtons = null!;
     private HBoxContainer _footer = null!;
     private Label _keyHeading = null!;
     private Label _hint = null!;
@@ -153,6 +155,16 @@ public partial class OptionsHud : CanvasLayer
         SetOpen(false);
         pressed();
     }).CustomMinimumSize = new Vector2(180f, 36f);
+
+    /// <summary>「ラン・ステージジャンプ」に、ウインドウを閉じてから行う操作を足す。</summary>
+    public void AddRunJump(string text, Action pressed) => AddButton(_jumpButtons, text, () =>
+    {
+        SetOpen(false);
+        pressed();
+    }).CustomMinimumSize = new Vector2(120f, 34f);
+
+    /// <summary>ステージジャンプの表示を切り替える。ラン中だけ出す。</summary>
+    public void ShowRunJumps(bool visible) => _jumpSection.Visible = visible;
 
     /// <summary>戦闘のない画面で、トレーニングモードの切り替えを隠す。</summary>
     public void HideTraining() => _trainingSection.Visible = false;
@@ -345,6 +357,17 @@ public partial class OptionsHud : CanvasLayer
         AddLabel(training, "トレーニングモード", 17).Modulate = HeadingColor;
         _training = AddSwitch(training, "トレーニングモード ON / OFF", "ON : 敵が動かず倒しても復活する練習場（R キーで出撃）", on => TrainingChanged?.Invoke(on));
         training.AddChild(new HSeparator());
+        var jumps = new VBoxContainer { Visible = false };
+        jumps.AddThemeConstantOverride("separation", 8);
+        parent.AddChild(jumps);
+        _jumpSection = jumps;
+        AddLabel(jumps, "ラン・ステージジャンプ（デバッグ）", 17).Modulate = HeadingColor;
+        _jumpButtons = new HFlowContainer();
+        _jumpButtons.AddThemeConstantOverride("h_separation", 8);
+        _jumpButtons.AddThemeConstantOverride("v_separation", 8);
+        jumps.AddChild(_jumpButtons);
+        AddLabel(jumps, "取得カードと戦績はそのままに、選んだステージの最初へ移る。", 13).Modulate = HintColor;
+        jumps.AddChild(new HSeparator());
         AddLabel(parent, "敵AI", 17).Modulate = HeadingColor;
         _enemyAi = AddSwitch(parent, "敵AI ON / OFF", "ON : 実戦　　OFF : 動かない練習カカシ（B キーでも切替）", on => EnemyAiChanged?.Invoke(on));
         parent.AddChild(new HSeparator());

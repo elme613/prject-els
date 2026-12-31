@@ -427,13 +427,25 @@ public static partial class FighterSim
 
         if (state.Grounded)
         {
+            float? ignoredGroundedY = state.DropThroughTimer > 0 ? state.DropThroughY : null;
+            if (map.TryFollowGround(previousS, state.S, state.Y, ignoredGroundedY, out var nextGroundY))
+            {
+                state.Y = nextGroundY;
+                return;
+            }
+
             if (!map.IsSupported(state.S, state.Y))
             {
                 // 体の押し出しですでに足場の外へ出ているときは、戻しても宙に浮くだけなのでそのまま落とす。
                 var move = state.ActiveMove != MoveId.None ? spec.Moves[state.ActiveMove] : null;
-                var stopsAtEdge = state.Locomotion is FighterLocomotionState.Down or FighterLocomotionState.Wakeup
-                    || move is { IsSkill: true }
-                    || (move is { RecoilVelS: > 0f } && state.VelS * state.Facing < 0f);
+                // ダッシュコマンドの慣性を維持している間は、段差で止まらずに落ちる。
+                var inertiaMaintained = move is { SkillFreezeTicks: > 0 }
+                    && state.SkillInertiaVelS != 0f
+                    && state.MoveTick < move.SkillFreezeTicks + 1;
+                var stopsAtEdge = !inertiaMaintained
+                    && (state.Locomotion is FighterLocomotionState.Down or FighterLocomotionState.Wakeup
+                        || move is { IsSkill: true }
+                        || (move is { RecoilVelS: > 0f } && state.VelS * state.Facing < 0f));
                 if (stopsAtEdge && map.IsSupported(previousS, state.Y))
                 {
                     // 倒れたままの滑り、MPを払ったスキル、撃った反動では足場から落ちず、端で止まる。通常攻撃の踏み込みでは、技を打ち切って落ちる。
@@ -446,6 +458,14 @@ public static partial class FighterSim
                 if (state.Locomotion == FighterLocomotionState.Hitstun)
                 {
                     SetLocomotion(ref state, FighterLocomotionState.Launch);
+                    events |= FighterEvents.LeftGround;
+                    return;
+                }
+
+                if (inertiaMaintained)
+                {
+                    // 慣性を維持したまま落ちる。スキル自体は打ち切らない。
+                    state.VelY = 0f;
                     events |= FighterEvents.LeftGround;
                     return;
                 }

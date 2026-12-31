@@ -36,6 +36,9 @@ public record struct FighterState
     /// <summary>本気モード中の与ダメージ倍率。</summary>
     public const float SeriousDamageScale = 1.25f;
 
+    /// <summary>コアが露出している間の、被ダメージの倍率。</summary>
+    public const float CoreExposedDamageScale = 1.5f;
+
     public int Tick;
 
     /// <summary>陣営（<see cref="PlayerTeam"/> / <see cref="EnemyTeam"/>）。同じ陣営の攻撃は当たらない。</summary>
@@ -69,6 +72,12 @@ public record struct FighterState
     /// 空中で逆方向を入力すると解除される（<see cref="VelS"/> は一時的に逆向きに残る）。
     /// </summary>
     public bool DashMomentum;
+
+    /// <summary>暗転スキル中に維持する、ダッシュコマンドの慣性速度。それ以外で出した場合は0（上書き）。</summary>
+    public float SkillInertiaVelS;
+
+    /// <summary>踏み込みの方向。技の途中で振り向いても踏み込み自体は元の方向へ進む。</summary>
+    public int AttackStepDir;
 
     /// <summary>反転三角飛びを出せるか。ダッシュジャンプで得て、発動・上昇の減速（<see cref="FighterSpec.ReverseJumpMinVelY"/> 未満）・空中ダッシュ・急降下・着地で失う（1滞空1回）。</summary>
     public bool CanReverseJump;
@@ -235,6 +244,12 @@ public record struct FighterState
 
     /// <summary>テレポート直後の与ダメージ強化（<see cref="BuildModifiers.TeleportDamageMultiplier"/>）の残りティック。</summary>
     public int TeleportBuffTimer;
+
+    /// <summary>コアが露出している残りティック。0 より大きい間は、被ダメージが <see cref="CoreExposedDamageScale"/> 倍になる。</summary>
+    public int CoreExposedTimer;
+
+    /// <summary>コアが露出しているか（エリアボスのギミックを避けた後の攻め時）。</summary>
+    public readonly bool IsCoreExposed => CoreExposedTimer > 0;
 
     /// <summary>杖の集中モード中か。MPの自然回復が速くなる。</summary>
     public readonly bool IsMeditating => MeditationTicks >= MeditationStartTicks;

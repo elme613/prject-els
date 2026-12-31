@@ -213,6 +213,9 @@ public partial class ChibiRig3D : Node3D
 
     internal void SetOutline(float amount, Color? color = null) => LowPolyShader.SetOutline(_material, amount, color: color);
 
+    /// <param name="amount">デジタル転送の乱れの強さ（0〜1）。1 で完全に消える。</param>
+    internal void SetGlitch(float amount, float time) => LowPolyShader.SetGlitch(_material, amount, time, GlobalPosition);
+
     private float NextBlink() => Mathf.Lerp(2.5f, 4.5f, _random.NextSingle());
 
     private void ShowExpression(FaceExpression expression)

@@ -267,13 +267,13 @@ public partial class BattleAudio : Node
         }
 
         // ボスの技は、溜めに入った瞬間に警告音を鳴らす。
-        if (move.Id is MoveId.BossCleaver or MoveId.BossCharge or MoveId.BossQuake && (events & FighterEvents.AttackStarted) != 0)
+        if (move.Id is MoveId.BossCleaver or MoveId.BossCharge or MoveId.BossQuake or MoveId.LargeBossSlam && (events & FighterEvents.AttackStarted) != 0)
         {
             Play(SoundId.BossTelegraph);
         }
 
         // 大技は、力を溜める音も重ねる。叩きつけは振りの音の代わりに炸裂音を鳴らす。
-        if (move.Id is MoveId.BossCharge or MoveId.BossQuake && (events & FighterEvents.AttackStarted) != 0)
+        if (move.Id is MoveId.BossCharge or MoveId.BossQuake or MoveId.LargeBossSlam && (events & FighterEvents.AttackStarted) != 0)
         {
             Play(SoundId.SkillCharge);
         }
@@ -283,6 +283,23 @@ public partial class BattleAudio : Node
             if (MoveCue.Reached(previous, current, move.Hitbox.StartTick))
             {
                 Play(SoundId.SkillBurst);
+            }
+
+            return;
+        }
+
+        // 1段目は叩きつけの重い音も重ね、2段目は地面が裂ける音で追いかけさせる。
+        if (move is { Id: MoveId.LargeBossSlam, SecondHitbox: { } aftershock })
+        {
+            if (MoveCue.Reached(previous, current, move.Hitbox.StartTick))
+            {
+                Play(SoundId.SkillBurst);
+                Play(SoundId.HitHeavy);
+            }
+            else if (MoveCue.Reached(previous, current, aftershock.StartTick))
+            {
+                Play(SoundId.Explosion);
+                Play(SoundId.HitHeavy);
             }
 
             return;
@@ -312,6 +329,16 @@ public partial class BattleAudio : Node
 
     /// <summary>フロア一掃の WIPEOUT 表示の音。</summary>
     public void PlayWipeout() => Play(SoundId.SkillBurst);
+
+    /// <summary>ステージギミックの予告が出た音。</summary>
+    public void PlayHazardWarning() => Play(SoundId.BossTelegraph);
+
+    /// <summary>ステージギミックが炸裂した音。</summary>
+    public void PlayHazardImpact()
+    {
+        Play(SoundId.Explosion);
+        Play(SoundId.HitHeavy);
+    }
 
     /// <summary>ボスが降り立つ地響きを鳴らす。</summary>
     public void PlayBossLanding() => Play(SoundId.HitHeavy);

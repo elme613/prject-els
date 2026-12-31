@@ -69,6 +69,25 @@ public sealed partial class MoveTable
         return new MoveTable(moves);
     }
 
+    /// <summary>ボス共通の3技の威力と判定の大きさだけを変えた表を作る。</summary>
+    /// <param name="immovable">踏み込みと跳躍もなくすか。</param>
+    internal MoveTable WithBossScale(float damage, float size, bool immovable = false) =>
+        new(_moves.OfType<MoveDef>().Select(move => move.Id is not (MoveId.BossCleaver or MoveId.BossCharge or MoveId.BossQuake)
+            ? move
+            : move with
+            {
+                StepSpeed = immovable ? 0f : move.StepSpeed,
+                GroundLeapVelY = immovable ? 0f : move.GroundLeapVelY,
+                Hitbox = move.Hitbox with
+                {
+                    Damage = (int)MathF.Round(move.Hitbox.Damage * damage),
+                    OffsetS = move.Hitbox.OffsetS * size,
+                    OffsetY = move.Hitbox.OffsetY * size,
+                    Width = move.Hitbox.Width * size,
+                    Height = move.Hitbox.Height * size,
+                },
+            }));
+
     private static MoveTable CreateDefault() => new(
     [
         // --- 地上Z連携 ---
@@ -251,20 +270,58 @@ public sealed partial class MoveTable
         {
             Id = MoveId.DashZ,
             Name = "→→Z 突進斬り",
-            TotalTicks = 25,
-            ComboCancelStartTick = 13,
-            DashCancelStartTick = 14,
-            StepSpeed = 8.5f,
+            TotalTicks = 28,
+            ComboCancelStartTick = 16,
+            DashCancelStartTick = 17,
+            StepSpeed = 9f,
             StepStartTick = 1,
-            StepEndTick = 8,
-            NextZ = MoveId.Z2,
+            StepEndTick = 11,
+            NextZ = MoveId.DashZ2,
             NextX = MoveId.ZZX,
             Hitbox = new HitboxDef
             {
-                StartTick = 6, EndTick = 10,
+                StartTick = 6, EndTick = 12,
                 OffsetS = 0.9f, OffsetY = 0.7f, Width = 1.7f, Height = 1.2f,
                 Damage = 12, MpGain = 5f, KnockdownValue = 12f,
                 HitstunTicks = 26, HitstopTicks = 5, KnockbackS = 2.5f,
+            },
+        },
+        new MoveDef
+        {
+            Id = MoveId.DashZ2,
+            Name = "→→ZZ 突進斬り2",
+            TotalTicks = 28,
+            ComboCancelStartTick = 16,
+            DashCancelStartTick = 17,
+            StepSpeed = 9f,
+            StepStartTick = 1,
+            StepEndTick = 11,
+            NextZ = MoveId.DashZ3,
+            NextX = MoveId.ZZX,
+            Hitbox = new HitboxDef
+            {
+                StartTick = 6, EndTick = 12,
+                OffsetS = 0.9f, OffsetY = 0.7f, Width = 1.7f, Height = 1.2f,
+                Damage = 14, MpGain = 5f, KnockdownValue = 14f,
+                HitstunTicks = 28, HitstopTicks = 5, KnockbackS = 2.5f,
+            },
+        },
+        new MoveDef
+        {
+            Id = MoveId.DashZ3,
+            Name = "→→ZZZ 突進斬り3",
+            TotalTicks = 36,
+            DashCancelStartTick = 28,
+            StepSpeed = 12f,
+            StepStartTick = 1,
+            StepEndTick = 21,
+            PassThrough = true,
+            Hitbox = new HitboxDef
+            {
+                StartTick = 8, EndTick = 24,
+                OffsetS = 0.4f, OffsetY = 0.7f, Width = 2.6f, Height = 1.3f,
+                Damage = 22, MpGain = 7f, KnockdownValue = 0f, NeverKnockdown = true,
+                HitstunTicks = 30, HitstopTicks = 8, KnockbackS = 0f, LaunchY = 0f,
             },
         },
         new MoveDef
@@ -435,7 +492,7 @@ public sealed partial class MoveTable
             AirOverrideVelY = 2f,
             DiveStartTick = 5,
             DiveVelS = 9.5f,
-            DiveVelY = -22f,
+            DiveVelY = -18f,
 
             // 着地を待つ間は最後のティックで止まるので、出した瞬間から着地まで途切れない。
             SuperArmorStartTick = 1,
@@ -771,6 +828,34 @@ public sealed partial class MoveTable
                 HitstunTicks = 40, HitstopTicks = 9, KnockbackS = 10.5f, LaunchY = 8f,
                 ForceKnockdown = true,
                 KnockbackAwayFromAttacker = true,
+            },
+        },
+
+        new MoveDef
+        {
+            Id = MoveId.LargeBossSlam,
+            Name = "大型ボス 巨岩砕き",
+            TotalTicks = 100,
+            IsSkill = true,
+            SuperArmorStartTick = 1,
+            SuperArmorEndTick = 70,
+
+            // 48f の溜めの間、前方の床に警告を出す。手前の衝撃波に続いて、奥へもう1段走る。
+            Hitbox = new HitboxDef
+            {
+                StartTick = 49, EndTick = 55,
+                OffsetS = 2.2f, OffsetY = 1f, Width = 4.4f, Height = 2f,
+                Damage = 60, MpGain = 8f, KnockdownValue = 60f,
+                HitstunTicks = 42, HitstopTicks = 10, KnockbackS = 9f, LaunchY = 8f,
+                ForceKnockdown = true,
+            },
+            SecondHitbox = new HitboxDef
+            {
+                StartTick = 62, EndTick = 68,
+                OffsetS = 6.2f, OffsetY = 1f, Width = 4f, Height = 2f,
+                Damage = 60, MpGain = 8f, KnockdownValue = 60f,
+                HitstunTicks = 42, HitstopTicks = 10, KnockbackS = 9f, LaunchY = 8f,
+                ForceKnockdown = true,
             },
         },
 

@@ -5,13 +5,16 @@ public readonly record struct RunResult
 {
     public WeaponKind Weapon { get; init; }
 
-    /// <summary>ボスを撃破してクリアしたか。</summary>
+    /// <summary>エリアボスを撃破してクリアしたか。</summary>
     public bool Cleared { get; init; }
 
-    /// <summary>到達したフロア（1〜<see cref="RunRules.FloorCount"/>）。</summary>
+    /// <summary>到達したステージの通し番号（1〜<see cref="RunRules.FloorCount"/>）。</summary>
     public int FloorReached { get; init; }
     public int EnemiesDefeated { get; init; }
     public int MaxCombo { get; init; }
+
+    /// <summary>ラン中のイベントで得たシャード。</summary>
+    public int BonusShards { get; init; }
     public int DamageTaken { get; init; }
     public int ElapsedTicks { get; init; }
 
@@ -49,14 +52,14 @@ public static class MetaRules
         : (kind == MetaUpgradeKind.Reroll ? 100 : 30) * (currentLevel + 1);
 
     /// <summary>
-    /// 終わったランの報酬をまとめて計算する。敗北でも、到達フロア・撃破数・最大コンボの分は受け取れる。
+    /// 終わったランの報酬をまとめて計算する。敗北でも、到達ステージ・撃破数・最大コンボの分は受け取れる。
     /// 状態を持たないので、<see cref="RunReward.After"/> を保存するのは1ランにつき1回だけにする。
     /// </summary>
     public static RunReward ResolveRunReward(in MetaProgress before, in RunResult result)
     {
         var combo = Math.Min(result.MaxCombo, RewardComboCap);
         var exp = (result.FloorReached * 20) + (result.EnemiesDefeated * 8) + (combo * 2);
-        var shards = (result.FloorReached * 6) + (result.EnemiesDefeated * 2) + (combo / 5);
+        var shards = (result.FloorReached * 6) + (result.EnemiesDefeated * 2) + (combo / 5) + result.BonusShards;
         if (result.Cleared)
         {
             var (rankExp, rankShards) = result.Rank switch

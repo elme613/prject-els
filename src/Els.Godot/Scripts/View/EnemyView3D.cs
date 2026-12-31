@@ -83,6 +83,10 @@ public partial class EnemyView3D : Node3D
     private float _squash;
     private float _appear = 1f;
     private float _rage;
+
+    /// <summary>コアが露出している見た目の強さ（0〜1）。</summary>
+    private float _coreExposed;
+    private Label3D? _chance;
     private float _transparency;
     private float _shownKd;
     private float _shownHp;
@@ -121,10 +125,33 @@ public partial class EnemyView3D : Node3D
         _meshes = [.. _rig.FindChildren("*", nameof(MeshInstance3D), recursive: true, owned: false).Cast<MeshInstance3D>()];
         _slash = new SlashArc3D { Name = "SlashArc", Position = _body.SwingCenter };
         _pose.AddChild(_slash);
+
+        // 体と一緒に奥へずらす物は、ここへまとめる。ルートの +X がカメラ側。
+        var back = new Node3D { Name = "LaneOffset", Position = Vector3.Left * _body.LaneOffset };
+        AddChild(back);
         _aura = new Aura3D { Name = "Aura", Size = _body.AuraSize, CenterY = _body.AuraSize.Y * 0.4f };
-        AddChild(_aura);
+        back.AddChild(_aura);
         _shadow = new DropShadow3D { Name = "DropShadow", Size = _body.ShadowSize };
-        AddChild(_shadow);
+        back.AddChild(_shadow);
+        if (_body.CorePosition is { } core)
+        {
+            _chance = new Label3D
+            {
+                Name = "Chance",
+                Text = "CHANCE!!",
+                FontSize = 96,
+                OutlineSize = 30,
+                PixelSize = 0.0062f,
+                Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
+                NoDepthTest = true,
+                RenderPriority = 3,
+                OutlineRenderPriority = 2,
+                Visible = false,
+                Position = Vector3.Up * (core.Y + 1f),
+            };
+            back.AddChild(_chance);
+        }
+
         _boxes = new CombatBoxView3D { Name = "CombatBoxes", Visible = false };
         AddChild(_boxes);
         if (_body.Telegraphs)
@@ -159,6 +186,7 @@ public partial class EnemyView3D : Node3D
         _flash = 0f;
         _squash = 0f;
         _rage = 0f;
+        _coreExposed = 0f;
         _shownKd = state.Kd;
         _shownHp = state.Hp;
         _appear = 1f;
@@ -206,6 +234,7 @@ public partial class EnemyView3D : Node3D
         Transform = stage.SampleTransform(s, y + entranceY, 1);
         _appear = Mathf.Min(_appear + (delta / AppearSeconds), 1f);
         _rage = Mathf.Lerp(_rage, enraged ? 1f : 0f, ViewParts.Damp(4f, delta));
+        _coreExposed = Mathf.MoveToward(_coreExposed, current.IsCoreExposed && !current.IsDefeated ? 1f : 0f, delta * 6f);
 
         UpdateSwing(previous, current, alpha, spec, delta);
         UpdateBody(current, spec, delta, airborne: entranceY > 0.05f);
@@ -250,7 +279,7 @@ public partial class EnemyView3D : Node3D
         _lean = Mathf.Lerp(_lean, swing.GetLean(progress), follow);
 
         // 叩きつけは両腕ごと頭上へ掲げ、振り下ろしと一緒に下ろす。
-        var raise = current.ActiveMove != MoveId.BossQuake ? 0f : progress < 0f ? 1f - (progress * progress) : 1f - progress;
+        var raise = current.ActiveMove is not (MoveId.BossQuake or MoveId.LargeBossSlam) ? 0f : progress < 0f ? 1f - (progress * progress) : 1f - progress;
         _raise = Mathf.Lerp(_raise, raise, follow);
         swing.DrawArc(_slash, move.Hitbox, time, progress, move.Hitbox.IsActiveAt(current.MoveTick));
     }
@@ -284,7 +313,7 @@ public partial class EnemyView3D : Node3D
             : attacking ? 0.12f
             : state.Locomotion is FighterLocomotionState.Landing ? 0.22f
             : state.Locomotion is FighterLocomotionState.Wakeup ? 0.3f
-            : 0f;
+            : 0.34f * _coreExposed;
         _crouch = Mathf.Lerp(_crouch, crouch * _body.HipY, blend);
         if (!attacking)
         {
@@ -295,7 +324,7 @@ public partial class EnemyView3D : Node3D
                 FighterLocomotionState.Hitstun => 0.42f,
                 FighterLocomotionState.Launch => 0.25f,
                 FighterLocomotionState.Wakeup => -0.35f,
-                _ => -0.03f,
+                _ => -0.03f - (0.3f * _coreExposed),
             };
             _lean = Mathf.Lerp(_lean, lean, blend);
         }
@@ -308,6 +337,9 @@ public partial class EnemyView3D : Node3D
     {
         MoveId.BossCharge => Mathf.Lerp(0.2f, 0.42f, Mathf.Min(windup * 2f, 1f)),
         MoveId.BossQuake => Mathf.Lerp(0.1f, 0.4f, Mathf.Min(windup * 1.6f, 1f)),
+
+        // 両腕を高く掲げて伸び上がり、振り下ろす直前に沈み込む。
+        MoveId.LargeBossSlam => Mathf.Lerp(0f, 0.3f, Mathf.SmoothStep(0.55f, 1f, windup)),
         _ => Mathf.Lerp(0.12f, 0.26f, windup),
     };
 
@@ -358,7 +390,7 @@ public partial class EnemyView3D : Node3D
         var origin = state.Locomotion == FighterLocomotionState.Launch
             ? pivot - (rotation * pivot)
             : Vector3.Up * (Mathf.Abs(Mathf.Sin(_tilt)) * _body.LyingHeight);
-        origin += ViewParts.GetHitstopShake(state, 0.07f);
+        origin += ViewParts.GetHitstopShake(state, 0.07f) + (Vector3.Left * _body.LaneOffset);
         origin += Vector3.Forward * (Mathf.Sin(_moveTime * 2.4f) * StrainShake * GetStrain());
 
         // 現れるときは少し行き過ぎてから戻り、弾むように見せる。
@@ -384,12 +416,29 @@ public partial class EnemyView3D : Node3D
         else
         {
             var strain = GetStrain() * (0.4f + (0.15f * Mathf.Sin(_moveTime * 1.2f)));
-            _rig.SetGlow(SuperArmorColor, Mathf.Max(_rage * 0.16f, strain), HitColor, _flash);
+            _rig.SetGlow(SuperArmorColor, Mathf.Max(_rage * 0.16f * (1f - _coreExposed), strain), HitColor, _flash);
         }
 
         _rig.SetOutline(superArmor ? 1f : 0f);
         _rig.SetRage(superArmor ? 1f : _rage);
-        _aura.Render(SuperArmorColor, superArmor ? 0.38f : _rage * 0.38f, delta);
+        _rig.SetCoreExposed(_coreExposed, seconds);
+        var chanceColor = EnemyRig3D.CoreCyan.Lerp(EnemyRig3D.CoreGold, 0.5f + (0.5f * Mathf.Sin(seconds * 15f)));
+        if (_coreExposed > 0f)
+        {
+            // 攻撃を待つ赤いオーラの代わりに、好機を示す光で包む。
+            _aura.Render(chanceColor, 0.3f * _coreExposed, delta);
+        }
+        else
+        {
+            _aura.Render(SuperArmorColor, superArmor ? 0.38f : _rage * 0.38f, delta);
+        }
+
+        if (_chance is not null)
+        {
+            _chance.Visible = _coreExposed > 0f;
+            _chance.Modulate = chanceColor.Lerp(Colors.White, 0.35f) with { A = _coreExposed };
+            _chance.Scale = Vector3.One * (1f + (0.08f * Mathf.Sin(seconds * 15f)));
+        }
 
         var fade = state.IsDefeated && state.Locomotion == FighterLocomotionState.Down
             ? 1f - Mathf.Clamp(state.DownTimer / VanishFadeTicks, 0f, 1f)

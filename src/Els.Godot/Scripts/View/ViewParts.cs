@@ -54,9 +54,9 @@ internal static class ViewParts
 
     public static string GetWeaponName(WeaponKind weapon) => weapon switch
     {
-        WeaponKind.Bow => "弓",
-        WeaponKind.Staff => "杖",
-        _ => "大剣",
+        WeaponKind.Bow => "アーチャー",
+        WeaponKind.Staff => "メイジ",
+        _ => "ナイト",
     };
 
     /// <summary>強化カードの希少度の色。Common は銀、Rare は青、Epic は金がかった紫。</summary>

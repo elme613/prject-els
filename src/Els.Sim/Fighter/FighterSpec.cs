@@ -34,6 +34,33 @@ public sealed record FighterSpec
         KdMax = 140f,
     };
 
+    /// <summary>X-4 の大型ボス。<see cref="BossDefault"/> の技の強化版に加え、スキル2で <see cref="MoveId.LargeBossSlam"/> を出す。</summary>
+    public static readonly FighterSpec LargeBossDefault = BossDefault with
+    {
+        Moves = MoveTable.Default.WithBossScale(1.35f, 1.3f),
+        Skills = SkillTable.LargeBoss,
+        MaxHp = 1350,
+        HurtboxWidth = 1.55f,
+        HurtboxHeight = 2.65f,
+        PushboxWidth = 1.35f,
+        KdMax = 180f,
+    };
+
+    /// <summary>超大型のエリアボス。その場から動かず、<see cref="StageHazardSim"/> のギミックを主に戦う。</summary>
+    public static readonly FighterSpec AreaBossDefault = BossDefault with
+    {
+        IsImmovable = true,
+        Moves = MoveTable.Default.WithBossScale(1.5f, 1.8f, immovable: true),
+        Skills = SkillTable.Empty,
+        MaxHp = 2200,
+        WalkSpeed = 0f,
+        DashSpeed = 0f,
+        HurtboxWidth = 2.6f,
+        HurtboxHeight = 4f,
+        PushboxWidth = 2f,
+        KdMax = 240f,
+    };
+
     private readonly SkillTable? _skills;
 
     /// <summary>既定の性能に、武器種だけを変えたもの。</summary>
@@ -50,6 +77,9 @@ public sealed record FighterSpec
 
     /// <summary>ボスか。攻撃ボタンが <see cref="MoveId.BossCleaver"/> / <see cref="MoveId.BossCharge"/> になる。</summary>
     public bool IsBoss { get; init; }
+
+    /// <summary>その場から動かない巨体か。のけぞりはするが、撃破されるまで押されも浮きもダウンもしない。</summary>
+    public bool IsImmovable { get; init; }
 
     /// <summary>敵か。攻撃ボタンが <see cref="MoveId.EnemySlash"/> / <see cref="MoveId.EnemyHeavySa"/> になる。</summary>
     public bool IsEnemy { get; init; }
@@ -150,7 +180,7 @@ public sealed record FighterSpec
     public float KdMax { get; init; } = 100f;
 
     /// <summary>のけぞりから復帰した後、ダウン値が 0 に戻るまでのティック数。</summary>
-    public int KdResetDelayFrames { get; init; } = 45;
+    public int KdResetDelayFrames { get; init; } = 1;
 
     public int DownFrames { get; init; } = 24;
     public int WakeupFrames { get; init; } = 14;

@@ -5,7 +5,7 @@ using Godot;
 
 namespace Els.Game.Flow;
 
-/// <summary>フロアを突破したときに開く、3択の強化カードの画面。選んだ結果は <see cref="CardChosen"/> で伝えるだけで、ランの状態は変えない。</summary>
+/// <summary>チャプターを突破したときに開く、3択の強化カードの画面。選んだ結果は <see cref="CardChosen"/> で伝えるだけで、ランの状態は変えない。</summary>
 public partial class UpgradeDraftOverlay : CanvasLayer
 {
     /// <summary>戦闘のHUDより手前、オプションやロビーより奥に出す。</summary>
@@ -18,6 +18,7 @@ public partial class UpgradeDraftOverlay : CanvasLayer
     private readonly Button[] _cards = new Button[UpgradeCatalog.DraftSize];
     private ColorRect _shade = null!;
     private Label _title = null!;
+    private Label _guide = null!;
     private HBoxContainer _cardRow = null!;
     private Button _reroll = null!;
     private RunState _run;
@@ -42,8 +43,8 @@ public partial class UpgradeDraftOverlay : CanvasLayer
         rows.AddThemeConstantOverride("separation", 16);
         _title = MenuUi.AddLabel(rows, "", 34, MenuUi.Gold, 10);
         _title.HorizontalAlignment = HorizontalAlignment.Center;
-        var guide = MenuUi.AddLabel(rows, "強化カードを1枚選んで次のフロアへ", 17, Colors.White, 6);
-        guide.HorizontalAlignment = HorizontalAlignment.Center;
+        _guide = MenuUi.AddLabel(rows, "", 17, Colors.White, 6);
+        _guide.HorizontalAlignment = HorizontalAlignment.Center;
         _cardRow = MenuUi.AddRow(rows, 22);
         _cardRow.Alignment = BoxContainer.AlignmentMode.Center;
         _cardRow.CustomMinimumSize = new Vector2(0f, CardSize.Y + 12f);
@@ -66,7 +67,8 @@ public partial class UpgradeDraftOverlay : CanvasLayer
         _chosen = null;
         _age = 0f;
         Visible = true;
-        _title.Text = $"FLOOR {run.Floor}  突破！";
+        _title.Text = $"STAGE {run.StageLabel}  突破！";
+        _guide.Text = run.Chapter >= RunRules.ChapterCount ? "強化カードを1枚選んで最奥のエリアボスへ" : "強化カードを1枚選んで次のチャプターへ";
         _reroll.Text = $"引き直す（残 {run.RerollsLeft} 回）";
         _reroll.Disabled = run.RerollsLeft <= 0;
         MenuUi.Clear(_cardRow);

@@ -24,6 +24,7 @@ internal readonly record struct SwingPose(float From, float To, float RollDegree
     private static readonly Color BossSwing = new("ffb04a");
     private static readonly Color BossRush = new("ff5a34");
     private static readonly Color BossSlam = new("ff9a2e");
+    private static readonly Color BossTitan = new("ff7a1e");
 
     // --- 弓と杖 ---
     private static readonly Color Kick = new("7dffb2");
@@ -90,6 +91,8 @@ internal readonly record struct SwingPose(float From, float To, float RollDegree
         MoveId.X3 => Big(new(195f, 20f, 18f, -36f, HeavyFinish), 1.35f, 0.14f) with { WindupLean = 0.6f, SwingLead = 3.5f, Snap = 3.2f },
         MoveId.XXZ => Big(new(-155f, 162f, -14f, 26f, Launcher), 1.3f, 0.14f) with { WindupPull = Shoulder, Snap = 2.4f },
         MoveId.DashZ => new(150f, -20f, 55f, -26f, Light),
+        MoveId.DashZ2 => new(-150f, 160f, 55f, -26f, Light),
+        MoveId.DashZ3 => Big(new(170f, -30f, 60f, -30f, Heavy), 1.2f, 0.2f),
         MoveId.DashX => Big(new(-160f, 160f, 14f, 20f, Launcher), 1.25f, 0.2f) with { WindupPull = Shoulder, Snap = 2.4f },
 
         // 空中技は振り切ったまま着地まで判定が続く。体の傾き(LeanDegrees)と合わせて、刃が前方の判定の中に収まる角度で止める。
@@ -124,8 +127,8 @@ internal readonly record struct SwingPose(float From, float To, float RollDegree
         },
 
         // 横薙ぎ → 大上段で溜める → 縦の叩き割り、で十字を描く。
-        MoveId.SkillGrandCross when hitIndex == 0 => Big(new(200f, -30f, 64f, -20f, Cross), 1.7f, 0.08f) with { HeldArc = 0.9f, SlashFadeTicks = 8f, Halo = 0.14f },
-        MoveId.SkillGrandCross => Big(new(138f, 28f, -6f, -38f, Cross), 2.2f, 0.03f) with { WindupLean = 0.6f, HeldArc = 1f, SlashFadeTicks = 12f, Halo = 0.28f },
+        MoveId.SkillGrandCross when hitIndex == 0 => Big(new(200f, -30f, 90f, -4f, Cross), 1.7f, 0.08f) with { HeldArc = 0.9f, SlashFadeTicks = 8f, Halo = 0.14f },
+        MoveId.SkillGrandCross => Big(new(138f, 28f, 0f, -38f, Cross), 2.2f, 0.03f) with { WindupLean = 0.6f, HeldArc = 1f, SlashFadeTicks = 12f, Halo = 0.28f },
         MoveId.SkillMegaSlash => Big(new(190f, -10f, 0f, -20f, new Color("ffd940")), 2f, 0.05f) with { WindupLean = 0.5f, HeldArc = 1f, SlashFadeTicks = 10f, Halo = 0.22f },
         MoveId.SkillTripleGeyser => Big(new(150f, 20f, 0f, -50f, new Color("ff8a2a")), 1.5f, 0.1f) with { HeldArc = 0.8f, Halo = 0.15f },
         MoveId.SkillCounter => Big(new(-160f, 160f, 14f, 20f, new Color("cfe8ff")), 1.25f, 0.2f) with { WindupPull = Shoulder, Snap = 2.4f },
@@ -144,6 +147,13 @@ internal readonly record struct SwingPose(float From, float To, float RollDegree
         {
             WindupPull = 0.9f, WindupLean = 0.5f,
             SwingLead = 2.5f, SwingTicks = 3, HeldArc = 0.8f, SlashFadeTicks = 9f, Halo = 0.2f,
+        },
+
+        // 両手で真上まで振り上げて長く溜め、一気に地面へ叩き込んだまま、2段目の衝撃波が走り切るまで残す。
+        MoveId.LargeBossSlam => Big(new(106f, -16f, 0f, -46f, BossTitan), 1f, 0.3f) with
+        {
+            WindupPull = 0.75f, WindupLean = 0.7f,
+            SwingLead = 3f, SwingTicks = 3, HeldArc = 0.6f, SlashFadeTicks = 9f, Halo = 0.16f, Snap = 3.4f,
         },
 
         // --- 弓の蹴り。弧は足先の軌道に沿わせる。体の動きは ActionPose が決める ---

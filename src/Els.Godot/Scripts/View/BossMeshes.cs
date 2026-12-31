@@ -5,8 +5,11 @@ using Godot;
 
 namespace Els.Game.View;
 
-/// <summary>大型ボス「フォレスト・ゴーレムナイト」のメッシュ。苔むした石の鎧をまとい、全高は約2m（角を除く）。</summary>
-internal static class BossMeshes
+/// <summary>
+/// ボス3種のメッシュ。ここでは精鋭ボス「フォレスト・ゴーレムナイト」を作る。苔むした石の鎧をまとい、全高は約2m（角を除く）。
+/// 大型ボスは BossMeshes.Titan.cs、エリアボスは BossMeshes.Colossus.cs にある。
+/// </summary>
+internal static partial class BossMeshes
 {
     private const float HipY = 0.72f;
     private const float NeckY = 1.5f;
@@ -24,6 +27,7 @@ internal static class BossMeshes
     private static readonly Color Horn = new("e9dcb8");
     private static Color Moss => SceneryMeshes.Moss;
 
+    /// <summary>X-3 の精鋭ボス。練習場とダンジョンのボスも同じ。</summary>
     public static EnemyBody Create() => new()
     {
         HipY = HipY,
@@ -65,6 +69,34 @@ internal static class BossMeshes
         WeaponGlow = BuildRunes(),
         EyeColor = new Color("ffd23c"),
     };
+
+    /// <summary>根元から外へ張り出し、先が上へ反る角を1本足す。</summary>
+    /// <param name="side">左が -1、右が 1。</param>
+    /// <param name="reach">横へ張り出す長さ。</param>
+    /// <param name="rise">先の、根元からの高さ。</param>
+    private static void AddHorn(LowPolyMeshBuilder b, int side, Vector3 root, float reach, float rise, float radius, Color band, Color horn)
+    {
+        const int count = 8;
+        var rings = new List<Vector3[]>();
+        for (var i = 0; i < count; i++)
+        {
+            var t = i / (count - 1f);
+            var center = new Vector3(
+                side * (root.X + (reach * Mathf.Sin(t * 1.75f))), root.Y - (rise * 0.18f * Mathf.Sin(t * Mathf.Pi)) + (rise * t * t), root.Z - (reach * 0.35f * t));
+            var size = radius * (1f - (t * 0.95f));
+            var (sin, cos) = Mathf.SinCos(side * -Mathf.Lerp(1.4f, 0.05f, t));
+            var ring = LowPolyMeshBuilder.CreateRing(6, new Ring(0f, size, size));
+            for (var k = 0; k < ring.Length; k++)
+            {
+                // 輪の面を、角の伸びる向きへ傾ける。
+                ring[k] = center + new Vector3(ring[k].X * cos, ring[k].X * sin, ring[k].Z);
+            }
+
+            rings.Add(ring);
+        }
+
+        b.Loft(rings, i => i is 0 or 3 ? band : i % 2 == 0 ? horn : horn.Darkened(0.12f), capStart: true);
+    }
 
     private static ArrayMesh BuildTorso()
     {

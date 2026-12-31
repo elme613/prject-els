@@ -205,9 +205,15 @@ public partial class BattleRunner
             return;
         }
 
+        var prevPhase = _dungeon.Phase;
         LoadFrame(session);
         RecoverMissedEvents();
         PlayEvents();
+        if (_hasEnemies && prevPhase != DungeonPhase.StageClear && _dungeon.Phase == DungeonPhase.StageClear)
+        {
+            _skillTypography.ShowWipeout();
+            Audio.PlayWipeout();
+        }
         UpdateBgm();
     }
 

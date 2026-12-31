@@ -1,14 +1,22 @@
 namespace Els.Sim;
 
 /// <summary>
-/// 4フロアのランの構成。フロアの範囲・敵の配置・評価の基準と、カードを反映した性能を持つ。
+/// 1ワールドを踏破するラン（1-1〜8-4 とエリアボス）の構成。ステージの範囲・敵の配置・評価の基準と、カードを反映した性能を持つ。
 /// カードごとの性能は初めて使うときに作って覚えておくが、内容は引数だけで決まるので結果には影響しない（複数スレッドからの同時利用は不可）。
 /// </summary>
 public sealed class RunRules
 {
-    public const int FloorCount = 4;
-    public const int EliteFloor = 3;
-    public const int BossFloor = 4;
+    public const int ChapterCount = 8;
+    public const int StagesPerChapter = 4;
+
+    /// <summary>ルート分岐で行き先を選ぶステージ（X-2）。</summary>
+    public const int RouteStage = 2;
+
+    /// <summary>中型精鋭ボスのステージ（X-3）。</summary>
+    public const int EliteStage = 3;
+
+    /// <summary>通し番号で数えたステージの総数。最後の1つはエリアボス。</summary>
+    public const int FloorCount = (ChapterCount * StagesPerChapter) + 1;
 
     // --- ファイターの枠。いない敵は FighterState.IsVanished の状態で置いておく ---
     public const int Player = 0;
@@ -20,46 +28,51 @@ public sealed class RunRules
     /// <summary>恒久強化がないときの、1ラン中の引き直し回数。</summary>
     public const int BaseRerolls = 1;
 
-    /// <summary>精鋭の最大HPの倍率。</summary>
-    public const float EliteHpScale = 1.35f;
+    /// <summary>突破した後、次へ進むまでの WIPEOUT 演出のティック数。</summary>
+    public const int WipeoutTicks = 54;
 
-    /// <summary>精鋭フロアを突破したときに回復する、最大HPに対する割合（%）。</summary>
+    /// <summary>精鋭ボス（X-3）を突破したときに回復する、最大HPに対する割合（%）。</summary>
     public const int EliteClearHealPercent = 25;
 
-    /// <summary>各フロアの範囲・プレイヤーの開始位置・雑魚の配置。高さは、その位置で乗れる最も高い床へ合わせる。</summary>
-    private static readonly Floor[] Floors =
-    [
-        new(1f, 22f, 5f, [(13.5f, 0f), (17.5f, 0f)]),
-        new(20f, 41f, 22f, [(30f, 0f), (35.5f, 0f), (25.5f, 2.3f)]),
-        new(10f, 34f, 12f, [(20f, 0f), (25f, 0f), (30f, 0f)]),
-        new(39f, 59f, 42f, []),
-    ];
+    /// <summary>休憩で回復する、最大HPに対する割合（%）。</summary>
+    public const int RestHealPercent = 30;
 
-    internal const float BossSpawnS = 53f;
+    /// <summary>イベントで得るシャード。</summary>
+    public const int EventShards = 15;
 
-    private static readonly FighterSpec MinionSpec =
-        FighterSpec.EnemyDefault with { VanishesOnDefeat = true, RespawnFrames = DungeonRules.VanishTicks };
-
-    private static readonly FighterSpec EliteSpec =
-        MinionSpec with { MaxHp = (int)MathF.Round(MinionSpec.MaxHp * EliteHpScale) };
+    /// <summary>ルート分岐に並ぶ行き先の最大数。</summary>
+    public const int MaxRoutes = 3;
 
     private readonly FighterSpec _playerSpec;
-    private readonly LineMap[] _maps;
 
-    /// <summary>取得カードごとの、各枠の性能。[0] は通常のフロア、[1] は精鋭フロア。</summary>
+    /// <summary>ステージごとの地形と、敵（雑魚・ボス）の性能。並びは通し番号の順。</summary>
+    private readonly LineMap[] _maps = new LineMap[FloorCount];
+    private readonly (FighterSpec Minion, FighterSpec Boss)[] _enemies = new (FighterSpec, FighterSpec)[FloorCount];
+
+    /// <summary>取得カードごとの、各ステージ・各枠の性能。</summary>
     private readonly Dictionary<ulong, FighterSpec[][]> _specs = [];
+
+    /// <summary>シードとフロア番号ごとにプロシージャル生成した足場付きマップのキャッシュ。</summary>
+    private readonly Dictionary<(uint Seed, int Floor), LineMap> _generatedMaps = [];
 
     /// <param name="map">ロックのない、ステージ全体の地形。</param>
     /// <param name="playerSpec">武器とスキル配置を決めた、ビルド補正前のプレイヤーの性能。</param>
     /// <param name="meta">出撃した時点の恒久強化。</param>
-    public RunRules(LineMap map, FighterSpec playerSpec, MetaUpgrades meta = default)
+    public RunRules(LineMap map, FighterSpec playerSpec, MetaUpgrades meta = default, WorldId world = WorldId.AncientRuins)
     {
         Map = map;
         Meta = meta;
+        World = WorldCatalog.Get(world);
 
         // 敗北画面の間、倒れたまま起き上がらない。
         _playerSpec = playerSpec with { VanishesOnDefeat = true };
-        _maps = Array.ConvertAll(Floors, f => map.WithBounds(f.MinS, f.MaxS));
+        for (var floor = 1; floor <= FloorCount; floor++)
+        {
+            var (chapter, stage, isAreaBoss) = FromFloor(floor);
+            var layout = World.GetLayout(chapter, stage, isAreaBoss);
+            _maps[floor - 1] = map.WithBounds(layout.MinS, layout.MaxS);
+            _enemies[floor - 1] = (World.GetMinionSpec(chapter), World.GetBossSpec(chapter, stage, isAreaBoss));
+        }
     }
 
     /// <summary>ロックのない、ステージ全体の地形。</summary>
@@ -67,34 +80,83 @@ public sealed class RunRules
 
     public MetaUpgrades Meta { get; }
 
+    public WorldDef World { get; }
+
     public WeaponKind Weapon => _playerSpec.Weapon;
 
     /// <summary>ラン開始時点の引き直し回数。</summary>
     public int StartingRerolls => BaseRerolls + Meta.RerollLevel;
 
-    /// <summary>今のフロアと取得カードを反映した、各枠の性能。並びはプレイヤー・雑魚・ボス。</summary>
+    /// <summary>通し番号（1〜<see cref="FloorCount"/>）。エリアボスは <see cref="FloorCount"/>。</summary>
+    public static int ToFloor(int chapter, int stage, bool isAreaBoss) =>
+        isAreaBoss ? FloorCount : ((chapter - 1) * StagesPerChapter) + stage;
+
+    /// <summary>通し番号から戻す。エリアボスは 8-4 の続きとして扱う。</summary>
+    public static (int Chapter, int Stage, bool IsAreaBoss) FromFloor(int floor) => floor >= FloorCount
+        ? (ChapterCount, StagesPerChapter, true)
+        : (((floor - 1) / StagesPerChapter) + 1, ((floor - 1) % StagesPerChapter) + 1, false);
+
+    /// <summary>「1-1」〜「8-4」、または「AREA BOSS」。</summary>
+    public static string GetStageLabel(int chapter, int stage, bool isAreaBoss = false) =>
+        isAreaBoss ? "AREA BOSS" : $"{chapter}-{stage}";
+
+    /// <summary>通し番号の表示名。</summary>
+    public static string GetFloorLabel(int floor)
+    {
+        var (chapter, stage, isAreaBoss) = FromFloor(floor);
+        return GetStageLabel(chapter, stage, isAreaBoss);
+    }
+
+    /// <summary>今のステージと取得カードを反映した、各枠の性能。並びはプレイヤー・雑魚・ボス。</summary>
     public ReadOnlySpan<FighterSpec> GetSpecs(in RunState run)
     {
         if (!_specs.TryGetValue(run.Cards.Packed, out var specs))
         {
             var player = _playerSpec.ApplyBuild(BuildModifiers.Create(run.Cards, Meta));
-            specs = [CreateSpecs(player, MinionSpec), CreateSpecs(player, EliteSpec)];
+            specs = Array.ConvertAll(_enemies, e => new[] { player, e.Minion, e.Minion, e.Minion, e.Boss });
             _specs.Add(run.Cards.Packed, specs);
         }
 
-        return specs[run.Floor == EliteFloor ? 1 : 0];
+        return specs[run.Floor - 1];
     }
 
-    /// <summary>今のフロアの範囲に狭めた地形。</summary>
-    public LineMap GetActiveMap(in RunState run) => _maps[run.Floor - 1];
+    /// <summary>指定したステージでのプレイヤー開始位置(s)。分岐先の事前生成で論理座標を合わせるために使う。</summary>
+    public float GetPlayerStartS(int chapter, int stage, bool isAreaBoss = false) =>
+        World.GetLayout(chapter, stage, isAreaBoss).PlayerS;
+
+    /// <summary>今のステージの範囲とシードからプロシージャルに足場を生成した地形。</summary>
+    public LineMap GetActiveMap(in RunState run)
+    {
+        var key = (run.Seed, run.Floor);
+        if (!_generatedMaps.TryGetValue(key, out var generated))
+        {
+            var baseMap = _maps[run.Floor - 1];
+            var (_, stage, isAreaBoss) = FromFloor(run.Floor);
+            var isBossStage = isAreaBoss || stage >= StagesPerChapter;
+            var platforms = PlatformGenerator.GenerateWithSplit(
+                run.Seed, run.Floor, baseMap.MinS, baseMap.MaxS, baseMap.GroundY, isBossStage, isAreaBoss, out var midSplit);
+            generated = baseMap.WithPlatforms(platforms, midSplit);
+            _generatedMaps.Add(key, generated);
+        }
+
+        return generated;
+    }
+
+    /// <summary>上ルート分岐からシームレスに接続したステージ用に、着陸デッキ＋下り坂を含めた足場でそのフロアのマップを上書きする。</summary>
+    public LineMap SetStagePlatforms(uint seed, int floor, IReadOnlyList<PlatformDef> platforms, MidSplitDef? midSplit = null)
+    {
+        var updated = _maps[floor - 1].WithPlatforms(platforms, midSplit);
+        _generatedMaps[(seed, floor)] = updated;
+        return updated;
+    }
 
     /// <summary>クリアタイム・最大コンボ・被ダメージを各3点で採点し、合計で評価を決める。</summary>
     public static DungeonRank CalculateRank(int elapsedTicks, int maxCombo, int damageTaken)
     {
-        const int Second = FighterSim.TicksPerSecond;
-        var score = Score(elapsedTicks <= 150 * Second, elapsedTicks <= 220 * Second, elapsedTicks <= 300 * Second)
+        const int Minute = 60 * FighterSim.TicksPerSecond;
+        var score = Score(elapsedTicks <= 20 * Minute, elapsedTicks <= 30 * Minute, elapsedTicks <= 40 * Minute)
             + Score(maxCombo >= 25, maxCombo >= 15, maxCombo >= 8)
-            + Score(damageTaken <= 120, damageTaken <= 280, damageTaken <= 480);
+            + Score(damageTaken <= 1000, damageTaken <= 2300, damageTaken <= 4000);
         return score switch
         {
             >= 8 => DungeonRank.S,
@@ -105,14 +167,4 @@ public sealed class RunRules
 
         static int Score(bool best, bool good, bool fair) => best ? 3 : good ? 2 : fair ? 1 : 0;
     }
-
-    internal static float GetPlayerStartS(int floor) => Floors[floor - 1].PlayerS;
-
-    /// <summary>そのフロアに最初から出ている敵。ボスは雑魚の枠を使わない。</summary>
-    internal static ReadOnlySpan<(float S, float Y)> GetMinionSpawns(int floor) => Floors[floor - 1].Minions;
-
-    private static FighterSpec[] CreateSpecs(FighterSpec player, FighterSpec minion) =>
-        [player, minion, minion, minion, FighterSpec.BossDefault];
-
-    private sealed record Floor(float MinS, float MaxS, float PlayerS, (float S, float Y)[] Minions);
 }

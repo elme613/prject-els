@@ -58,6 +58,12 @@ internal sealed record EnemyBody
     /// <summary>攻撃の溜めを大げさな姿勢と床の警告エリアで予告するか。</summary>
     public bool Telegraphs { get; init; }
 
+    /// <summary>ラインの中心より奥へずらして描く距離(m)。足場より背の高い体が、足場に刺さって見えないようにする。</summary>
+    public float LaneOffset { get; init; }
+
+    /// <summary>露出すると眩しく明滅する、胸のコアの中心。弱点のコアを持たなければ null。</summary>
+    public Vector3? CorePosition { get; init; }
+
     // --- メッシュ（胴・頭は足元が原点、手足は付け根から -Y へ伸びる） ---
     public required Mesh Torso { get; init; }
     public required Mesh Head { get; init; }
@@ -113,11 +119,16 @@ public partial class EnemyRig3D : Node3D
     private MeshInstance3D _rightHand = null!;
     private MeshInstance3D _leftFoot = null!;
     private MeshInstance3D _rightFoot = null!;
+    private MeshInstance3D? _coreHalo;
     private float _breath;
 
-    /// <summary>両腕を掲げたとき、武器の高さを上げる量(m)と、左手を肩より上へ伸ばす量(m)。</summary>
-    private const float RaiseWeaponY = 0.4f;
-    private const float RaiseHandY = 0.66f;
+    /// <summary>両腕を掲げたとき、武器を上げる高さと、左手を肩より上へ伸ばす長さ（腰の高さに対する割合）。</summary>
+    private const float RaiseWeaponRatio = 0.4f / 0.72f;
+    private const float RaiseHandRatio = 0.66f / 0.72f;
+
+    /// <summary>露出したコアの光の色。この2色を行き来する。</summary>
+    internal static readonly Color CoreCyan = new("3fe8ff");
+    internal static readonly Color CoreGold = new("ffd24a");
 
     internal EnemyRig3D(EnemyBody body) => _body = body;
 
@@ -152,6 +163,18 @@ public partial class EnemyRig3D : Node3D
         AddChild(_weapon);
         AddMesh(_weapon, "Mesh", _body.Weapon, _material);
         AddMesh(_weapon, "Glow", _body.WeaponGlow, _glow);
+        if (_body.CorePosition is { } core)
+        {
+            // 体のどの向きからも見えるよう、常にカメラを向く光を胸の手前に重ねる。
+            var material = ViewParts.CreateGlowMaterial();
+            material.BillboardMode = BaseMaterial3D.BillboardModeEnum.Enabled;
+            material.BillboardKeepScale = true;
+            material.NoDepthTest = true;
+            _coreHalo = AddMesh(_torso, "CoreHalo", GlowMeshes.CreateDisc(), material);
+            _coreHalo.Position = core + (Vector3.Down * _body.HipY) + (Vector3.Forward * 0.3f);
+            _coreHalo.CastShadow = GeometryInstance3D.ShadowCastingSetting.Off;
+            _coreHalo.Visible = false;
+        }
     }
 
     internal void ApplyPose(in EnemyPose pose, float delta)
@@ -172,7 +195,7 @@ public partial class EnemyRig3D : Node3D
         PlaceFoot(_rightLeg, _rightFoot, 1, -cos, sin, pose);
 
         // 武器は体と一緒に沈み、手は柄に付いてくる。待機中は歩みに合わせて軽く揺らす。
-        var center = _body.SwingCenter + (Vector3.Down * pose.Crouch) + (Vector3.Up * ((breath * 0.01f) + bob + (pose.Raise * RaiseWeaponY)));
+        var center = _body.SwingCenter + (Vector3.Down * pose.Crouch) + (Vector3.Up * ((breath * 0.01f) + bob + (pose.Raise * RaiseWeaponRatio * _body.HipY)));
         _weapon.Transform = ViewParts.GetSwungWeapon(
             pose.WeaponAngle + (sway * 0.6f), pose.WeaponRollDegrees, center, _body.SwingRadius, 0f, pose.WeaponScale, out var grip, out var blade);
 
@@ -183,7 +206,7 @@ public partial class EnemyRig3D : Node3D
             : _body.LeftHand + (Vector3.Down * _body.HipY) + new Vector3(0f, breath * 0.01f, cos * _body.Stride * 0.5f * pose.WalkWeight);
         if (pose.Raise > 0f && !_body.TwoHanded)
         {
-            var raised = (_body.Shoulder with { X = -_body.Shoulder.X }) + (Vector3.Up * (RaiseHandY - _body.HipY));
+            var raised = (_body.Shoulder with { X = -_body.Shoulder.X }) + (Vector3.Up * ((RaiseHandRatio - 1f) * _body.HipY));
             left = left.Lerp(raised, pose.Raise);
         }
 
@@ -197,6 +220,28 @@ public partial class EnemyRig3D : Node3D
 
     /// <param name="rage">目と紋様を赤く染める度合い（0〜1）。</param>
     internal void SetRage(float rage) => _glow.AlbedoColor = _body.EyeColor.Lerp(new Color("ff3a22"), rage);
+
+    /// <summary>胸のコアと目を、シアンと金に激しく明滅させる。<see cref="SetRage"/> の後に呼び、その色を上書きする。</summary>
+    /// <param name="strength">露出の強さ（0〜1）。0 なら何もしない。</param>
+    internal void SetCoreExposed(float strength, float seconds)
+    {
+        if (_coreHalo is null)
+        {
+            return;
+        }
+
+        _coreHalo.Visible = strength > 0.01f;
+        if (!_coreHalo.Visible)
+        {
+            return;
+        }
+
+        var pulse = 0.5f + (0.5f * Mathf.Sin(seconds * 15f));
+        var color = CoreCyan.Lerp(CoreGold, pulse);
+        _glow.AlbedoColor = _glow.AlbedoColor.Lerp(color * (1.2f + (0.6f * pulse)), strength) with { A = 1f };
+        _coreHalo.Scale = Vector3.One * ((0.95f + (0.3f * pulse)) * strength);
+        ((StandardMaterial3D)_coreHalo.MaterialOverride).AlbedoColor = (color * 1.1f) with { A = strength * (0.4f + (0.25f * pulse)) };
+    }
 
     /// <param name="forward">足を前へ出す割合（-1〜1）。</param>
     /// <param name="lift">足を上げる割合。負なら床に着けておく。</param>

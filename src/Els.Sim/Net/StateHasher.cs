@@ -47,6 +47,8 @@ internal struct StateHasher
         Add(fighter.StateTicks);
         Add(fighter.LandingTimer);
         Add(fighter.DashMomentum);
+        Add(fighter.SkillInertiaVelS);
+        Add(fighter.AttackStepDir);
         Add(fighter.CanReverseJump);
         Add(fighter.AirJumpsUsed);
         Add((uint)fighter.PrevButtons);
@@ -104,6 +106,7 @@ internal struct StateHasher
         Add(fighter.GiantSwordTimer);
         Add(fighter.MeditationTicks);
         Add(fighter.TeleportBuffTimer);
+        Add(fighter.CoreExposedTimer);
     }
 
     public void Add(in ProjectileState projectile)
@@ -150,6 +153,26 @@ internal struct StateHasher
         Add(ai.Retaliating);
     }
 
+    public void Add(in StageHazard hazard)
+    {
+        Add((uint)hazard.Kind);
+        Add(hazard.S);
+        Add(hazard.HalfWidth);
+        Add(hazard.TopY);
+        Add(hazard.Ticks);
+        Add(hazard.WindupTicks);
+        Add(hazard.ActiveTicks);
+        Add(hazard.HasHit);
+    }
+
+    public void Add(in StageGimmickState gimmick)
+    {
+        Add(gimmick.Timer);
+        Add(gimmick.Count);
+        Add(gimmick.IsRunning);
+        Add(gimmick.PlayerWasHit);
+    }
+
     public void Add(in WorldState world)
     {
         Add(world.SkillFreezeTicks);
@@ -178,7 +201,17 @@ internal struct StateHasher
     {
         Add(run.Seed);
         Add((uint)run.Phase);
-        Add(run.Floor);
+        Add((uint)run.SubPhase);
+        Add((uint)run.WorldId);
+        Add(run.Chapter);
+        Add(run.Stage);
+        Add(run.IsAreaBoss);
+        Add((uint)run.Node);
+        Add(run.RouteCount);
+        Add((uint)run.Route0);
+        Add((uint)run.Route1);
+        Add((uint)run.Route2);
+        Add(run.BonusShards);
         Add(run.PhaseTicks);
         Add(run.ElapsedTicks);
         Add(run.ActiveMinS);

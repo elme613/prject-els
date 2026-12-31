@@ -175,19 +175,21 @@ public sealed partial class MoveTable
         },
         new MoveDef
         {
-            Id = MoveId.BowDashX, Name = "弓→→X ステップ射撃", TotalTicks = 30, MpCost = 7.5f,
-            StepSpeed = 8f, StepStartTick = 1, StepEndTick = 7,
-            DashCancelStartTick = 15,
+            Id = MoveId.BowDashX, Name = "弓→→X すり抜け射撃", TotalTicks = 48, MpCost = 7.5f,
+            StepSpeed = 12f, StepStartTick = 1, StepEndTick = 21,
+            PassThrough = true,
+            FlipFacingTick = 10,
             RecoilVelS = 5f,
+            DashCancelStartTick = 38,
             Hitbox = new HitboxDef
             {
-                StartTick = 9, EndTick = 12,
+                StartTick = 30, EndTick = 33,
                 Damage = 20, MpGain = 6f, KnockdownValue = 20f,
                 HitstunTicks = 34, HitstopTicks = 6, KnockbackS = 6f, LaunchY = 6f,
             },
             Projectile = new ProjectileSpawnDef
             {
-                Kind = ProjectileKind.PowerArrow, SpawnTick = 9, LifeTicks = 10,
+                Kind = ProjectileKind.PowerArrow, SpawnTick = 30, LifeTicks = 10,
                 OffsetS = 0.55f, OffsetY = 0.7f, VelS = 30f, HalfWidth = 0.42f, HalfHeight = 0.24f,
             },
         },

@@ -129,4 +129,13 @@ public enum MoveId : byte
     StaffSkillManaPillar,
     StaffSkillMeteorDrop,
     StaffSkillGigaFlare,
+
+    /// <summary>ナイトのダッシュ弱2段目。1.5m前進する突進斬り。</summary>
+    DashZ2,
+
+    /// <summary>ナイトのダッシュ弱3段目。4m前進し、相手をすり抜ける突進斬り。</summary>
+    DashZ3,
+
+    /// <summary>大型ボスの叩きつけ。長い溜めの後、手前から奥へ2段の衝撃波が走る。</summary>
+    LargeBossSlam,
 }

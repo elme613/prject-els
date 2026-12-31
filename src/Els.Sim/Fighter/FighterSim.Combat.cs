@@ -181,7 +181,19 @@ public static partial class FighterSim
                 state.DashMomentum = false;
             }
 
+            // 地上の暗転スキルは、ダッシュコマンド中に出したら慣性を維持し、それ以外では上書きする。
+            var dashCommand = state.Locomotion == FighterLocomotionState.Attack
+                && state.ActiveMove is MoveId.DashZ or MoveId.DashZ2 or MoveId.DashZ3 or MoveId.DashX
+                    or MoveId.BowDashZ or MoveId.BowDashX or MoveId.StaffDashZ or MoveId.StaffDashX;
+            var freezeSkill = spec.Moves[skill.MoveId].SkillFreezeTicks > 0 && state.Grounded;
+            var inertia = freezeSkill && dashCommand ? state.VelS : 0f;
+            if (freezeSkill && !dashCommand)
+            {
+                state.VelS = 0f;
+            }
+
             StartAttack(ref state, skill.MoveId, spec, ref events);
+            state.SkillInertiaVelS = inertia;
             events |= FighterEvents.SkillActivated;
             if (spec.Moves[skill.MoveId].TeleportDistance is > 0f and var distance)
             {
@@ -512,6 +524,7 @@ public static partial class FighterSim
         // 急降下中に出した空中攻撃は落ちる勢いを保つ。浮きを伴う技（ダッシュ空中連携の各段）では解いて浮き直す。
         state.AttackFastFalling = state.IsFastFalling && move.AirOverrideVelY is null;
         state.ActiveMove = id;
+        state.AttackStepDir = state.Facing;
         state.PendingLandingShockwave = move.LandingShockwave;
         state.CounterTriggered = false;
         if (id == MoveId.SkillArmageddonBlade)
@@ -561,6 +574,11 @@ public static partial class FighterSim
 
     private static void ApplyAttackMovement(ref FighterState state, MoveDef move, FighterSpec spec)
     {
+        if (move.FlipFacingTick > 0 && state.MoveTick == move.FlipFacingTick)
+        {
+            state.Facing = -state.Facing;
+        }
+
         if (move.GroundLeapVelY > 0f && state.MoveTick == move.GroundLeapStartTick && state.Grounded)
         {
             LeaveGround(ref state);
@@ -572,9 +590,19 @@ public static partial class FighterSim
             // 縦の速度は、重力の代わりに Integrate が与える。
             state.VelS = state.Facing * move.DiveVelS;
         }
+        else if (state.Grounded && move.SkillFreezeTicks > 0 && state.SkillInertiaVelS != 0f)
+        {
+            // ダッシュコマンドの慣性は発生まで維持し、発生とともに止める。技自体の踏み込みより優先する。
+            var burstTick = move.SkillFreezeTicks + 1;
+            state.VelS = state.MoveTick < burstTick
+                ? state.SkillInertiaVelS
+                : state.MoveTick == burstTick
+                    ? 0f
+                    : MoveToward(state.VelS, 0f, spec.AttackFriction * Dt);
+        }
         else if (move.StepSpeed != 0f && state.MoveTick >= move.StepStartTick && state.MoveTick <= move.StepEndTick)
         {
-            state.VelS = state.Facing * move.StepSpeed;
+            state.VelS = (state.AttackStepDir != 0 ? state.AttackStepDir : state.Facing) * move.StepSpeed;
         }
         else if (state.Grounded)
         {

@@ -62,6 +62,13 @@ public sealed class SkillTable
         new SkillDef { Slot = 0, MoveId = MoveId.BossQuake, DisplayName = "GROUND QUAKE", MpCost = 0f, CooldownTicks = 0 },
     ]);
 
+    /// <summary>大型ボスの大技。</summary>
+    public static readonly SkillTable LargeBoss = new(
+    [
+        new SkillDef { Slot = 0, MoveId = MoveId.BossQuake, DisplayName = "GROUND QUAKE", MpCost = 0f, CooldownTicks = 0 },
+        new SkillDef { Slot = 1, MoveId = MoveId.LargeBossSlam, DisplayName = "TITAN SLAM", MpCost = 0f, CooldownTicks = 0 },
+    ]);
+
     private readonly SkillDef[] _pool;
     private readonly SkillDef?[] _slots = new SkillDef?[SlotCount];
 

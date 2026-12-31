@@ -48,12 +48,12 @@ public static class UnlockCatalog
     /// <summary>並びは <see cref="UnlockId"/> の順。</summary>
     private static readonly UnlockDef[] Defs =
     [
-        new() { Id = UnlockId.HatCrown, Category = UnlockCategory.Hat, DisplayName = "王冠", Condition = "ボスを初めて撃破する", ShardCost = 120 },
-        new() { Id = UnlockId.HatWitch, Category = UnlockCategory.Hat, DisplayName = "魔女帽", Condition = "杖でフロア3に到達する", ShardCost = 100 },
+        new() { Id = UnlockId.HatCrown, Category = UnlockCategory.Hat, DisplayName = "王冠", Condition = "エリアボスを初めて撃破する", ShardCost = 120 },
+        new() { Id = UnlockId.HatWitch, Category = UnlockCategory.Hat, DisplayName = "魔女帽", Condition = "杖で1-3に到達する", ShardCost = 100 },
         new() { Id = UnlockId.HatHalo, Category = UnlockCategory.Hat, DisplayName = "天使の輪", Condition = "25コンボを達成する", ShardCost = 100 },
         new() { Id = UnlockId.OutfitMageCloak, Category = UnlockCategory.Outfit, DisplayName = "魔法マント", Condition = "Sランクでクリアする", ShardCost = 150 },
-        new() { Id = UnlockId.WeaponSkinCrystal, Category = UnlockCategory.WeaponSkin, DisplayName = "クリスタル", Condition = "フロア2に初めて到達する", ShardCost = 60 },
-        new() { Id = UnlockId.WeaponSkinFlame, Category = UnlockCategory.WeaponSkin, DisplayName = "炎", Condition = "弓でボスを撃破する", ShardCost = 120 },
+        new() { Id = UnlockId.WeaponSkinCrystal, Category = UnlockCategory.WeaponSkin, DisplayName = "クリスタル", Condition = "1-2に初めて到達する", ShardCost = 60 },
+        new() { Id = UnlockId.WeaponSkinFlame, Category = UnlockCategory.WeaponSkin, DisplayName = "炎", Condition = "弓でエリアボスを撃破する", ShardCost = 120 },
         new() { Id = UnlockId.WeaponSkinGold, Category = UnlockCategory.WeaponSkin, DisplayName = "黄金", Condition = "レベル5に到達する", ShardCost = 180 },
     ];
 

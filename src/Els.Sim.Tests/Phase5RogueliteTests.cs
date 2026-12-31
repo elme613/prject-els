@@ -467,7 +467,7 @@ public class Phase5RogueliteTests
     {
         var r = new Run(new RunRules(StageMap, FighterSpec.Default, new MetaUpgrades { RerollLevel = level }));
         Assert.False(RunSim.RerollDraft(r.Rules, r.State));
-        r.ClearFloor();
+        r.ReachDraft();
         var draws = new HashSet<(UpgradeId, UpgradeId, UpgradeId)> { r.Draft };
         for (var i = 1; i <= uses; i++)
         {
@@ -510,7 +510,7 @@ public class Phase5RogueliteTests
             return this;
         }
 
-        /// <summary>残りの敵をその場に倒し、フロアを突破させる。</summary>
+        /// <summary>残りの敵をその場に倒し、ステージを突破させる。</summary>
         public Run ClearFloor()
         {
             foreach (ref var enemy in State.Fighters.AsSpan(RunRules.FirstMinion))
@@ -523,19 +523,23 @@ public class Phase5RogueliteTests
 
             return Step();
         }
+
+        /// <summary>1-4 を突破し、カードの選択まで進める。</summary>
+        public Run ReachDraft()
+        {
+            Assert.True(RunSim.DebugJumpToStage(Rules, State, 1, 4));
+            Step(None, DungeonRules.BossIntroTicks).ClearFloor().Step(None, RunRules.WipeoutTicks);
+            Assert.True(State.Run.IsAwaitingDraft);
+            return this;
+        }
     }
 
     [Fact]
-    public void FullRun_FollowsFourFloors_WithDraftsHealAndClear()
+    public void Draft_PausesRun_AndAppliesCardOnce()
     {
         var r = new Run(new RunRules(StageMap, FighterSpec.Default));
-        Assert.Equal((RunPhase.Combat, 1, 2), (r.State.Run.Phase, r.State.Run.Floor, r.State.Run.EnemiesAlive));
         r.Player.Hp = 400;
-        r.Player.Mp = 55f;
-
-        // 突破するとカードを選ぶまで何も進まない。
-        r.ClearFloor();
-        Assert.True(r.State.Run.IsAwaitingDraft);
+        r.ReachDraft();
         Assert.Equal(400, r.Player.Hp);
         var paused = r.State.ComputeChecksum();
         r.Step(Right | AttackZ, 30, ai: true);
@@ -544,40 +548,9 @@ public class Phase5RogueliteTests
 
         r.State.Run.Draft1 = UpgradeId.GuardCrystal;
         Assert.True(RunSim.ChooseDraft(r.Rules, r.State, 1));
-        Assert.Equal((RunPhase.Combat, 2, 3), (r.State.Run.Phase, r.State.Run.Floor, r.State.Run.EnemiesAlive));
+        Assert.Equal((RunPhase.Combat, 2, 1), (r.State.Run.Phase, r.State.Run.Chapter, r.State.Run.Stage));
         Assert.Equal((460, 1060), (r.Player.Hp, r.Rules.GetSpecs(r.State.Run)[0].MaxHp));
-        Assert.Equal(55f, r.Player.Mp, 0);
-        Assert.Contains(r.State.Fighters, f => !f.IsDefeated && f.Y == 2.3f);
         Assert.False(RunSim.ChooseDraft(r.Rules, r.State, 0));
-
-        r.ClearFloor();
-        r.State.Run.Draft0 = UpgradeId.PowerCrest;
-        Assert.True(RunSim.ChooseDraft(r.Rules, r.State, 0));
-        Assert.Equal((3, 3), (r.State.Run.Floor, r.State.Run.EnemiesAlive));
-        Assert.All(r.State.Fighters.Skip(1).Take(3), f => Assert.Equal(297, f.Hp));
-
-        // 精鋭フロアの突破で最大HPの25%を回復する。
-        r.ClearFloor();
-        Assert.Equal(460 + 265, r.Player.Hp);
-        r.State.Run.Draft2 = UpgradeId.SkyWalker;
-        Assert.True(RunSim.ChooseDraft(r.Rules, r.State, 2));
-        Assert.Equal((RunPhase.BossIntro, 4, 1, 3), (r.State.Run.Phase, r.State.Run.Floor, r.State.Run.EnemiesAlive, r.State.Run.Cards.Total));
-
-        var start = r.Player.S;
-        r.Step(Right, DungeonRules.BossIntroTicks - 1);
-        Assert.Equal((RunPhase.BossIntro, start), (r.State.Run.Phase, r.Player.S));
-        r.Step();
-        Assert.Equal(RunPhase.Combat, r.State.Run.Phase);
-        r.State.Run.TotalEnemiesDefeated = 8;
-        r.ClearFloor();
-        Assert.Equal((RunPhase.StageClear, 4), (r.State.Run.Phase, r.State.Run.Floor));
-        Assert.Equal(RunRules.CalculateRank(r.State.Run.ElapsedTicks, 0, 0), r.State.Run.Rank);
-
-        var result = RunSim.GetResult(r.Rules, r.State.Run);
-        Assert.True(result is { Cleared: true, FloorReached: 4, EnemiesDefeated: 8, Weapon: WeaponKind.Greatsword });
-        Assert.True(MetaRules.ResolveRunReward(new MetaProgress(), result).NewUnlocks.Contains(UnlockId.HatCrown));
-        var elapsed = r.State.Run.ElapsedTicks;
-        Assert.Equal(elapsed, r.Step(None, 30).State.Run.ElapsedTicks);
     }
 
     [Fact]
@@ -647,7 +620,7 @@ public class Phase5RogueliteTests
     }
 
     /// <summary>決着するまで自動で戦う。</summary>
-    private static void PlayToEnd(RunRules rules, RunSnapshot state, FighterEvents[] events, int limit = 40000)
+    private static void PlayToEnd(RunRules rules, RunSnapshot state, FighterEvents[] events, int limit = 400000)
     {
         for (var i = 0; i < limit && !state.Run.IsFinished; i++)
         {
@@ -656,6 +629,9 @@ public class Phase5RogueliteTests
                 RunSim.ChooseDraft(rules, state, (int)(state.Run.Seed % 3));
             }
 
+            RunSim.ChooseRoute(rules, state, (int)(state.Run.Seed % 2));
+            RunSim.CompleteSpecialNode(rules, state);
+
             RunSim.Step(rules, state, Bot(state), events);
         }
     }
@@ -663,7 +639,7 @@ public class Phase5RogueliteTests
     public static TheoryData<WeaponKind> Weapons => [.. Enum.GetValues<WeaponKind>()];
 
     private static RunRules CreateToughRules(WeaponKind weapon) =>
-        new(StageMap, FighterSpec.ForWeapon(weapon) with { MaxHp = 20000 }, new MetaUpgrades { AttackLevel = 5 });
+        new(StageMap, FighterSpec.ForWeapon(weapon) with { MaxHp = 200000 }, new MetaUpgrades { AttackLevel = 5 });
 
     [Theory]
     [MemberData(nameof(Weapons))]
@@ -673,7 +649,7 @@ public class Phase5RogueliteTests
         var (a, b) = (new Run(CreateToughRules(weapon), 7), new Run(CreateToughRules(weapon), 7));
         PlayToEnd(a.Rules, a.State, a.Events);
         PlayToEnd(b.Rules, b.State, b.Events);
-        Assert.Equal((RunPhase.StageClear, 9, 3), (a.State.Run.Phase, a.State.Run.TotalEnemiesDefeated, a.State.Run.Cards.Total));
+        Assert.Equal((RunPhase.StageClear, true, 8), (a.State.Run.Phase, a.State.Run.IsAreaBoss, a.State.Run.Cards.Total));
         Assert.True(a.State.Run is { MaxCombo: > 3, DamageTaken: > 0 });
         AssertSame(a.State, b.State);
     }
@@ -690,7 +666,7 @@ public class Phase5RogueliteTests
         var end = new RunSnapshot();
         end.CopyFrom(run.State);
 
-        // カードを3枚取った後から、1枚もない時点まで戻す。
+        // カードを8枚取った後から、1枚もない時点まで戻す。
         run.State.CopyFrom(saved);
         AssertSame(saved, run.State);
         Assert.Equal(0, run.State.Run.Cards.Total);
@@ -741,6 +717,8 @@ public class Phase5RogueliteTests
         Assert.Equal(expected.Fighters, actual.Fighters);
         Assert.Equal(expected.Projectiles, actual.Projectiles);
         Assert.Equal(expected.MinionAi, actual.MinionAi);
+        Assert.Equal(expected.Hazards, actual.Hazards);
+        Assert.Equal(expected.Gimmick, actual.Gimmick);
         Assert.Equal(expected.BossAi, actual.BossAi);
         Assert.Equal(expected.World, actual.World);
         Assert.Equal(expected.ComputeChecksum(), actual.ComputeChecksum());

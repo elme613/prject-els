@@ -61,6 +61,9 @@ public sealed record MoveDef
     /// <summary>技が続いている間、体の押し出しを無視して相手をすり抜けるか。</summary>
     public bool PassThrough { get; init; }
 
+    /// <summary>向きを反転するティック。0 なら反転しない。すり抜けた後に振り向いて撃つ技に使う。</summary>
+    public int FlipFacingTick { get; init; }
+
     public MoveId NextZ { get; init; }
     public MoveId NextX { get; init; }
 

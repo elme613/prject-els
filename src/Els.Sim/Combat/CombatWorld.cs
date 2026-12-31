@@ -553,6 +553,19 @@ public static class CombatWorld
         events |= FighterEvents.HitLanded;
     }
 
+    /// <summary>ステージギミックの一撃を当てる。通常の攻撃と同じく被弾させるが、カウンターはできない。</summary>
+    /// <param name="ownerIndex">ギミックを起こしたファイター。</param>
+    /// <param name="hitId">ギミックごとに違う番号。</param>
+    internal static void ApplyStageHit(
+        Span<FighterState> fighters, ReadOnlySpan<FighterSpec> specs, Span<FighterEvents> events,
+        int targetIndex, int ownerIndex, in HitboxDef hitbox, float s, int hitId, bool infinitePlayerHp)
+    {
+        // 近接・飛び道具の記録と混ざらないよう、専用の攻撃者番号で記録する。
+        var record = new HitRecord((MaxFighters * 2) + ownerIndex, hitId, 0);
+        ApplyToTarget(
+            fighters, specs, events, targetIndex, new Attack(hitbox, fighters[ownerIndex].Facing, s, record, ownerIndex, 1f), infinitePlayerHp);
+    }
+
     /// <param name="infinitePlayerHp">プレイヤー陣営のHPを減らさないか（<see cref="WorldState.InfiniteHpMp"/>）。</param>
     /// <returns>この攻撃で相手を撃破したら true。</returns>
     private static bool ApplyToTarget(
@@ -585,7 +598,7 @@ public static class CombatWorld
                 countered.HitstopTimer = Math.Max(countered.HitstopTimer, 6);
                 countered.HitstunTimer = 30;
                 countered.Facing = -target.Facing;
-                countered.VelS = target.Facing * 2.5f;
+                countered.VelS = specs[attack.AttackerIndex].IsImmovable ? 0f : target.Facing * 2.5f;
                 countered.StateTicks = 0;
                 countered.Locomotion = countered.Grounded
                     ? FighterLocomotionState.Hitstun
@@ -609,7 +622,8 @@ public static class CombatWorld
             * attack.DamageScale
             * (target.IsSuperArmor ? attackerBuild.SaDamageMultiplier : 1f)
             * (fighters[attack.AttackerIndex].ComboCount >= BuildModifiers.ComboDamageThreshold ? attackerBuild.ComboDamageMultiplier : 1f)
-            * spec.Build.DamageTakenMultiplier);
+            * spec.Build.DamageTakenMultiplier
+            * (target.IsCoreExposed ? FighterState.CoreExposedDamageScale : 1f));
         var wasAlive = !target.IsDefeated;
         if (!infinitePlayerHp || target.Team != FighterState.PlayerTeam)
         {
@@ -646,8 +660,15 @@ public static class CombatWorld
         target.StateTicks = 0;
         events |= FighterEvents.HitReceived;
 
+        if (spec.IsImmovable && !target.IsDefeated)
+        {
+            target.VelS = 0f;
+            target.Locomotion = FighterLocomotionState.Hitstun;
+            return false;
+        }
+
         var spiked = airborne && hitbox.LaunchY < 0f;
-        var knockdown = target.Kd >= spec.KdMax || hitbox.ForceKnockdown || target.IsDefeated;
+        var knockdown = !hitbox.NeverKnockdown && (target.Kd >= spec.KdMax || hitbox.ForceKnockdown || target.IsDefeated);
         if (target.IsDefeated)
         {
             events |= FighterEvents.Defeated;

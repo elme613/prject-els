@@ -13,10 +13,6 @@ public partial class BattleHud : CanvasLayer
     private const float FlashAlpha = 0.34f;
     private const float FlashSharpness = 11f;
 
-    /// <summary>暗転が短くても技名を読めるよう、明けた後にカットインを残す秒数。</summary>
-    private const float CutInHoldSeconds = 0.35f;
-    private const float CutInHeight = 84f;
-
     /// <summary>左上のHUDの、画面端からの余白・ゲージの幅・スキル枠の間隔。ボスHPバー（画面中央から左右320px）の左に収める。</summary>
     private const float StatusMargin = 10f;
     private const float GaugeWidth = 282f;
@@ -31,9 +27,6 @@ public partial class BattleHud : CanvasLayer
     private readonly SkillSlotView?[] _slots = new SkillSlotView?[SkillTable.SlotCount];
     private ColorRect _curtain = null!;
     private ColorRect _flash = null!;
-    private Control _cutIn = null!;
-    private StyleBoxFlat _cutInStyle = null!;
-    private Label _cutInLabel = null!;
     private GaugeBar _hp = null!;
     private GaugeBar _mp = null!;
     private GaugeBar _motivation = null!;
@@ -59,8 +52,6 @@ public partial class BattleHud : CanvasLayer
     /// <summary>オンラインの試合中か。変えたら <see cref="Setup"/> を呼び直す。</summary>
     public bool InMatch { get; set; }
 
-    private float _cutInRemaining;
-    private float _cutInAge;
     private bool? _shownAi;
 
     public override void _Ready()
@@ -71,7 +62,6 @@ public partial class BattleHud : CanvasLayer
         _flash = new ColorRect { Name = "Flash", Color = Colors.Transparent, Visible = false, MouseFilter = Control.MouseFilterEnum.Ignore };
         AddChild(_flash);
         _flash.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
-        BuildCutIn();
         Match = new MatchHud { Name = "Match" };
         BuildStatusPanel();
         Dungeon = new DungeonHud { Name = "Dungeon" };
@@ -83,7 +73,7 @@ public partial class BattleHud : CanvasLayer
     public void Setup(FighterSpec spec)
     {
         // 試合中は武器も敵AIも変えられないので、切り替えの案内を出さない。
-        _weaponLabel.Text = $"武器 : {ViewParts.GetWeaponName(spec.Weapon)}{(InMatch || InRun ? "" : "   [1]大剣  [2]弓  [3]杖")}";
+        _weaponLabel.Text = $"職業 : {ViewParts.GetWeaponName(spec.Weapon)}{(InMatch || InRun ? "" : "   [1]ナイト  [2]アーチャー  [3]メイジ")}";
         _aiLabel.Visible = !InMatch;
         foreach (var child in _slotRow.GetChildren())
         {
@@ -165,7 +155,6 @@ public partial class BattleHud : CanvasLayer
         _curtain.Color = _curtain.Color with { A = Mathf.Lerp(_curtain.Color.A, target, ViewParts.Damp(target > _curtain.Color.A ? 40f : 12f, delta)) };
         _flash.Color = _flash.Color with { A = Mathf.Lerp(_flash.Color.A, 0f, ViewParts.Damp(FlashSharpness, delta)) };
         _flash.Visible = _flash.Color.A > 0.005f;
-        UpdateCutIn(delta);
     }
 
     /// <summary>このランで取った強化カードの一覧を出す。1枚もなければ何も出さない。</summary>
@@ -225,64 +214,10 @@ public partial class BattleHud : CanvasLayer
     /// <summary>スキルが炸裂した瞬間、画面を技の色で一瞬だけ染める。</summary>
     public void Flash(Color color) => _flash.Color = color.Lerp(Colors.White, 0.55f) with { A = FlashAlpha };
 
-    public void ShowCutIn(SkillDef skill)
-    {
-        _cutInLabel.Text = $"{skill.DisplayName}!!";
-        _cutInStyle.BgColor = SwingPose.Get(skill.MoveId).Color.Darkened(0.45f) with { A = 0.88f };
-        _cutInRemaining = CutInHoldSeconds;
-        _cutInAge = 0f;
-    }
-
-    /// <summary>暗転中のカットインを消さずに保つ。</summary>
-    public void HoldCutIn() => _cutInRemaining = Mathf.Max(_cutInRemaining, CutInHoldSeconds);
-
     public void Clear()
     {
-        _cutInRemaining = 0f;
-        _cutIn.Visible = false;
         _curtain.Color = _curtain.Color with { A = 0f };
         _flash.Color = Colors.Transparent;
-    }
-
-    private void UpdateCutIn(float delta)
-    {
-        _cutInRemaining = Mathf.Max(_cutInRemaining - delta, 0f);
-        _cutIn.Visible = _cutInRemaining > 0f;
-        if (!_cutIn.Visible)
-        {
-            return;
-        }
-
-        // 帯は一気に開き、文字は横から滑り込む。最後は薄れて消える。
-        _cutInAge += delta;
-        var open = 1f - Mathf.Exp(-_cutInAge * 28f);
-        _cutIn.PivotOffset = _cutIn.Size * 0.5f;
-        _cutIn.Scale = new Vector2(1f, open);
-        _cutInLabel.Position = new Vector2((1f - open) * -420f, 0f);
-        _cutIn.Modulate = Colors.White with { A = Mathf.Clamp(_cutInRemaining / 0.2f, 0f, 1f) };
-    }
-
-    private void BuildCutIn()
-    {
-        _cutInStyle = new StyleBoxFlat { BorderColor = new Color(1f, 1f, 1f, 0.85f), BorderWidthTop = 3, BorderWidthBottom = 3 };
-        var panel = new Panel { Name = "CutIn", Visible = false, MouseFilter = Control.MouseFilterEnum.Ignore };
-        panel.AddThemeStyleboxOverride("panel", _cutInStyle);
-        AddChild(panel);
-        panel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.TopWide);
-        panel.OffsetTop = 118f;
-        panel.OffsetBottom = 118f + CutInHeight;
-        _cutIn = panel;
-
-        _cutInLabel = new Label
-        {
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        _cutInLabel.AddThemeFontSizeOverride("font_size", 56);
-        _cutInLabel.AddThemeConstantOverride("outline_size", 14);
-        _cutInLabel.AddThemeColorOverride("font_outline_color", new Color(0f, 0f, 0f, 0.85f));
-        panel.AddChild(_cutInLabel);
-        _cutInLabel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
     }
 
     private void BuildStatusPanel()
