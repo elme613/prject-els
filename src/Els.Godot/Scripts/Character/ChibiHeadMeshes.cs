@@ -6,12 +6,15 @@ namespace Els.Game.Character;
 /// <summary>頭・髪・帽子のメッシュ。原点は頭の中心、-Z が正面。髪と帽子は、頭の表面を少し膨らませた面に沿わせて作る。</summary>
 internal static class ChibiHeadMeshes
 {
-    /// <summary>顔テクスチャが覆う幅と高さ(m)。大きな目を丸い頬の内側に、口をあごの上に収める。</summary>
-    private const float FaceWidth = 0.366f;
-    private const float FaceHeight = 0.366f;
+    /// <summary>顔テクスチャが覆う幅と高さ(m)。目尻が横髪の際に、口があごのすぐ上に来る大きさにする。</summary>
+    private const float FaceWidth = 0.406f;
+    private const float FaceHeight = 0.396f;
 
     /// <summary>顔の絵の中心の高さ。</summary>
-    private const float FaceLift = -0.002f;
+    private const float FaceLift = -0.009f;
+
+    /// <summary>あご先へ向けて絵を詰め始める位置。絵の中心から下への距離を、絵の高さに対する割合で表す。</summary>
+    private const float ChinEase = 0.2f;
 
     /// <summary>顔の絵を頭の丸みに巻き付ける割合（0で正面からの平面投影）と、その半径。</summary>
     private const float FaceWrap = 0.2f;
@@ -106,16 +109,20 @@ internal static class ChibiHeadMeshes
         return b.Build();
     }
 
-    /// <summary>ほぼ正面を向く法線。平らな顔に合わせ、あごや頬に濃い影が出ないようにする。</summary>
-    private static Vector3 GetFaceNormal(Vector3 point) => new Vector3(point.X * 0.7f, (point.Y + 0.03f) * 0.7f, point.Z - 0.1f).Normalized();
+    /// <summary>実際の面より少し正面を向く法線。頬の片側へ柔らかく陰らせながら、あごに濃い影が出ないようにする。</summary>
+    private static Vector3 GetFaceNormal(Vector3 point) => new Vector3(point.X * 0.95f, (point.Y + 0.03f) * 0.75f, point.Z - 0.06f).Normalized();
 
     /// <summary>正面からの平面投影に少しだけ丸みを足す。斜めから見ても目鼻が歪みにくい。</summary>
     private static Vector2 ToFaceUv(Vector3 point)
     {
         var across = Mathf.Lerp(point.X, Mathf.Atan2(point.X, -point.Z) * FaceWrapRadius, FaceWrap);
 
+        // 口から下は少し詰めて、大きく開けた口があご先へはみ出さないようにする。
+        var up = (point.Y - FaceLift) / FaceHeight;
+        up += Mathf.Min(up + ChinEase, 0f) * 0.2f;
+
         // 正面から見た人の左右に合わせるので、体の右(+X)が画像の左になる。
-        return new Vector2(0.5f - (across / FaceWidth), 0.5f - ((point.Y - FaceLift) / FaceHeight));
+        return new Vector2(0.5f - (across / FaceWidth), 0.5f - up);
     }
 
     /// <summary>髪に覆われる後頭部と、髪型ごとの前髪・後ろ髪。</summary>
@@ -213,23 +220,23 @@ internal static class ChibiHeadMeshes
     /// <summary>前髪の束。</summary>
     /// <param name="Azimuth">付け根の向き（度）。</param>
     /// <param name="Width">付け根の幅の半分（度）。</param>
-    /// <param name="TipY">毛先の高さ。まぶたの上端は約0、瞳の中心は約 -0.05。</param>
+    /// <param name="TipY">毛先の高さ。まぶたの上端は約0.02、瞳の中心は約 -0.05。</param>
     /// <param name="Lift">浮かせる割合。隣の束の上に重ねるときに大きくする。</param>
     private readonly record struct Bang(float Azimuth, float Width, float TipAzimuth, float TipY, float Lift = 0f);
 
-    /// <summary>まぶたに少しかかる前髪と、頬を左右から包む太い横髪。</summary>
+    /// <summary>まぶたの上で軽く分かれる前髪と、頬を左右から包む太い横髪。</summary>
     private static void BuildBangs(LowPolyMeshBuilder b, ChibiAppearance look)
     {
         var hair = look.HairColor;
 
-        // 中央の太い束を眉間へ深く垂らし、左右の束は目尻へ流す。間のすき間から瞳をのぞかせる。
+        // 中央の太い束を眉間へ垂らし、左右の束は目尻へ流す。間のすき間からまぶたと上まつ毛を見せる。
         ReadOnlySpan<Bang> bangs = look.Hair switch
         {
-            HairStyle.Bob => [new(-52f, 21f, -63f, -0.018f), new(53f, 21f, 64f, -0.022f), new(27f, 19f, 34f, 0.02f), new(-4f, 27f, -5f, -0.034f, 0.035f), new(17f, 9f, 20f, 0.002f, 0.055f)],
-            HairStyle.Short => [new(-52f, 20f, -54f, -0.002f), new(-27f, 19f, -17f, 0.004f, 0.03f), new(53f, 20f, 64f, -0.018f), new(6f, 25f, 15f, -0.022f, 0.045f), new(33f, 17f, 42f, 0.016f, 0.02f)],
-            HairStyle.TwinBuns => [new(-52f, 21f, -63f, -0.014f), new(52f, 21f, 63f, -0.014f), new(-19f, 21f, -28f, 0.014f, 0.02f), new(13f, 24f, 3f, -0.032f, 0.04f)],
-            HairStyle.TwinBraids => [new(-52f, 21f, -64f, -0.014f), new(52f, 21f, 64f, -0.014f), new(24f, 21f, 34f, 0.016f, 0.015f), new(-10f, 27f, -3f, -0.024f, 0.045f)],
-            _ => [new(-52f, 20f, -63f, -0.016f), new(52f, 21f, 63f, -0.014f), new(-28f, 18f, -34f, 0.014f, 0.015f), new(10f, 28f, 4f, -0.03f, 0.045f), new(-13f, 9f, -17f, 0f, 0.055f)],
+            HairStyle.Bob => [new(-52f, 21f, -63f, 0f), new(53f, 21f, 64f, -0.002f), new(27f, 19f, 34f, 0.03f), new(-4f, 24f, -5f, -0.014f, 0.035f), new(17f, 9f, 20f, 0.016f, 0.055f)],
+            HairStyle.Short => [new(-52f, 20f, -54f, 0.01f), new(-27f, 19f, -17f, 0.018f, 0.03f), new(53f, 20f, 64f, 0f), new(6f, 23f, 15f, -0.006f, 0.045f), new(33f, 17f, 42f, 0.027f, 0.02f)],
+            HairStyle.TwinBuns => [new(-52f, 21f, -63f, 0.004f), new(52f, 21f, 63f, 0.004f), new(-19f, 20f, -28f, 0.026f, 0.02f), new(13f, 22f, 3f, -0.013f, 0.04f)],
+            HairStyle.TwinBraids => [new(-52f, 21f, -64f, 0.004f), new(52f, 21f, 64f, 0.004f), new(24f, 20f, 34f, 0.028f, 0.015f), new(-10f, 24f, -3f, -0.008f, 0.045f)],
+            _ => [new(-52f, 20f, -63f, 0.002f), new(52f, 21f, 63f, 0.004f), new(-28f, 18f, -34f, 0.026f, 0.015f), new(10f, 25f, 4f, -0.012f, 0.045f), new(-13f, 9f, -17f, 0.014f, 0.055f)],
         };
         foreach (var bang in bangs)
         {

@@ -9,7 +9,7 @@ namespace Els.Game.Character;
 /// なければ起動時に自動で描いて使い回す。
 /// </summary>
 /// <remarks>
-/// 画像は頭の正面の幅・高さとも約38cm（拡大前の頭のメッシュで36.6cm）に対応し、中央がほぼ頭の中心、左右は見る側から見たとおりの向き。
+/// 画像は頭の正面の幅・高さとも約42cm（拡大前の頭のメッシュで約40cm）に対応し、中央がほぼ頭の中心、左右は見る側から見たとおりの向き。
 /// 肌は頭のメッシュ側の色なので、目・眉・口・頬だけを描いて残りは透明にする。
 /// </remarks>
 public static class FaceTextureGenerator
@@ -18,11 +18,11 @@ public static class FaceTextureGenerator
     private const string Directory = "res://Textures/Faces";
 
     /// <summary>目の中心の位置（画像の幅を1、中央を原点とする）。</summary>
-    private const float EyeX = 0.2f;
+    private const float EyeX = 0.225f;
     private const float EyeY = -0.085f;
 
     /// <summary>目の大きさ。引きのカメラでも表情が読めるよう、大きめに描く。</summary>
-    private const float EyeScale = 1.14f;
+    private const float EyeScale = 1.08f;
 
     private static readonly Color Ink = new("2b1a22");
     private static readonly Color White = new("fffdf8");
@@ -232,7 +232,7 @@ public static class FaceTextureGenerator
     {
         foreach (var side in (ReadOnlySpan<int>)[-1, 1])
         {
-            c.Place(side * 0.265f, -0.225f, side);
+            c.Place(side * 0.27f, -0.238f, side);
             c.Fill(Blush, p => Ellipse(p, Vector2.Zero, new(0.07f, 0.036f)), softness: 0.03f);
             if (expression == FaceExpression.Hurt)
             {

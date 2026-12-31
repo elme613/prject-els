@@ -92,8 +92,8 @@ internal static class LowPolyShader
             float sky = (INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).y * 0.5 + 0.5;
             vec3 ambient = shadow_tint * mix(0.54, 0.74, sky);
 
-            // 肌の影は、赤みを残した明るい色にする。
-            ambient = mix(ambient, vec3(0.62, 0.53, 0.58), step(0.5, face_mask));
+            // 肌の影は、赤みを残した暖かい色にする。
+            ambient = mix(ambient, vec3(0.53, 0.43, 0.465), step(0.5, face_mask));
             float dim = mix(freeze_dim, 1.0, dim_exempt);
             EMISSION = (ALBEDO * ambient + glow_color * glow * 0.2) * dim;
 
@@ -107,9 +107,9 @@ internal static class LowPolyShader
             float ramp = smoothstep(0.38, 0.68, half_lambert) * 0.72 + half_lambert * 0.28;
             float shade = 0.12;
             if (face_mask > 0.5) {
-                // 帽子や前髪の落とす影が、目元を暗くしすぎないようにする。
-                ramp = mix(0.40, 0.80, smoothstep(0.3, 0.8, half_lambert));
-                shade = 0.45;
+                // 頬の丸みと、帽子や前髪の落ち影をほんのり見せる。目元が沈まないよう、ほかの面より影を浅くする。
+                ramp = mix(0.26, 0.84, smoothstep(0.45, 0.88, half_lambert));
+                shade = 0.22;
             }
             DIFFUSE_LIGHT += ramp * mix(shade, 1.0, ATTENUATION) * light_tint * LIGHT_COLOR / PI * light_strength
                 * mix(freeze_dim, 1.0, dim_exempt);
