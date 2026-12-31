@@ -102,7 +102,7 @@ public partial class FighterView3D : Node3D
     private const float ActionSharpness = 45f;
 
     /// <summary>名前を出す高さ。帽子の耳に重ならない位置にする。</summary>
-    private const float NameTagHeight = 2.05f;
+    private const float NameTagHeight = 1.98f;
     private const float NameTagRowHeight = 0.27f;
 
     private Node3D _pose = null!;

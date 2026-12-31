@@ -29,8 +29,8 @@ internal readonly record struct ChibiPose(
     float HeadYaw);
 
 /// <summary>
-/// 約3頭身の着せ替えキャラ。<see cref="ChibiAppearance"/> から全部品のメッシュを作り、関節の階層に組み立てる。
-/// 原点が足元、-Z が正面。帽子を除く頭頂は約1.37m、あごは約0.93m。
+/// 約3.5頭身の着せ替えキャラ。<see cref="ChibiAppearance"/> から全部品のメッシュを作り、関節の階層に組み立てる。
+/// 原点が足元、-Z が正面。帽子とアホ毛を除く頭頂は約1.32m、あごは約0.95m（腰を落とした待機の姿勢では約1.28m と約0.91m）。
 /// </summary>
 public partial class ChibiRig3D : Node3D
 {
@@ -43,10 +43,10 @@ public partial class ChibiRig3D : Node3D
     private const float NeckY = 0.257f;
 
     /// <summary>首の付け根から頭の中心まで。</summary>
-    private const float HeadCenterY = 0.185f;
+    private const float HeadCenterY = 0.178f;
 
-    /// <summary>頭・髪・帽子の拡大率。頭のメッシュは高さ約34cmで作ってある。</summary>
-    private const float HeadScale = 1.16f;
+    /// <summary>頭・髪・帽子の拡大率。頭のメッシュは、あごから髪の頭頂まで約35cmで作ってある。</summary>
+    private const float HeadScale = 1.04f;
 
     private const float BlinkDuration = 0.13f;
 
