@@ -77,6 +77,7 @@ public partial class AreaBarrier3D : Node3D
         var frame = stage.SampleFrame(S);
         var grown = locked ? _strength : 1f;
         Transform = new Transform3D(
-            new Basis(frame.Tangent, Vector3.Up, frame.Lateral).ScaledLocal(new Vector3(1f, grown, 1f)), frame.Position + (frame.Tangent * (Outward * Clearance)));
+            new Basis(frame.Tangent, Vector3.Up, frame.Lateral).ScaledLocal(new Vector3(1f, grown, 1f)),
+            frame.Position + (frame.Tangent * (Outward * Clearance)) + (Vector3.Up * stage.Map.GetGroundY(S + (Outward * Clearance))));
     }
 }

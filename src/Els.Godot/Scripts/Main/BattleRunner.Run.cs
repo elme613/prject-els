@@ -108,6 +108,7 @@ public partial class BattleRunner
         }
 
         _training = false;
+        ResetStage();
         _runRules = new RunRules(Stage.Map, _spec, Save!.Meta.Upgrades);
         var run = new RunSnapshot();
         RunSim.Start(_runRules, (uint)Random.Shared.NextInt64(), run);
@@ -134,7 +135,7 @@ public partial class BattleRunner
         _wipeoutDimActive = false;
         ResetGlitch();
         ShowBoss(NodeKind.EliteBoss);
-        Stage.ResetToDefaultStage();
+        ResetStage();
         CloseRunOverlays();
         BattleHud.InRun = false;
         BattleHud.Dungeon.RunFloor = null;
@@ -160,7 +161,10 @@ public partial class BattleRunner
         ResetGlitch();
         ShowBoss(run.Run.Node);
         var floorMap = _runRules.GetActiveMap(run.Run);
-        Stage.ApplyProceduralStage(run.Run.Seed, run.Run.Floor, floorMap.Platforms, floorMap.MidSplit);
+        Stage.ApplyProceduralStage(
+            run.Run.Seed, run.Run.Floor, floorMap.Platforms, floorMap.MidSplit, floorMap.GroundProfile, run.Run.Chapter, run.Run.Node,
+            (floorMap.MinS, floorMap.MaxS));
+        ApplyStageTheme();
         ApplyRunSpecs(run);
         BattleHud.Dungeon.RunFloor = run.Run.Floor;
         BattleHud.ShowBuild(run.Run.Cards);
@@ -226,9 +230,11 @@ public partial class BattleRunner
         HoldFrame();
         if (run.Run.SubPhase == RunSubPhase.WipeoutTransition
             && run.Run.PhaseTicks >= RunRules.WipeoutTicks - 1
-            && run.Run.Stage == RunRules.StagesPerChapter - 1)
+            && run.Run.Stage >= RunRules.StagesPerChapter - 1
+            && !_runRules.CanDraft(run.Run))
         {
-            // X-3 は次のティックで X-4 へ移るので、進める前に幕を閉じる。行き先やカードの選択へ入る他のステージは、幕を挟まない。
+            // 全カードが上限なら、次のティックでカード選択を飛ばして X-8 以降の戦闘へ移るので、進める前に幕を閉じる。
+            // 選択の画面へ入る普段の突破では、幕を挟まない。
             ChangeFloor(run, () =>
             {
                 FinishWipeout(run);
@@ -306,7 +312,7 @@ public partial class BattleRunner
         bool Advance() => RunSim.ChooseRoute(_runRules, run, slot);
     }
 
-    /// <summary>特殊ノードを終える。X-2 なら続けて X-3 の行き先を選ぶマップを開き、X-3 なら幕を挟んで X-4 へ進む。</summary>
+    /// <summary>特殊ノードを終える。X-2〜X-6 なら続けて次の行き先を選ぶマップを開き、X-7 なら幕を挟んで X-8 へ進む。</summary>
     private void CompleteSpecialNode()
     {
         if (_run is not { } run || _isChangingFloor || !run.Run.IsInSpecialNode)
@@ -323,7 +329,12 @@ public partial class BattleRunner
             BattleHud.Flash(color);
         }
 
-        bool Advance() => RunSim.CompleteSpecialNode(_runRules, run);
+        bool Advance()
+        {
+            // 転職・スキル強化を選ぶ画面ができるまでは、休憩では何も選ばずに進むと回復を使ったことにする。
+            RunSim.UseRestHeal(_runRules, run);
+            return RunSim.CompleteSpecialNode(_runRules, run);
+        }
     }
 
     /// <summary>背景は止めたまま、幕を挟まずにランを進め、次の選択画面へ切り替える。</summary>
@@ -338,7 +349,15 @@ public partial class BattleRunner
         }
 
         // 背景のカメラが動かないよう、次の戦闘で入口に立つまでは元の場所に居させる。回復した分だけは反映する。
-        player = standing with { Hp = player.Hp, Mp = player.Mp };
+        player = standing with
+        {
+            Hp = player.Hp,
+            Mp = player.Mp,
+            SkillCd0 = player.SkillCd0,
+            SkillCd1 = player.SkillCd1,
+            SkillCd2 = player.SkillCd2,
+            SkillCd3 = player.SkillCd3,
+        };
         HoldFrame();
         LoadRun(run);
         UpdateBgm();
@@ -484,10 +503,21 @@ public partial class BattleRunner
         }
     }
 
+    /// <summary>選んだカードを取る。次が行き先の選択なら幕を挟まずマップを開き、戦闘なら幕を挟んで次のフロアへ進む。</summary>
     private void ChooseCard(int slot)
     {
         if (_run is not { } run)
         {
+            return;
+        }
+
+        if (!_isChangingFloor && run.Run.Stage < RunRules.StagesPerChapter - 1 && RunSim.ChooseDraft(_runRules, run, slot))
+        {
+            _draft.Close();
+            ApplyRunSpecs(run);
+            BattleHud.ShowBuild(run.Run.Cards);
+            LoadRun(run);
+            OpenPausedOverlay(run);
             return;
         }
 

@@ -19,7 +19,4 @@ public enum InputButtons : uint
 
     /// <summary>押し続けている間、方向入力でダッシュする（既定は Shift）。</summary>
     Dash = 1u << 11,
-
-    /// <summary>やる気スタックを消費して本気モードになる（既定は Ctrl）。</summary>
-    SeriousMode = 1u << 12,
 }

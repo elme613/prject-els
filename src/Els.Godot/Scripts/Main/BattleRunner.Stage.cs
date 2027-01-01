@@ -66,7 +66,7 @@ public partial class BattleRunner
         ref readonly var player = ref _current[_localPlayer];
         for (var i = 0; i < 4; i++)
         {
-            _particles.SpawnBurst(Stage, player.S, player.Y + 0.25f + (i * 0.4f), color, count: 9, speed: 3.6f, size: 0.075f, life: 0.5f, rise: 0.4f);
+            _particles.SpawnBurst(Stage, player.S, player.Y + 0.25f + (i * 0.4f), player.DepthLane, color, count: 9, speed: 3.6f, size: 0.075f, life: 0.5f, rise: 0.4f);
         }
     }
 
@@ -132,20 +132,21 @@ public partial class BattleRunner
 
     private void PlayHazardImpact(StageHazard hazard)
     {
-        var ground = Stage.Map.GroundY;
         Audio.PlayHazardImpact();
         if (hazard.Kind == StageHazardKind.CrystalFall)
         {
-            _shockwaves.SpawnArrival(Stage, hazard.S, ground, CrystalImpactColor, 1.5f);
-            _particles.SpawnBurst(Stage, hazard.S, ground + 0.3f, CrystalImpactColor, count: 80, speed: 5.5f, size: 0.1f, life: 0.6f, rise: 0.7f);
+            var ground = Stage.Map.GetGroundY(hazard.S);
+            _shockwaves.SpawnArrival(Stage, hazard.S, ground, 0, CrystalImpactColor, 1.5f);
+            _particles.SpawnBurst(Stage, hazard.S, ground + 0.3f, 0, CrystalImpactColor, count: 80, speed: 5.5f, size: 0.1f, life: 0.6f, rise: 0.7f);
             CameraRig.AddHitShake(CrystalShake);
             return;
         }
 
         for (var s = hazard.S - hazard.HalfWidth + (WaveBurstSpacing * 0.5f); s < hazard.S + hazard.HalfWidth; s += WaveBurstSpacing)
         {
-            _shockwaves.SpawnArrival(Stage, s, ground, WaveColor, 0.9f);
-            _particles.SpawnBurst(Stage, s, ground + 0.4f, WaveColor, count: 70, speed: 6f, size: 0.1f, life: 0.6f, rise: 0.8f);
+            var ground = Stage.Map.GetGroundY(s);
+            _shockwaves.SpawnArrival(Stage, s, ground, 0, WaveColor, 0.9f);
+            _particles.SpawnBurst(Stage, s, ground + 0.4f, 0, WaveColor, count: 70, speed: 6f, size: 0.1f, life: 0.6f, rise: 0.8f);
         }
 
         CameraRig.AddHitShake(WaveShake);
@@ -154,7 +155,7 @@ public partial class BattleRunner
     // --- デバッグ用のステージジャンプ ---
     private void AddRunJumps()
     {
-        foreach (var (text, chapter, stage) in (ReadOnlySpan<(string, int, int)>)[("1-1", 1, 1), ("1-3 精鋭", 1, 3), ("1-4 大型", 1, 4), ("8-4", 8, 4)])
+        foreach (var (text, chapter, stage) in (ReadOnlySpan<(string, int, int)>)[("1-1", 1, 1), ("1-7", 1, 7), ("1-8 大型", 1, 8), ("3-8 大型", 3, 8)])
         {
             _options.AddRunJump(text, () => JumpToStage(chapter, stage));
             if (stage == 1)
@@ -189,31 +190,12 @@ public partial class BattleRunner
         }
     }
 
-    /// <summary>1-1 を突破した直後まで進め、X-2 の行き先を選ぶマップを開く。</summary>
+    /// <summary>1-1 を突破してカードを選び終えた所まで進め、1-2 の行き先を選ぶマップを開く。</summary>
     private void JumpToRoute()
     {
         if (_run is { Run.IsFinished: false } run)
         {
-            ChangeFloor(run, () => AdvanceToRoute(run));
+            ChangeFloor(run, () => RunSim.DebugJumpToRoute(_runRules, run, 1, 1));
         }
-    }
-
-    private bool AdvanceToRoute(RunSnapshot run)
-    {
-        if (!RunSim.DebugJumpToStage(_runRules, run, 1, 1))
-        {
-            return false;
-        }
-
-        var map = _runRules.GetActiveMap(run.Run);
-        for (var i = RunRules.FirstMinion; i < RunRules.FighterCount; i++)
-        {
-            run.Fighters[i] = FighterState.CreateVanished(map, map.MaxS) with { AttackInstanceId = run.Fighters[i].AttackInstanceId };
-        }
-
-        // WIPEOUT 演出の最後の1ティックだけを進め、行き先の抽選は本来の流れに任せる。
-        (run.Run.Phase, run.Run.SubPhase, run.Run.PhaseTicks) = (RunPhase.Intermission, RunSubPhase.WipeoutTransition, RunRules.WipeoutTicks - 1);
-        FinishWipeout(run);
-        return true;
     }
 }

@@ -18,24 +18,6 @@ public record struct FighterState
     /// <summary><see cref="MpGainBuffTimer"/> が残っている間の、MP回収量の倍率。</summary>
     public const float MpGainBuffScale = 2f;
 
-    /// <summary>やる気ゲージが満タンになる量。満タンでスタックが1つ溜まる。</summary>
-    public const float MotivationGaugeMax = 100f;
-
-    /// <summary>やる気スタックの最大数。</summary>
-    public const int MaxMotivationStacks = 3;
-
-    /// <summary>本気モードへの変身にかかるティック数（0.5秒）。この間は暗転し、本人も動けない。</summary>
-    public const int SeriousTransformTicks = 30;
-
-    /// <summary>本気モード発動時の暗転のティック数（全体で1秒）。変身を引いた30fが、本人の有利フレームになる。</summary>
-    public const int SeriousFreezeTicks = 60;
-
-    /// <summary>本気モードの持続ティック数（20秒）。</summary>
-    public const int SeriousModeTicks = 1200;
-
-    /// <summary>本気モード中の与ダメージ倍率。</summary>
-    public const float SeriousDamageScale = 1.25f;
-
     /// <summary>コアが露出している間の、被ダメージの倍率。</summary>
     public const float CoreExposedDamageScale = 1.5f;
 
@@ -53,6 +35,9 @@ public record struct FighterState
     public float Y;
     public float VelS;
     public float VelY;
+
+    /// <summary>奥行きレーン（0 = 手前/メイン、1 = 奥/上ルート）。道中分岐（<see cref="MidSplitDef"/>）の中でだけ 1 になる。</summary>
+    public byte DepthLane;
 
     /// <summary>向き。+1 = s増加方向、-1 = s減少方向。</summary>
     public int Facing;
@@ -147,9 +132,6 @@ public record struct FighterState
     public InputButtons SkillBufferButton;
     public int SkillBufferTimer;
 
-    /// <summary>先行入力された本気モードの残りティック。スキルと同じくコマンド行動をキャンセルできる。</summary>
-    public int SeriousBufferTimer;
-
     public InputButtons AttackBufferButton;
     public int AttackBufferTimer;
 
@@ -174,6 +156,12 @@ public record struct FighterState
     /// <summary>次に着地したときダウンするか。</summary>
     public bool WillKnockdown;
 
+    /// <summary>
+    /// 無敵にならないダウン（<see cref="FighterSpec.UsesSuperArmorDown"/>）の最中か。ダウンが確定した瞬間から、
+    /// 起き上がって行動できるようになるまで続く。この間は怯まず、被ダメージが <see cref="FighterSpec.DownDamageReduction"/> だけ減る。
+    /// </summary>
+    public bool SuperArmorDown;
+
     /// <summary>次に着地したとき一度跳ね返るか（叩き落とし）。</summary>
     public bool BounceOnLanding;
 
@@ -188,18 +176,6 @@ public record struct FighterState
     /// <summary>攻撃を当てたとき・受けたときのMP回収量が増える残りティック。</summary>
     public int MpGainBuffTimer;
 
-    /// <summary>やる気ゲージ（0〜<see cref="MotivationGaugeMax"/>）。満タンでスタックが1つ溜まり、ゲージは0に戻る。</summary>
-    public float MotivationGauge;
-
-    /// <summary>溜まっているやる気スタック（最大 <see cref="MaxMotivationStacks"/>）。</summary>
-    public int MotivationStacks;
-
-    /// <summary>本気モードへの変身の残りティック。0 より大きい間は動けない。</summary>
-    public int SeriousTransformTimer;
-
-    /// <summary>本気モードの残りティック。変身が終わってから減り始める。</summary>
-    public int SeriousModeTimer;
-
     /// <summary>着地した瞬間に衝撃波を出す技を出しているか。技が終わっても着地まで残る。</summary>
     public bool PendingLandingShockwave;
 
@@ -208,33 +184,6 @@ public record struct FighterState
 
     /// <summary>アーマゲドンブレードの巨大な剣が残る残りティック（30秒）。見た目だけに効く。</summary>
     public int GiantSwordTimer;
-
-    /// <summary>本気モード中か（変身中は含まない）。</summary>
-    public readonly bool IsSeriousMode => SeriousModeTimer > 0 && SeriousTransformTimer <= 0;
-
-    /// <summary>今の与ダメージ倍率。</summary>
-    public readonly float DamageScale => IsSeriousMode ? SeriousDamageScale : 1f;
-
-    /// <summary>やる気ゲージを増やす。満タンごとにスタックが溜まり、最大まで溜まるとゲージも満タンで止まる。</summary>
-    public void AddMotivation(float amount)
-    {
-        if (amount <= 0f || MotivationStacks >= MaxMotivationStacks)
-        {
-            return;
-        }
-
-        MotivationGauge += amount;
-        while (MotivationGauge >= MotivationGaugeMax && MotivationStacks < MaxMotivationStacks)
-        {
-            MotivationGauge -= MotivationGaugeMax;
-            MotivationStacks++;
-        }
-
-        if (MotivationStacks >= MaxMotivationStacks)
-        {
-            MotivationGauge = MotivationGaugeMax;
-        }
-    }
 
     /// <summary>
     /// 杖を持って地上で立ち止まっているティック数。<see cref="FighterSpec.MeditationStartTicks"/> に達すると集中モードに入り、
@@ -267,11 +216,12 @@ public record struct FighterState
     public readonly bool IsVanished => IsDefeated && Locomotion == FighterLocomotionState.Down && DownTimer <= 0;
 
     /// <summary>被弾してものけぞらず、行動を続けられるか。</summary>
-    public readonly bool IsSuperArmor => MoveSuperArmor || SuperArmorTimer > 0;
+    public readonly bool IsSuperArmor => MoveSuperArmor || SuperArmorTimer > 0 || SuperArmorDown;
 
     public readonly bool IsInvincible =>
         InvincibleTimer > 0 || IsDefeated
-        || Locomotion is FighterLocomotionState.Down or FighterLocomotionState.Wakeup or FighterLocomotionState.Roll;
+        || Locomotion == FighterLocomotionState.Roll
+        || (!SuperArmorDown && Locomotion is (FighterLocomotionState.Down or FighterLocomotionState.Wakeup));
 
     /// <summary>のけぞり〜起き上がりの、操作を受け付けない状態か。</summary>
     public readonly bool IsReacting => Locomotion is FighterLocomotionState.Hitstun or FighterLocomotionState.Launch
@@ -318,8 +268,6 @@ public record struct FighterState
     {
         Hp = spec.MaxHp;
         Mp = spec.MaxMp;
-        MotivationGauge = MotivationGaugeMax;
-        MotivationStacks = MaxMotivationStacks;
     }
 
     /// <summary>本床の上に立った初期状態を作る。</summary>
@@ -329,9 +277,9 @@ public record struct FighterState
         Team = team,
         Hp = hp ?? FighterSpec.Default.MaxHp,
         S = map.ClampS(s),
-        Y = map.GroundY,
+        Y = map.GetGroundY(map.ClampS(s)),
         SpawnS = map.ClampS(s),
-        SpawnY = map.GroundY,
+        SpawnY = map.GetGroundY(map.ClampS(s)),
         Facing = facing < 0 ? -1 : 1,
         Grounded = true,
         Locomotion = FighterLocomotionState.Idle,

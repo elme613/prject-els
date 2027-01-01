@@ -29,12 +29,14 @@ internal static class SceneryMeshes
         var b = new LowPolyMeshBuilder(seed) { ValueJitter = 0.09f, HueJitter = 0.014f };
         var bend = Range(random, -0.25f, 0.25f);
         b.Tint = TintTrunk;
+        b.Surface = SurfaceKind.Bark;
         b.Loft(
             7, Bark,
             [
                 new(-0.3f, 0.36f, 0.36f), new(0.12f, 0.25f, 0.25f), new(0.9f, 0.17f, 0.17f, bend * 0.4f), new(1.8f, 0.13f, 0.13f, bend), new(2.4f, 0.09f, 0.09f, bend * 1.3f),
             ]);
         b.Wobble = 0.1f;
+        b.Surface = SurfaceKind.Leaf;
         var leaf = Leaves[random.Next(Leaves.Length)];
         AddFoliage(b, new Vector3(bend, 2.5f, 0f), new Vector3(1.25f, 0.95f, 1.15f), leaf, 1.5f, 4f);
         AddFoliage(b, new Vector3(bend - 0.7f, 2.15f, 0.25f), new Vector3(0.8f, 0.62f, 0.75f), leaf.Lerp(DeepLeaf, 0.1f), 1.5f, 4f);
@@ -50,8 +52,10 @@ internal static class SceneryMeshes
         var random = new Random(seed);
         var b = new LowPolyMeshBuilder(seed) { ValueJitter = 0.09f, HueJitter = 0.014f };
         b.Tint = TintTrunk;
+        b.Surface = SurfaceKind.Bark;
         b.Loft(6, Bark, [new(-0.3f, 0.26f, 0.26f), new(1.3f, 0.15f, 0.15f)]);
         b.Wobble = 0.05f;
+        b.Surface = SurfaceKind.Leaf;
         var leaf = new Color("668f5c").Lerp(Leaves[random.Next(Leaves.Length)], 0.22f);
         for (var i = 0; i < tiers; i++)
         {
@@ -79,7 +83,7 @@ internal static class SceneryMeshes
     public static ArrayMesh BuildBush(int seed)
     {
         var random = new Random(seed);
-        var b = new LowPolyMeshBuilder(seed) { ValueJitter = 0.09f, HueJitter = 0.014f, Wobble = 0.05f };
+        var b = new LowPolyMeshBuilder(seed) { ValueJitter = 0.09f, HueJitter = 0.014f, Wobble = 0.05f, Surface = SurfaceKind.Leaf };
         var leaf = BushLeaves[seed % BushLeaves.Length];
         AddFoliage(b, new Vector3(0f, 0.3f, 0f), new Vector3(0.6f, 0.45f, 0.5f), leaf, -0.1f, 0.85f);
         AddFoliage(b, new Vector3(-0.5f, 0.2f, 0.12f), new Vector3(0.4f, 0.32f, 0.38f), leaf.Lerp(DeepLeaf, 0.1f), -0.1f, 0.85f);
@@ -193,6 +197,31 @@ internal static class SceneryMeshes
         return b.Build();
     }
 
+    /// <summary>切り石を互い違いに積んだ、上の方の崩れた石垣。長さは約3.2m、高さは1m前後。</summary>
+    public static ArrayMesh BuildWall(int seed)
+    {
+        const float half = 1.6f;
+        var random = new Random(seed);
+        var b = new LowPolyMeshBuilder(seed) { ValueJitter = 0.08f, Wobble = 0.022f, Tint = TintRuin };
+        for (var row = 0; row < 4; row++)
+        {
+            // 上の段ほど両端から崩れて短くなる。
+            var from = -half + (row * Range(random, 0.1f, 0.5f));
+            var to = half - (row * Range(random, 0.1f, 0.5f));
+            for (var x = from + (row % 2 * 0.2f); x < to - 0.25f;)
+            {
+                var length = Mathf.Min(Range(random, 0.5f, 0.85f), to - x);
+                var color = random.NextSingle() < 0.3f ? Stone.Lerp(Moss, 0.4f) : Stone.Lerp(row == 0 ? DarkStone : PaleStone, random.NextSingle());
+                AddBlock(b, new Vector3(x + (length * 0.5f), 0.02f + (row * 0.3f), Range(random, -0.03f, 0.03f)), new Vector3(length - 0.02f, 0.31f, 0.52f), color, 0.05f);
+                x += length;
+            }
+        }
+
+        AddMossCap(b, new Vector3(Range(random, -0.5f, 0.5f), 1.08f, 0f), 0.34f);
+        AddMossCap(b, new Vector3(-1.2f, 0.34f, 0.2f), 0.26f);
+        return b.Build();
+    }
+
     /// <summary>崩れて転がった切り石の山。</summary>
     public static ArrayMesh BuildRubble(int seed)
     {
@@ -216,7 +245,7 @@ internal static class SceneryMeshes
     public static ArrayMesh BuildBoulder(int seed)
     {
         var random = new Random(seed);
-        var b = new LowPolyMeshBuilder(seed) { ValueJitter = 0.08f, Wobble = 0.13f };
+        var b = new LowPolyMeshBuilder(seed) { ValueJitter = 0.08f, Wobble = 0.13f, Surface = SurfaceKind.Rock };
         var rock = DarkStone.Lerp(new Color("b99c78"), 0.4f);
         b.Tint = (point, color) => color.Lerp(new Color("8c7659"), Mathf.Clamp(0.4f - (point.Y * 0.45f), 0f, 0.4f));
         b.Icosphere(new Vector3(0f, 0.55f, 0f), new Vector3(1f, 0.95f, 0.9f), rock, 1);
@@ -226,6 +255,7 @@ internal static class SceneryMeshes
 
         // 苔は1枚の帽子ではなく、大小のこぶを重ねて、ふちが岩肌へ垂れるように盛る。
         b.Wobble = 0.06f;
+        b.Surface = SurfaceKind.Moss;
         AddFoliage(b, new Vector3(0f, 1.1f, 0f), new Vector3(0.8f, 0.42f, 0.72f), Moss, 0.5f, 1.7f);
         for (var i = 0; i < 6; i++)
         {
@@ -242,7 +272,7 @@ internal static class SceneryMeshes
     public static ArrayMesh BuildMushrooms(int seed, Color cap)
     {
         var random = new Random(seed);
-        var b = new LowPolyMeshBuilder(seed) { Tint = (point, color) => color.Lightened(Mathf.Clamp((point.Y - 0.25f) * 0.5f, 0f, 0.12f)) };
+        var b = new LowPolyMeshBuilder(seed) { Surface = SurfaceKind.Smooth, Tint = (point, color) => color.Lightened(Mathf.Clamp((point.Y - 0.25f) * 0.5f, 0f, 0.12f)) };
         for (var i = 0; i < 3; i++)
         {
             var size = 1f - (i * 0.28f);
@@ -271,7 +301,7 @@ internal static class SceneryMeshes
     public static ArrayMesh BuildGrass(int seed)
     {
         var random = new Random(seed);
-        var b = new LowPolyMeshBuilder(seed) { ValueJitter = 0.12f, HueJitter = 0.02f, Tint = TintBlade };
+        var b = new LowPolyMeshBuilder(seed) { ValueJitter = 0.12f, HueJitter = 0.02f, Tint = TintBlade, Surface = SurfaceKind.Leaf };
         for (var i = 0; i < 11; i++)
         {
             var angle = Range(random, 0f, Mathf.Tau);
@@ -362,7 +392,8 @@ internal static class SceneryMeshes
     /// <summary>石に盛り上がる苔。平たい本体のまわりに小さなこぶを寄せ、手前へ少し垂らす。</summary>
     private static void AddMossCap(LowPolyMeshBuilder b, Vector3 center, float radius)
     {
-        var wobble = b.Wobble;
+        var (wobble, surface) = (b.Wobble, b.Surface);
+        b.Surface = SurfaceKind.Moss;
         b.Wobble = radius * 0.07f;
         AddFoliage(b, center, new Vector3(radius, radius * 0.24f, radius * 0.9f), Moss, center.Y - (radius * 0.4f), center.Y + (radius * 0.3f));
         for (var i = 0; i < 5; i++)
@@ -373,17 +404,18 @@ internal static class SceneryMeshes
             AddFoliage(b, lobe, new Vector3(size, size * 0.62f, size), Moss.Lerp(DarkMoss, i % 2 * 0.35f), center.Y - (radius * 0.4f), center.Y + (radius * 0.3f), subdivisions: 0);
         }
 
-        b.Wobble = wobble;
+        (b.Wobble, b.Surface) = (wobble, surface);
     }
 
     /// <summary>石の継ぎ目や角に付く、小さな苔のこぶ。</summary>
     private static void AddMossTuft(LowPolyMeshBuilder b, Vector3 center, float radius)
     {
-        var wobble = b.Wobble;
+        var (wobble, surface) = (b.Wobble, b.Surface);
+        b.Surface = SurfaceKind.Moss;
         b.Wobble = radius * 0.1f;
         AddFoliage(b, center, new Vector3(radius, radius * 0.5f, radius * 0.7f), Moss, center.Y - radius, center.Y + (radius * 0.5f), subdivisions: 0);
         AddFoliage(b, center + new Vector3(radius * 0.7f, -radius * 0.25f, 0f), new Vector3(radius * 0.6f, radius * 0.55f, radius * 0.5f), DarkMoss, center.Y - radius, center.Y + (radius * 0.5f), subdivisions: 0);
-        b.Wobble = wobble;
+        (b.Wobble, b.Surface) = (wobble, surface);
     }
 
     /// <summary>幹は地面から照り返しを受ける根元を明るめの苔色へ、葉に隠れる上の方をわずかに深くする。</summary>
@@ -399,6 +431,7 @@ internal static class SceneryMeshes
     /// <summary>柱に絡みつくツタの葉。</summary>
     private static void AddIvy(LowPolyMeshBuilder b, Random random, float height)
     {
+        b.Surface = SurfaceKind.Leaf;
         for (var i = 0; i < 12; i++)
         {
             var t = i / 12f;

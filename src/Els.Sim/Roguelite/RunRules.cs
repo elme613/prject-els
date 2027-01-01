@@ -1,19 +1,13 @@
 namespace Els.Sim;
 
 /// <summary>
-/// 1ワールドを踏破するラン（1-1〜8-4 とエリアボス）の構成。ステージの範囲・敵の配置・評価の基準と、カードを反映した性能を持つ。
+/// 1ワールドを踏破するラン（1-1〜3-8 とエリアボス）の構成。ステージの範囲・敵の配置・評価の基準と、カードを反映した性能を持つ。
 /// カードごとの性能は初めて使うときに作って覚えておくが、内容は引数だけで決まるので結果には影響しない（複数スレッドからの同時利用は不可）。
 /// </summary>
 public sealed class RunRules
 {
-    public const int ChapterCount = 8;
-    public const int StagesPerChapter = 4;
-
-    /// <summary>ルート分岐で行き先を選ぶステージ（X-2）。</summary>
-    public const int RouteStage = 2;
-
-    /// <summary>中型精鋭ボスのステージ（X-3）。</summary>
-    public const int EliteStage = 3;
+    public const int ChapterCount = 3;
+    public const int StagesPerChapter = 8;
 
     /// <summary>通し番号で数えたステージの総数。最後の1つはエリアボス。</summary>
     public const int FloorCount = (ChapterCount * StagesPerChapter) + 1;
@@ -31,11 +25,8 @@ public sealed class RunRules
     /// <summary>突破した後、次へ進むまでの WIPEOUT 演出のティック数。</summary>
     public const int WipeoutTicks = 54;
 
-    /// <summary>精鋭ボス（X-3）を突破したときに回復する、最大HPに対する割合（%）。</summary>
+    /// <summary>精鋭ボスを突破したときに回復する、最大HPに対する割合（%）。</summary>
     public const int EliteClearHealPercent = 25;
-
-    /// <summary>休憩で回復する、最大HPに対する割合（%）。</summary>
-    public const int RestHealPercent = 30;
 
     /// <summary>イベントで得るシャード。</summary>
     public const int EventShards = 15;
@@ -46,8 +37,8 @@ public sealed class RunRules
     private readonly LineMap[] _maps = new LineMap[FloorCount];
     private readonly (FighterSpec Minion, FighterSpec Boss)[] _enemies = new (FighterSpec, FighterSpec)[FloorCount];
 
-    /// <summary>取得カードごとの、各ステージ・各枠の性能。</summary>
-    private readonly Dictionary<ulong, FighterSpec[][]> _specs = [];
+    /// <summary>取得カード・2つ目の職業・スキル強化ごとの、各ステージ・各枠の性能。</summary>
+    private readonly Dictionary<(ulong Cards, uint ClassBuild), FighterSpec[][]> _specs = [];
 
     /// <summary>シードとフロア番号ごとにプロシージャル生成した足場付きマップのキャッシュ。</summary>
     private readonly Dictionary<(uint Seed, int Floor), LineMap> _generatedMaps = [];
@@ -88,12 +79,12 @@ public sealed class RunRules
     public static int ToFloor(int chapter, int stage, bool isAreaBoss) =>
         isAreaBoss ? FloorCount : ((chapter - 1) * StagesPerChapter) + stage;
 
-    /// <summary>通し番号から戻す。エリアボスは 8-4 の続きとして扱う。</summary>
+    /// <summary>通し番号から戻す。エリアボスは 3-8 の続きとして扱う。</summary>
     public static (int Chapter, int Stage, bool IsAreaBoss) FromFloor(int floor) => floor >= FloorCount
         ? (ChapterCount, StagesPerChapter, true)
         : (((floor - 1) / StagesPerChapter) + 1, ((floor - 1) % StagesPerChapter) + 1, false);
 
-    /// <summary>「1-1」〜「8-4」、または「AREA BOSS」。</summary>
+    /// <summary>「1-1」〜「3-8」、または「AREA BOSS」。</summary>
     public static string GetStageLabel(int chapter, int stage, bool isAreaBoss = false) =>
         isAreaBoss ? "AREA BOSS" : $"{chapter}-{stage}";
 
@@ -104,24 +95,26 @@ public sealed class RunRules
         return GetStageLabel(chapter, stage, isAreaBoss);
     }
 
-    /// <summary>今のステージと取得カードを反映した、各枠の性能。並びはプレイヤー・雑魚・ボス。</summary>
+    /// <summary>今のステージと、取得カード・2つ目の職業・スキル強化を反映した、各枠の性能。並びはプレイヤー・雑魚・ボス。</summary>
     public ReadOnlySpan<FighterSpec> GetSpecs(in RunState run)
     {
-        if (!_specs.TryGetValue(run.Cards.Packed, out var specs))
+        var classBuild = run.SecondaryClass | ((uint)run.SkillLevel0 << 8) | ((uint)run.SkillLevel1 << 12)
+            | ((uint)run.SkillLevel2 << 16) | ((uint)run.SkillLevel3 << 20);
+        var key = (run.Cards.Packed, classBuild);
+        if (!_specs.TryGetValue(key, out var specs))
         {
-            var player = _playerSpec.ApplyBuild(BuildModifiers.Create(run.Cards, Meta));
+            var player = _playerSpec.ApplyBuild(BuildModifiers.Create(run, Weapon, Meta));
             specs = Array.ConvertAll(_enemies, e => new[] { player, e.Minion, e.Minion, e.Minion, e.Boss });
-            _specs.Add(run.Cards.Packed, specs);
+            _specs.Add(key, specs);
         }
 
         return specs[run.Floor - 1];
     }
 
-    /// <summary>指定したステージでのプレイヤー開始位置(s)。分岐先の事前生成で論理座標を合わせるために使う。</summary>
-    public float GetPlayerStartS(int chapter, int stage, bool isAreaBoss = false) =>
-        World.GetLayout(chapter, stage, isAreaBoss).PlayerS;
+    /// <summary>まだ上限まで取っていないカードがあるか。なければ、突破してもカード選択は開かない。</summary>
+    public bool CanDraft(in RunState run) => UpgradeCatalog.HasAvailable(Weapon, run.Cards);
 
-    /// <summary>今のステージの範囲とシードからプロシージャルに足場を生成した地形。</summary>
+    /// <summary>今のステージの範囲とシードからプロシージャルに起伏と足場を生成した地形。</summary>
     public LineMap GetActiveMap(in RunState run)
     {
         var key = (run.Seed, run.Floor);
@@ -130,9 +123,9 @@ public sealed class RunRules
             var baseMap = _maps[run.Floor - 1];
             var (_, stage, isAreaBoss) = FromFloor(run.Floor);
             var isBossStage = isAreaBoss || stage >= StagesPerChapter;
-            var platforms = PlatformGenerator.GenerateWithSplit(
-                run.Seed, run.Floor, baseMap.MinS, baseMap.MaxS, baseMap.GroundY, isBossStage, isAreaBoss, out var midSplit);
-            generated = baseMap.WithPlatforms(platforms, midSplit);
+            var layout = PlatformGenerator.GenerateLayout(
+                run.Seed, run.Floor, baseMap.MinS, baseMap.MaxS, baseMap.GroundY, isBossStage, isAreaBoss);
+            generated = baseMap.WithPlatforms(layout.Platforms, layout.MidSplit, layout.GroundProfile);
             _generatedMaps.Add(key, generated);
         }
 

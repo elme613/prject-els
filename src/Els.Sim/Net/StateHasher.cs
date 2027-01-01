@@ -41,6 +41,7 @@ internal struct StateHasher
         Add(fighter.Y);
         Add(fighter.VelS);
         Add(fighter.VelY);
+        Add((uint)fighter.DepthLane);
         Add(fighter.Facing);
         Add(fighter.Grounded);
         Add((uint)fighter.Locomotion);
@@ -77,7 +78,6 @@ internal struct StateHasher
         Add(fighter.SkillCd3);
         Add((uint)fighter.SkillBufferButton);
         Add(fighter.SkillBufferTimer);
-        Add(fighter.SeriousBufferTimer);
         Add((uint)fighter.AttackBufferButton);
         Add(fighter.AttackBufferTimer);
         Add(fighter.DashBufferDir);
@@ -91,16 +91,13 @@ internal struct StateHasher
         Add(fighter.Kd);
         Add(fighter.KdResetTimer);
         Add(fighter.WillKnockdown);
+        Add(fighter.SuperArmorDown);
         Add(fighter.BounceOnLanding);
         Add(fighter.RecentHits);
         Add(fighter.ComboCount);
         Add(fighter.ComboTimer);
         Add(fighter.Mp);
         Add(fighter.MpGainBuffTimer);
-        Add(fighter.MotivationGauge);
-        Add(fighter.MotivationStacks);
-        Add(fighter.SeriousTransformTimer);
-        Add(fighter.SeriousModeTimer);
         Add(fighter.PendingLandingShockwave);
         Add(fighter.CounterTriggered);
         Add(fighter.GiantSwordTimer);
@@ -121,6 +118,7 @@ internal struct StateHasher
         Add(projectile.FiredInAir);
         Add(projectile.S);
         Add(projectile.Y);
+        Add((uint)projectile.DepthLane);
         Add(projectile.VelS);
         Add(projectile.VelY);
         Add(projectile.Gravity);
@@ -215,9 +213,8 @@ internal struct StateHasher
         Add((uint)run.RouteLane0);
         Add((uint)run.RouteLane1);
         Add((uint)run.RouteLane2);
-        Add((uint)run.VisitedLanesLo);
-        Add((uint)(run.VisitedLanesLo >> 32));
-        Add(run.VisitedLanesHi);
+        Add((uint)run.VisitedLanes);
+        Add((uint)(run.VisitedLanes >> 32));
         Add(run.BonusShards);
         Add(run.PhaseTicks);
         Add(run.ElapsedTicks);
@@ -236,6 +233,12 @@ internal struct StateHasher
         Add((uint)run.Draft0);
         Add((uint)run.Draft1);
         Add((uint)run.Draft2);
+        Add((uint)run.SecondaryClass);
+        Add((uint)run.SkillLevel0);
+        Add((uint)run.SkillLevel1);
+        Add((uint)run.SkillLevel2);
+        Add((uint)run.SkillLevel3);
+        Add(run.RestActionUsed);
     }
 
     public void Add(in PvpState pvp)

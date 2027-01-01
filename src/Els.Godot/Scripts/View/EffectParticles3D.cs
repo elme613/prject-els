@@ -71,13 +71,14 @@ public partial class EffectParticles3D : Node3D
     /// <param name="life">粒の寿命(秒)。</param>
     /// <param name="rise">上向きの初速の割合。0で全方位、1で真上へ噴き上がる。</param>
     /// <param name="dirS">飛ぶ向き。0で全方位、±1でライン方向へ偏る（攻撃を受けた向きの逆）。</param>
+    /// <param name="depthLane">奥行きレーン（<see cref="Els.Sim.FighterState.DepthLane"/>）。</param>
     public void SpawnBurst(
-        Stage3D stage, float s, float y, Color color, int count, float speed, float size, float life,
+        Stage3D stage, float s, float y, byte depthLane, Color color, int count, float speed, float size, float life,
         float rise = 0.25f, float dirS = 0f)
     {
         var emitter = _emitters[_next];
         _next = (_next + 1) % Capacity;
-        emitter.Transform = stage.SampleTransform(s, y, 1);
+        emitter.Transform = stage.SampleTransform(s, y, 1, depthLane);
         emitter.Amount = count * 3 / 4;
         emitter.Lifetime = life;
         var process = (ParticleProcessMaterial)emitter.ProcessMaterial;

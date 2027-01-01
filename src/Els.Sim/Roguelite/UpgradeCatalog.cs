@@ -71,6 +71,20 @@ public static class UpgradeCatalog
         c2 = Draw(ref seed, weights, ref total);
     }
 
+    /// <summary>抽選に出せるカードが1枚でも残っているか。</summary>
+    public static bool HasAvailable(WeaponKind weapon, in UpgradeStackCounts owned)
+    {
+        foreach (var card in Cards)
+        {
+            if (GetWeight(card, weapon, owned) > 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static int GetWeight(UpgradeCardDef card, WeaponKind weapon, in UpgradeStackCounts owned)
     {
         if ((card.Weapon is { } required && required != weapon) || owned[card.Id] >= card.MaxStacks)

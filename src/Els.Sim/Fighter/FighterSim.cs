@@ -23,7 +23,9 @@ public static partial class FighterSim
 
         state.Tick++;
 
-        var held = input.Buttons;
+        // 動かないカカシは操作を受け付けず、どんな勢いも持たない。
+        var held = spec.Immovable ? InputButtons.None : input.Buttons;
+        state.VelS = spec.Immovable ? 0f : state.VelS;
         var pressed = held & ~previous.PrevButtons;
         var frozen = previous.HitstopTimer > 0;
 
@@ -51,36 +53,7 @@ public static partial class FighterSim
         var dashHeld = (held & InputButtons.Dash) != 0;
         var dashReleased = (previous.PrevButtons & InputButtons.Dash) != 0 && !dashHeld;
 
-        // 本気モードはスキルと同じく、コマンド行動のどのティックからでもキャンセルして発動できる。
-        // スキルの最中と被弾中は発動できない。暗転は CombatWorld が付ける。
-        var seriousJustActivated = false;
-        if (!state.IsReacting
-            && (state.ActiveMove == MoveId.None || !spec.Moves[state.ActiveMove].IsSkill)
-            && state.SeriousTransformTimer <= 0
-            && state.SeriousBufferTimer > 0
-            && state.MotivationStacks > 0)
-        {
-            state.SeriousBufferTimer = 0;
-            ClearAttack(ref state);
-            state.PendingLandingShockwave = false;
-            SetLocomotion(ref state, state.Grounded ? FighterLocomotionState.Idle : FighterLocomotionState.Fall);
-            state.MotivationStacks--;
-            state.SeriousTransformTimer = FighterState.SeriousTransformTicks;
-            state.SeriousModeTimer = FighterState.SeriousModeTicks;
-            events |= FighterEvents.SeriousModeActivated;
-            seriousJustActivated = true;
-        }
-
-        if (state.SeriousTransformTimer > 0)
-        {
-            // 変身中は動けない。発動ティックは数えず、暗転60f - 変身30f = 有利30fに合わせる。
-            if (!seriousJustActivated)
-            {
-                state.SeriousTransformTimer--;
-            }
-            state.VelS = MoveToward(state.VelS, 0f, spec.AttackFriction * Dt);
-        }
-        else if (state.IsReacting)
+        if (state.IsReacting)
         {
             UpdateReaction(ref state, held, spec, ref events);
         }
@@ -99,6 +72,7 @@ public static partial class FighterSim
         // 技を出した・派生したのと同じティックに押した↓も拾えるよう、技の処理の後に見る。
         TryStartAttackFastFall(ref state, pressed, spec, ref events);
         Integrate(ref state, spec, map, ref events);
+        UpdateDepthLane(ref state, map);
         var meditating = spec.Weapon == WeaponKind.Staff && state is { Grounded: true, Locomotion: FighterLocomotionState.Idle };
         state.MeditationTicks = !meditating ? 0
             : state.MeditationTicks + 1 >= spec.MeditationStartTicks ? FighterState.MeditationStartTicks
@@ -202,9 +176,9 @@ public static partial class FighterSim
         var dropByJump = (pressed & JumpButtons) != 0
             && IsHeld(state, InputButtons.Down)
             && state.Locomotion != FighterLocomotionState.Landing;
-        if (((pressed & InputButtons.Down) != 0 || dropByJump) && map.CanDropThrough(state.S, state.Y))
+        if (((pressed & InputButtons.Down) != 0 || dropByJump) && map.CanDropThrough(state.S, state.Y, state.DepthLane))
         {
-            StartDropThrough(ref state, spec, ref events);
+            StartDropThrough(ref state, spec, map, ref events);
             return;
         }
 
@@ -428,13 +402,13 @@ public static partial class FighterSim
         if (state.Grounded)
         {
             float? ignoredGroundedY = state.DropThroughTimer > 0 ? state.DropThroughY : null;
-            if (map.TryFollowGround(previousS, state.S, state.Y, ignoredGroundedY, out var nextGroundY))
+            if (map.TryFollowGround(previousS, state.S, state.Y, ignoredGroundedY, out var nextGroundY, state.DepthLane))
             {
                 state.Y = nextGroundY;
                 return;
             }
 
-            if (!map.IsSupported(state.S, state.Y))
+            if (!map.IsSupported(state.S, state.Y, state.DepthLane))
             {
                 // 体の押し出しですでに足場の外へ出ているときは、戻しても宙に浮くだけなのでそのまま落とす。
                 var move = state.ActiveMove != MoveId.None ? spec.Moves[state.ActiveMove] : null;
@@ -446,7 +420,7 @@ public static partial class FighterSim
                     && (state.Locomotion is FighterLocomotionState.Down or FighterLocomotionState.Wakeup
                         || move is { IsSkill: true }
                         || (move is { RecoilVelS: > 0f } && state.VelS * state.Facing < 0f));
-                if (stopsAtEdge && map.IsSupported(previousS, state.Y))
+                if (stopsAtEdge && map.IsSupported(previousS, state.Y, state.DepthLane))
                 {
                     // 倒れたままの滑り、MPを払ったスキル、撃った反動では足場から落ちず、端で止まる。通常攻撃の踏み込みでは、技を打ち切って落ちる。
                     state.S = previousS;
@@ -455,8 +429,9 @@ public static partial class FighterSim
                 }
 
                 state.Grounded = false;
-                if (state.Locomotion == FighterLocomotionState.Hitstun)
+                if (state.Locomotion == FighterLocomotionState.Hitstun || state.SuperArmorDown)
                 {
+                    // 無敵のないダウン中に足場を失ったら、落ちた先で倒れ直す。
                     SetLocomotion(ref state, FighterLocomotionState.Launch);
                     events |= FighterEvents.LeftGround;
                     return;
@@ -499,7 +474,7 @@ public static partial class FighterSim
             var landsFromY = state.ActiveMove != MoveId.None && spec.Moves[state.ActiveMove].LandingImpactTick > 0
                 ? MathF.Min(state.Y, state.AttackStartY)
                 : state.Y;
-            if (map.TryFindLanding(state.S, landsFromY, nextY, ignoredY, out var landingY))
+            if (map.TryFindLanding(state.S, landsFromY, nextY, ignoredY, out var landingY, state.DepthLane, previousS))
             {
                 Land(ref state, landingY, spec, ref events);
                 return;
@@ -514,14 +489,27 @@ public static partial class FighterSim
         }
         else if (state.Locomotion == FighterLocomotionState.Attack
             && spec.Moves[state.ActiveMove] is { IsAirMove: true, CancelOnLanding: true }
-            && map.TryFindStepUpLanding(state.S, state.Y, nextY, ignoredY, out var stepUpY))
+            && map.TryFindStepUpLanding(state.S, state.Y, nextY, ignoredY, out var stepUpY, state.DepthLane))
         {
             // 空中攻撃中は、上昇中でも足が台の上面に届いた時点で乗る。攻撃していないジャンプは従来どおり下からすり抜ける。
             Land(ref state, stepUpY, spec, ref events);
             return;
         }
 
-        state.Y = nextY;
+        // 上昇中に上り坂へ食い込みそうなときは、坂の表面に沿わせる（着地は下降に転じてから）。
+        state.Y = MathF.Max(nextY, map.GetGroundY(state.S));
+    }
+
+    /// <summary>動いた後の位置に合わせて奥行きレーンを更新する。</summary>
+    private static void UpdateDepthLane(ref FighterState state, LineMap map)
+    {
+        // 合流部の足場から手前へ降りている最中は、地面に着く前に分岐区間へ入っても奥ルートへ戻さない。
+        if (state is { DropThroughTimer: > 0, DepthLane: 0, Grounded: false })
+        {
+            return;
+        }
+
+        state.DepthLane = map.ResolveDepthLane(state.S, state.Y, state.DepthLane);
     }
 
     private static void Land(ref FighterState state, float landingY, FighterSpec spec, ref FighterEvents events)
@@ -684,12 +672,17 @@ public static partial class FighterSim
         events |= FighterEvents.Jumped;
     }
 
-    private static void StartDropThrough(ref FighterState state, FighterSpec spec, ref FighterEvents events)
+    private static void StartDropThrough(ref FighterState state, FighterSpec spec, LineMap map, ref FighterEvents events)
     {
         LeaveGround(ref state);
         state.DropThroughTimer = spec.DropThroughFrames;
         state.DropThroughY = state.Y;
         state.VelY = spec.DropThroughVelocity;
+        if (!map.IsDepthSeparated(state.S))
+        {
+            state.DepthLane = 0;
+        }
+
         SetLocomotion(ref state, FighterLocomotionState.Fall);
         events |= FighterEvents.DroppedThrough;
     }

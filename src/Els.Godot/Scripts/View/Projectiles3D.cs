@@ -112,11 +112,11 @@ public partial class Projectiles3D : Node3D
             var continues = previous[i].Active && previous[i].IsSameShot(state);
             var s = continues ? Mathf.Lerp(previous[i].S, state.S, alpha) : state.S;
             var y = continues ? Mathf.Lerp(previous[i].Y, state.Y, alpha) : state.Y;
-            Place(slot, state, stage.SampleTransform(s, y, 1));
+            Place(slot, state, stage.SampleTransform(s, y, 1, state.DepthLane));
             if (slot.Box.Visible)
             {
                 slot.BoxMesh.Size = new Vector3(0.74f, state.HalfHeight * 2f, state.HalfWidth * 2f);
-                slot.Box.Transform = stage.SampleTransform(state.S, state.Y, 1);
+                slot.Box.Transform = stage.SampleTransform(state.S, state.Y, 1, state.DepthLane);
             }
         }
     }

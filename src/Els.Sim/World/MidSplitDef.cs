@@ -9,7 +9,23 @@ namespace Els.Sim;
 /// <param name="UpperLateralOffset">上ルートが奥行き方向へ離れる最大距離(m)。負が画面奥側。</param>
 public readonly record struct MidSplitDef(float SplitStartS, float SplitEndS, float UpperLateralOffset = -3.8f)
 {
+    /// <summary>奥行きの差がこの距離(m)以下なら、同じ道の上にいるとみなす。</summary>
+    public const float MergeLateralThreshold = 0.65f;
+
     public bool ContainsS(float s) => s >= SplitStartS && s <= SplitEndS;
+
+    /// <summary>奥行きレーン（0 = 手前、それ以外 = 奥）の、メインラインからの横ずれ(m)。</summary>
+    public float GetLateralOffset(float s, byte depthLane) =>
+        depthLane != 0 && ContainsS(s) ? UpperLateralOffset * GetCurveWeight(s) : 0f;
+
+    /// <summary>手前と奥の道が離れていて、行き来できない位置か。</summary>
+    public bool IsDepthSeparated(float s) =>
+        ContainsS(s) && MathF.Abs(UpperLateralOffset * GetCurveWeight(s)) > MergeLateralThreshold;
+
+    /// <summary>2者の奥行きが揃っていて、押し合いや攻撃が届くか。同じ道の上なら、道の曲がりによる横ずれの差は問わない。</summary>
+    public bool AreDepthsAligned(float sA, byte laneA, float sB, byte laneB) =>
+        laneA == laneB
+        || MathF.Abs(GetLateralOffset(sA, laneA) - GetLateralOffset(sB, laneB)) <= MergeLateralThreshold;
 
     /// <summary>
     /// 位置 <paramref name="s"/> における上ルートの横方向カーブ係数（0〜1）。

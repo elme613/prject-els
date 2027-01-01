@@ -394,10 +394,10 @@ public partial class GroundBurst3D : Node3D
         }
     }
     /// <summary>床の位置に、色付きの地面炸裂を出す。</summary>
-    public void Spawn(Stage3D stage, float s, float floorY, Color color, float radius)
+    public void Spawn(Stage3D stage, float s, float floorY, byte depthLane, Color color, float radius)
     {
-        var frame = stage.SampleFrame(s);
-        var basis = new Basis(frame.Tangent, Vector3.Up, frame.Lateral);
+        var frame = stage.SampleFrame(s, depthLane);
+        var basis = new Basis(frame.Tangent + (Vector3.Up * stage.GetSurfaceSlope(s, floorY)), Vector3.Up, frame.Lateral);
         SpawnTransform(new Transform3D(basis, frame.Position + (Vector3.Up * floorY)), color, radius);
     }
 

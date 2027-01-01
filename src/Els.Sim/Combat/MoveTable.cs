@@ -55,14 +55,31 @@ public sealed partial class MoveTable
         _moves[(int)id] ?? throw new KeyNotFoundException($"技 {id} は定義されていません。");
 
     /// <summary>ビルド補正で変わる技だけを差し替えた表を作る。</summary>
-    internal MoveTable WithBuild(in BuildModifiers build)
+    /// <param name="skills">枠ごとのスキル強化を、どの技へ反映するかを決める配置。</param>
+    internal MoveTable WithBuild(in BuildModifiers build, SkillTable skills)
     {
+        // 当たると自動で派生する技（蹴り上げなど）も、同じスキルとして強化する。
+        var upgrades = new Dictionary<MoveId, float>();
+        for (var slot = 0; slot < SkillTable.SlotCount; slot++)
+        {
+            if (build.GetSkillLevel(slot) is var level and > 0)
+            {
+                for (var id = skills[slot]?.MoveId ?? MoveId.None; id != MoveId.None; id = this[id].NextOnHit)
+                {
+                    upgrades[id] = 1f + (BuildModifiers.SkillUpgradeDamagePerLevel * level);
+                }
+            }
+        }
+
         var moves = new List<MoveDef>(_moves.Length);
         foreach (var move in _moves)
         {
             if (move is not null)
             {
-                moves.Add(build.Apply(move));
+                var applied = build.Apply(move);
+                moves.Add(upgrades.TryGetValue(move.Id, out var scale)
+                    ? applied with { DamageMultiplier = applied.DamageMultiplier * scale }
+                    : applied);
             }
         }
 

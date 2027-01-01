@@ -26,7 +26,11 @@ public partial class BossTelegraph3D : MeshInstance3D
     private Stage3D _stage = null!;
     private int _attackId = -1;
     private float _anchorS;
+
+    /// <summary>ボスが立つ床の高さと、それを測った位置。</summary>
     private float _floorY;
+    private float _floorS;
+    private byte _depthLane;
     private int _facing = 1;
     private float _alpha;
 
@@ -63,6 +67,7 @@ public partial class BossTelegraph3D : MeshInstance3D
     public void Render(Stage3D stage, in FighterState state, FighterSpec spec, float s, float y, float moveTime, float delta)
     {
         _stage = stage;
+        _depthLane = state.DepthLane;
         var move = state.ActiveMove == MoveId.None ? null : spec.Moves[state.ActiveMove];
         if (move is not null && state.MoveTick <= (move.SecondHitbox ?? move.Hitbox).EndTick)
         {
@@ -96,7 +101,8 @@ public partial class BossTelegraph3D : MeshInstance3D
 
         if (isNew || (state.Grounded && state.MoveTick < move.Hitbox.StartTick))
         {
-            _floorY = _stage.Map.GetFloorBelow(s, y + 0.02f);
+            _floorS = s;
+            _floorY = _stage.Map.GetFloorBelow(s, y + 0.02f, _depthLane);
         }
 
         var box = move.Hitbox;
@@ -170,10 +176,10 @@ public partial class BossTelegraph3D : MeshInstance3D
     private void AddBand(float from, float to, float back, float front, Color color)
     {
         var count = Mathf.Max(Mathf.CeilToInt((to - from) / SegmentLength), 1);
-        var a = _stage.SampleFrame(_anchorS + (_facing * from));
+        var a = Sample(from);
         for (var i = 1; i <= count; i++)
         {
-            var b = _stage.SampleFrame(_anchorS + (_facing * Mathf.Lerp(from, to, (float)i / count)));
+            var b = Sample(Mathf.Lerp(from, to, (float)i / count));
             AddQuad(GetPoint(a, back), GetPoint(a, front), GetPoint(b, front), GetPoint(b, back), color);
             a = b;
         }
@@ -184,17 +190,25 @@ public partial class BossTelegraph3D : MeshInstance3D
     {
         const float width = 0.6f;
         const float thickness = 0.2f;
-        var tail = _stage.SampleFrame(_anchorS + (_facing * distance));
-        var tailInner = _stage.SampleFrame(_anchorS + (_facing * (distance + thickness)));
-        var tip = _stage.SampleFrame(_anchorS + (_facing * (distance + ChevronLength - thickness)));
-        var tipOuter = _stage.SampleFrame(_anchorS + (_facing * (distance + ChevronLength)));
+        var tail = Sample(distance);
+        var tailInner = Sample(distance + thickness);
+        var tip = Sample(distance + ChevronLength - thickness);
+        var tipOuter = Sample(distance + ChevronLength);
         for (var side = -1; side <= 1; side += 2)
         {
             AddQuad(GetPoint(tail, side * width), GetPoint(tailInner, side * width), GetPoint(tipOuter, 0f), GetPoint(tip, 0f), color);
         }
     }
 
-    private Vector3 GetPoint(in LineFrame frame, float lateral) => frame.Position + (frame.Lateral * lateral) + (Vector3.Up * (_floorY + LiftY));
+    /// <summary>前方 <paramref name="distance"/>(m) の、ボスが立つ床の上の基準座標系。坂では床の傾きに沿う。</summary>
+    private LineFrame Sample(float distance)
+    {
+        var s = _anchorS + (_facing * distance);
+        var frame = _stage.SampleFrame(s, _depthLane);
+        return frame with { Position = frame.Position + (Vector3.Up * _stage.GetSurfaceY(_floorS, _floorY, s)) };
+    }
+
+    private static Vector3 GetPoint(in LineFrame frame, float lateral) => frame.Position + (frame.Lateral * lateral) + (Vector3.Up * LiftY);
 
     private void AddQuad(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Color color)
     {

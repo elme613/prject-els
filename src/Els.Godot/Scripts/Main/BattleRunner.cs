@@ -28,7 +28,6 @@ public partial class BattleRunner : Node3D
         ("move_down", InputButtons.Down),
         ("jump", InputButtons.Jump),
         ("dash", InputButtons.Dash),
-        ("serious_mode", InputButtons.SeriousMode),
         ("attack_z", InputButtons.AttackZ),
         ("attack_x", InputButtons.AttackX),
         ("skill_1", InputButtons.Skill1),
@@ -122,6 +121,7 @@ public partial class BattleRunner : Node3D
 
     private DirectionalLight3D _sun = null!;
     private Godot.Environment _environment = null!;
+    private ProceduralSkyMaterial _sky = null!;
     private float _sunEnergy = 1f;
     private CameraAttributesPractical? _lens;
     private float _dofAmount;
@@ -217,11 +217,11 @@ public partial class BattleRunner : Node3D
         _particles = new EffectParticles3D { Name = "EffectParticles" };
         Stage.AddChild(_particles);
         _sun = GetNode<DirectionalLight3D>("Sun");
-        _sunEnergy = _sun.LightEnergy;
         var worldEnvironment = GetNode<WorldEnvironment>("WorldEnvironment");
         _environment = (Godot.Environment)worldEnvironment.Environment.Duplicate();
         worldEnvironment.Environment = _environment;
-        _fogColor = _environment.FogLightColor;
+        _sky = (ProceduralSkyMaterial)_environment.Sky.SkyMaterial.Duplicate();
+        _environment.Sky = new Sky { SkyMaterial = _sky };
         if (CameraRig.Camera?.Attributes is CameraAttributesPractical lens)
         {
             _lens = (CameraAttributesPractical)lens.Duplicate();
@@ -574,7 +574,7 @@ public partial class BattleRunner : Node3D
         ref readonly var preFocusCurr = ref _current[_focusPlayer];
         var focusS = Mathf.Lerp(preFocusPrev.S, preFocusCurr.S, alpha);
         var focusY = Mathf.Lerp(preFocusPrev.Y, preFocusCurr.Y, alpha);
-        Stage.UpdateMidSplitFocus(focusS, focusY, dt);
+        Stage.UpdateMidSplitFocus(focusS, preFocusCurr.DepthLane, dt);
         for (var i = 0; i < _playerCount; i++)
         {
             // 暗転中は、時間の止まった仲間の姿勢の補間も止める。
@@ -620,6 +620,29 @@ public partial class BattleRunner : Node3D
         {
             RenderMatchHud(dt);
         }
+    }
+
+    /// <summary>ステージを既定（平地・標準の朝）へ戻す。練習場・オンラインの地形は、必ずこの後に <see cref="Stage3D.Map"/> から作る。</summary>
+    private void ResetStage()
+    {
+        Stage.ResetToDefaultStage();
+        ApplyStageTheme();
+    }
+
+    /// <summary>太陽・空・霧を今のステージの色に合わせる。暗転中でも、暗さはそのまま引き継ぐ。</summary>
+    private void ApplyStageTheme()
+    {
+        var theme = Stage.Theme;
+        _sun.LightColor = theme.SunColor;
+        _sun.RotationDegrees = new Vector3(theme.SunAngles.X, theme.SunAngles.Y, 0f);
+        _sunEnergy = theme.SunEnergy;
+        _sky.SkyTopColor = theme.SkyTop;
+        _sky.SkyHorizonColor = theme.SkyHorizon;
+        _sky.GroundBottomColor = theme.SkyGround;
+        _sky.GroundHorizonColor = theme.SkyHorizon.Lerp(theme.SkyGround, 0.15f);
+        _environment.FogDensity = theme.FogDensity;
+        _fogColor = theme.FogColor;
+        ApplyFreezeLighting(_freezeDim);
     }
 
     /// <summary>
@@ -820,10 +843,10 @@ public partial class BattleRunner : Node3D
             }
 
             var contact = FindContact(i, out var hitstop);
-            _sparks.Spawn(Stage, contact.CenterS, contact.CenterY, hitstop);
+            _sparks.Spawn(Stage, contact.CenterS, contact.CenterY, _current[i].DepthLane, hitstop);
             var heavy = Mathf.Clamp(hitstop / 16f, 0f, 1f);
             _particles.SpawnBurst(
-                Stage, contact.CenterS, contact.CenterY,
+                Stage, contact.CenterS, contact.CenterY, _current[i].DepthLane,
                 new Color(1f, Mathf.Lerp(0.95f, 0.55f, heavy), Mathf.Lerp(0.8f, 0.2f, heavy)),
                 count: 32 + (int)(72f * heavy), speed: 3.5f + (4.5f * heavy),
                 size: 0.07f + (0.06f * heavy), life: 0.35f + (0.3f * heavy),
@@ -871,12 +894,12 @@ public partial class BattleRunner : Node3D
 
             if (!shot.Active && shot.BlastHalfWidth > 0f && (spawned || _previousProjectiles[i].Active))
             {
-                var floorY = Stage.Map.GetFloorBelow(shot.S, shot.Y);
+                var floorY = Stage.Map.GetFloorBelow(shot.S, shot.Y, shot.DepthLane);
                 var color = Projectiles3D.GetColor(shot.Kind);
-                _shockwaves.SpawnExplosion(Stage, shot.S, shot.Y, floorY, color, shot.BlastHalfWidth);
+                _shockwaves.SpawnExplosion(Stage, shot.S, shot.Y, floorY, shot.DepthLane, color, shot.BlastHalfWidth);
                 if (shot.SourceMove == MoveId.StaffSkillMeteorDrop && shot.Y - floorY <= shot.BlastHalfWidth)
                 {
-                    _groundBursts.Spawn(Stage, shot.S, floorY, color, shot.BlastHalfWidth * 0.9f);
+                    _groundBursts.Spawn(Stage, shot.S, floorY, shot.DepthLane, color, shot.BlastHalfWidth * 0.9f);
                 }
 
                 Shake(shot.S, _specs[shot.OwnerIndex].Moves[shot.SourceMove].Hitbox.EffectiveTargetHitstopTicks);
@@ -897,7 +920,7 @@ public partial class BattleRunner : Node3D
         }
 
         _enemies[index - FirstEnemy].Appear(state);
-        _shockwaves.SpawnArrival(Stage, state.S, state.Y, MinionArrivalColor, 1.1f);
+        _shockwaves.SpawnArrival(Stage, state.S, state.Y, state.DepthLane, MinionArrivalColor, 1.1f);
     }
 
     /// <summary>ボスの着地・突進・叩きつけの、衝撃波と画面の揺れを出す。</summary>
@@ -907,7 +930,7 @@ public partial class BattleRunner : Node3D
         if (_dungeon is { Phase: DungeonPhase.BossIntro, PhaseTicks: BossLandingTick })
         {
             _enemies[^1].OnEvents(FighterEvents.Landed);
-            _shockwaves.SpawnArrival(Stage, boss.S, boss.Y, BossArrivalColor, 2.6f);
+            _shockwaves.SpawnArrival(Stage, boss.S, boss.Y, boss.DepthLane, BossArrivalColor, 2.6f);
             Shake(boss.S, BossLandingShake);
             Audio.PlayBossLanding();
         }
@@ -917,7 +940,7 @@ public partial class BattleRunner : Node3D
             var quake = _specs[Boss].Moves[MoveId.BossQuake];
             _shockwaves.Spawn(Stage, boss, quake, hitIndex: 0);
             _groundBursts.Spawn(
-                Stage, boss.S, Stage.Map.GetFloorBelow(boss.S, boss.Y),
+                Stage, boss.S, Stage.Map.GetFloorBelow(boss.S, boss.Y, boss.DepthLane), boss.DepthLane,
                 SwingPose.Get(MoveId.BossQuake).Color, quake.Hitbox.Width * 0.45f);
             Shake(boss.S, BossQuakeShake);
         }
@@ -951,8 +974,8 @@ public partial class BattleRunner : Node3D
             var s = boss.S + (boss.Facing * hitbox.OffsetS);
             var color = SwingPose.Get(slam.Id, i).Color;
             _shockwaves.Spawn(Stage, boss, slam, i);
-            _groundBursts.Spawn(Stage, s, Stage.Map.GetFloorBelow(s, boss.Y), color.Darkened(0.45f), hitbox.Width * 0.3f);
-            _particles.SpawnBurst(Stage, s, boss.Y + 0.3f, color.Darkened(0.3f), count: 20, speed: 6.5f, size: 0.08f, life: 0.6f, rise: 0.6f);
+            _groundBursts.Spawn(Stage, s, Stage.Map.GetFloorBelow(s, boss.Y, boss.DepthLane), boss.DepthLane, color.Darkened(0.45f), hitbox.Width * 0.3f);
+            _particles.SpawnBurst(Stage, s, boss.Y + 0.3f, boss.DepthLane, color.Darkened(0.3f), count: 20, speed: 6.5f, size: 0.08f, life: 0.6f, rise: 0.6f);
             Shake(s, BossSlamShake);
         }
     }
@@ -966,28 +989,16 @@ public partial class BattleRunner : Node3D
         }
 
         var color = SwingPose.Get(MoveId.StaffSkillTeleport).Color;
-        _shockwaves.SpawnTeleport(Stage, _previous[index].S, _previous[index].Y, color);
-        _shockwaves.SpawnTeleport(Stage, _current[index].S, _current[index].Y, color);
-        _particles.SpawnBurst(Stage, _previous[index].S, _previous[index].Y + 0.8f, color, count: 64, speed: 3f, size: 0.085f, life: 0.5f, rise: 0.7f);
-        _particles.SpawnBurst(Stage, _current[index].S, _current[index].Y + 0.8f, color, count: 64, speed: 3f, size: 0.085f, life: 0.5f, rise: 0.7f);
+        _shockwaves.SpawnTeleport(Stage, _previous[index].S, _previous[index].Y, _previous[index].DepthLane, color);
+        _shockwaves.SpawnTeleport(Stage, _current[index].S, _current[index].Y, _current[index].DepthLane, color);
+        _particles.SpawnBurst(Stage, _previous[index].S, _previous[index].Y + 0.8f, _previous[index].DepthLane, color, count: 64, speed: 3f, size: 0.085f, life: 0.5f, rise: 0.7f);
+        _particles.SpawnBurst(Stage, _current[index].S, _current[index].Y + 0.8f, _current[index].DepthLane, color, count: 64, speed: 3f, size: 0.085f, life: 0.5f, rise: 0.7f);
     }
 
     /// <summary>プレイヤーのスキルの、カットインと各段の衝撃波を出す。</summary>
     private void PlaySkillEffects(int index)
     {
         ref readonly var player = ref _current[index];
-        if (_previous[index].SeriousTransformTimer > 0 && player.SeriousTransformTimer == 0)
-        {
-            // 本気モードの演出は、変身が終わって行動できるようになる瞬間に出す。
-            var color = new Color("ff8a2a");
-            _shockwaves.SpawnBuffRing(Stage, player.S, player.Y, color, 2.4f);
-            _particles.SpawnBurst(Stage, player.S, player.Y + 0.2f, color, count: 130, speed: 5f, size: 0.1f, life: 0.7f, rise: 0.85f);
-            if (index == _localPlayer)
-            {
-                BattleHud.Flash(color);
-            }
-        }
-
         if (player.ActiveMove == MoveId.None)
         {
             return;
@@ -1010,7 +1021,7 @@ public partial class BattleRunner : Node3D
             _skillTypography.Show(skill, SwingPose.Get(skill.MoveId).Color);
             if (move.AllyMpGainBuffTicks > 0)
             {
-                _shockwaves.SpawnBuffRing(Stage, player.S, player.Y, MpGainBuffColor, move.AllyMpGainBuffRadius);
+                _shockwaves.SpawnBuffRing(Stage, player.S, player.Y, player.DepthLane, MpGainBuffColor, move.AllyMpGainBuffRadius);
             }
         }
 
@@ -1033,11 +1044,11 @@ public partial class BattleRunner : Node3D
             if (IsGroundSlamSkill(move.Id))
             {
                 var slamS = player.S + (player.Facing * burstHitbox.OffsetS);
-                _groundBursts.Spawn(Stage, slamS, Stage.Map.GetFloorBelow(slamS, player.Y), burstColor, 1.9f);
+                _groundBursts.Spawn(Stage, slamS, Stage.Map.GetFloorBelow(slamS, player.Y, player.DepthLane), player.DepthLane, burstColor, 1.9f);
             }
 
             _particles.SpawnBurst(
-                Stage, player.S + (player.Facing * 1.2f), player.Y + 1f, burstColor,
+                Stage, player.S + (player.Facing * 1.2f), player.Y + 1f, player.DepthLane, burstColor,
                 count: 150, speed: 7f, size: 0.12f, life: 0.8f, rise: 0.45f);
             Shake(player.S, burstHitbox.EffectiveTargetHitstopTicks);
             BattleHud.Flash(burstColor);
@@ -1071,7 +1082,8 @@ public partial class BattleRunner : Node3D
             if (_current[i].Team != state.Team
                 && (_events[i] & FighterEvents.HitLanded) != 0
                 && CombatBox.TryGetHitbox(_current[i], _specs[i], out var hitbox, out _, out var hitIndex)
-                && hitbox.Overlaps(hurtbox))
+                && hitbox.Overlaps(hurtbox)
+                && Stage.Map.AreDepthsAligned(_current[i].S, _current[i].DepthLane, state.S, state.DepthLane))
             {
                 hitstop = MoveCue.GetHitWeight(_specs[i].Moves[_current[i].ActiveMove], hitIndex);
                 return hurtbox.Intersect(hitbox);
@@ -1094,6 +1106,7 @@ public partial class BattleRunner : Node3D
 
         if (index == _localPlayer)
         {
+            Stage.UpdateMidSplitFocus(_current[index].S, _current[index].DepthLane, 0f, instant: true);
             CameraRig.Snap(Stage, _current[index].S, _current[index].Y);
         }
     }
@@ -1124,6 +1137,7 @@ public partial class BattleRunner : Node3D
         }
 
         _training = true;
+        ResetStage();
         _rules = new DungeonRules(Stage.Map, _spec);
         SetUpBattle(_rules.Specs, playerCount: 1, localPlayer: 0, CombatWorld.MaxProjectiles);
         DungeonSim.Start(_rules, SpawnS, _current, _ai, out _bossAi, out _world, out _dungeon);
@@ -1147,7 +1161,8 @@ public partial class BattleRunner : Node3D
 
             var map = _rules.GetActiveMap(_dungeon);
             var state = FighterState.CreateGrounded(map, _current[i].S, _specs[i], _current[i].Facing, FighterState.EnemyTeam);
-            state.Y = state.SpawnY = map.GetFloorBelow(state.S, _current[i].Y);
+            state.Y = state.SpawnY = map.GetFloorBelow(state.S, _current[i].Y, _current[i].DepthLane);
+            state.DepthLane = map.ResolveDepthLane(state.S, state.Y, _current[i].DepthLane);
             state.AttackInstanceId = _current[i].AttackInstanceId;
             _current[i] = state;
             SnapView(i);
@@ -1211,7 +1226,7 @@ public partial class BattleRunner : Node3D
 
         var map = _run is { } run ? _runRules.GetActiveMap(run.Run) : _rules.GetActiveMap(_dungeon);
         var player = _current[_localPlayer];
-        var floorY = map.GetFloorBelow(player.S, player.Y);
+        var floorY = map.GetFloorBelow(player.S, player.Y, player.DepthLane);
         var distance = 1.6f;
         for (var i = FirstEnemy; i < _current.Length; i++)
         {
@@ -1221,7 +1236,8 @@ public partial class BattleRunner : Node3D
             }
 
             var state = FighterState.CreateGrounded(map, player.S + (player.Facing * distance), _specs[i], -player.Facing, FighterState.EnemyTeam);
-            state.Y = state.SpawnY = map.GetFloorBelow(state.S, floorY);
+            state.Y = state.SpawnY = map.GetFloorBelow(state.S, floorY, player.DepthLane);
+            state.DepthLane = map.ResolveDepthLane(state.S, state.Y, player.DepthLane);
             state.AttackInstanceId = _current[i].AttackInstanceId;
             _current[i] = state;
             SnapView(i);

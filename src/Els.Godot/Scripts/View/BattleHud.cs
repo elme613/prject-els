@@ -29,12 +29,10 @@ public partial class BattleHud : CanvasLayer
     private ColorRect _flash = null!;
     private GaugeBar _hp = null!;
     private GaugeBar _mp = null!;
-    private GaugeBar _motivation = null!;
     private Label _aiLabel = null!;
     private Label _helpLabel = null!;
     private Label _meditationBadge = null!;
     private Label _mpGainBadge = null!;
-    private Label _seriousBadge = null!;
     private Label _trainingBadge = null!;
     private Label _weaponLabel = null!;
     private HBoxContainer _slotRow = null!;
@@ -113,7 +111,7 @@ public partial class BattleHud : CanvasLayer
     public void SetKeyLabels(string[] slotKeys, string schemeName)
     {
         _slotKeys = slotKeys;
-        _helpLabel.Text = $"[ESC] オプション   [Tab] スキル配置   [Ctrl] 本気モード   [F6] {schemeName}";
+        _helpLabel.Text = $"[ESC] オプション   [Tab] スキル配置   [F6] {schemeName}";
         for (var i = 0; i < _slots.Length; i++)
         {
             if (_slots[i] is { } slot)
@@ -128,18 +126,9 @@ public partial class BattleHud : CanvasLayer
     {
         _hp.SetValue(player.Hp, spec.MaxHp);
         _mp.SetValue(player.Mp, spec.MaxMp);
-        _motivation.Caption = $"やる気 {new string('●', player.MotivationStacks)}{new string('○', FighterState.MaxMotivationStacks - player.MotivationStacks)}";
-        _motivation.SetValue(player.MotivationGauge, FighterState.MotivationGaugeMax);
         for (var i = 0; i < _slots.Length; i++)
         {
             _slots[i]?.SetState(player.Mp, player.GetSkillCooldown(i));
-        }
-
-        _seriousBadge.Visible = player.SeriousModeTimer > 0;
-        if (_seriousBadge.Visible)
-        {
-            var seconds = Mathf.CeilToInt((float)player.SeriousModeTimer / FighterSim.TicksPerSecond);
-            _seriousBadge.Text = player.SeriousTransformTimer > 0 ? "本気モード 変身中…" : $"本気モード 与ダメ×{FighterState.SeriousDamageScale:0.00}  {seconds}秒";
         }
 
         _meditationBadge.Visible = player.IsMeditating;
@@ -240,14 +229,8 @@ public partial class BattleHud : CanvasLayer
         {
             Name = "Mp", Caption = "MP", FillColor = new Color("2f86ff"), TickInterval = 100f, CustomMinimumSize = new Vector2(GaugeWidth, 20f),
         };
-        _motivation = new GaugeBar
-        {
-            Name = "Motivation", Caption = "やる気 ○○○", FillColor = new Color("ff8a2a"),
-            CustomMinimumSize = new Vector2(GaugeWidth, 18f),
-        };
         rows.AddChild(_hp);
         rows.AddChild(_mp);
-        rows.AddChild(_motivation);
 
         _slotRow = new HBoxContainer { CustomMinimumSize = new Vector2(0f, SlotSize.Y), MouseFilter = Control.MouseFilterEnum.Ignore };
         _slotRow.AddThemeConstantOverride("separation", SlotGap);
@@ -268,7 +251,6 @@ public partial class BattleHud : CanvasLayer
         status.AddChild(badges);
         _meditationBadge = AddBadge(badges, "集中モード", new Color("1c7fa6"));
         _mpGainBadge = AddBadge(badges, string.Empty, new Color("2b52c8"));
-        _seriousBadge = AddBadge(badges, string.Empty, new Color("c83a1c"));
         _trainingBadge = AddBadge(badges, "トレーニングモード（Rキーで出撃）", new Color("1c7fa6"));
         _trainingBadge.Visible = false;
         _build = new VBoxContainer { Name = "Build", MouseFilter = Control.MouseFilterEnum.Ignore };

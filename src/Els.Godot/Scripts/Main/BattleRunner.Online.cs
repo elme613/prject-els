@@ -103,6 +103,9 @@ public partial class BattleRunner
     // --- 試合 ---
     private void BeginMatch(StartMatchMessage message)
     {
+        // 直前のランの起伏や足場が混ざると全員の地形が食い違うので、必ず既定のステージから作る。
+        ResetStage();
+
         // 対戦は、ダンジョンの最初のエリアの範囲で行う。
         var map = message.Mode == MatchMode.Pvp ? Stage.Map.WithBounds(DungeonRules.Area1MinS, DungeonRules.Area1MaxS) : Stage.Map;
         _session = new RollbackSession(new MatchConfig

@@ -10,7 +10,7 @@ namespace Els.Game.View;
 internal sealed class StageAtmosphere
 {
     /// <summary>光の筋の向き（ラインの進行方向・上・手前）。太陽の向きのうち、手前への傾きだけを抑えてレーンに被せない。</summary>
-    private static readonly Vector3 ShaftSlope = new Vector3(0.5f, 0.72f, 0.04f).Normalized();
+    private readonly Vector3 _shaftSlope;
 
     /// <summary>光の粒を、1つの発生源が受け持つラインの長さ(m)。</summary>
     private const float MoteSpan = 12f;
@@ -100,6 +100,7 @@ internal sealed class StageAtmosphere
     private static Shader? _moteShader;
 
     private readonly Stage3D _stage;
+    private readonly StageTheme _theme;
     private readonly Node3D _root;
     private readonly int _seed;
     private readonly Random _random;
@@ -109,6 +110,8 @@ internal sealed class StageAtmosphere
         _stage = stage;
         _root = root;
         _seed = seed;
+        _theme = stage.Theme;
+        _shaftSlope = new Vector3(0.5f * Mathf.Sign(_theme.SunAngles.Y), 0.72f, 0.04f).Normalized();
 
         // 既存の飾りの配置を変えないよう、乱数は別に持つ。
         _random = new Random(seed ^ 0x5A17);
@@ -124,6 +127,8 @@ internal sealed class StageAtmosphere
     private void BuildShafts()
     {
         var material = new ShaderMaterial { Shader = _shaftShader ??= new Shader { Code = ShaftCode } };
+        material.SetShaderParameter("light_color", _theme.ShaftColor);
+        material.SetShaderParameter("strength", _theme.ShaftStrength);
 
         // 頂点シェーダーで軸のまわりに回すので、どの向きでも画面外と誤判定されない大きさを持たせる。
         var mesh = new QuadMesh { Size = Vector2.One, CustomAabb = new Aabb(new Vector3(-1f, -0.5f, -1f), new Vector3(2f, 1f, 2f)) };
@@ -141,15 +146,15 @@ internal sealed class StageAtmosphere
     {
         var frame = _stage.SampleMainExtendedFrame(s);
         lateral += _stage.ScenerySplitOffset(s);
-        var axis = (frame.Tangent * ShaftSlope.X) + (Vector3.Up * ShaftSlope.Y) + (frame.Lateral * ShaftSlope.Z);
+        var axis = (frame.Tangent * _shaftSlope.X) + (Vector3.Up * _shaftSlope.Y) + (frame.Lateral * _shaftSlope.Z);
         var side = axis.Cross(frame.Lateral).Normalized();
-        var foot = frame.Position + (frame.Lateral * lateral) + (Vector3.Down * 0.8f);
+        var foot = frame.Position + (frame.Lateral * lateral) + (Vector3.Up * (_stage.Map.GetGroundY(s) - 0.8f));
         var shaft = ViewParts.AddMesh(_root, "LightShaft", mesh, material, Vector3.Zero);
         shaft.CastShadow = GeometryInstance3D.ShadowCastingSetting.Off;
         shaft.Transform = new Transform3D(new Basis(side * width, axis * length, side.Cross(axis) * width), foot + (axis * (length * 0.5f)));
     }
 
-    /// <summary>ゆっくり漂って明滅する、黄金色〜淡い白緑色の粒。カーブに沿うよう、区間ごとに発生源を分ける。</summary>
+    /// <summary>ゆっくり漂って明滅する、光の粒。カーブと坂に沿うよう、区間ごとに発生源を分ける。</summary>
     private void BuildMotes()
     {
         const float lifetime = 9f;
@@ -184,7 +189,7 @@ internal sealed class StageAtmosphere
             TurbulenceInfluenceMax = 0.06f,
             ColorInitialRamp = new GradientTexture1D
             {
-                Gradient = new Gradient { Offsets = [0f, 0.6f, 1f], Colors = [new Color("ffb838"), new Color("ffdc80"), new Color("bff5b0")] },
+                Gradient = new Gradient { Offsets = [0f, 0.6f, 1f], Colors = _theme.MoteColors },
             },
             ColorRamp = new GradientTexture1D
             {
@@ -198,7 +203,8 @@ internal sealed class StageAtmosphere
             {
                 Name = "ForestMotes",
                 Transform = new Transform3D(
-                    new Basis(frame.Tangent, Vector3.Up, frame.Lateral), frame.Position + (frame.Lateral * (_stage.ScenerySplitOffset(s) - 3.8f)) + (Vector3.Up * 3.2f)),
+                    new Basis(frame.Tangent + (Vector3.Up * _stage.GetGroundSlope(s, MoteSpan * 0.5f)), Vector3.Up, frame.Lateral),
+                    frame.Position + (frame.Lateral * (_stage.ScenerySplitOffset(s) - 3.8f)) + (Vector3.Up * (_stage.Map.GetGroundY(s) + 3.2f))),
                 Amount = 38,
                 Lifetime = lifetime,
                 Preprocess = lifetime * 0.6f,

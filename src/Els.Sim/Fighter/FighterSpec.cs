@@ -5,6 +5,9 @@ public sealed record FighterSpec
 {
     public static readonly FighterSpec Default = new();
 
+    /// <summary>敵とボスの、既定の <see cref="DownDamageReduction"/>。</summary>
+    public const float EnemyDownDamageReduction = 0.25f;
+
     private static readonly FighterSpec Bow = new() { Weapon = WeaponKind.Bow };
     private static readonly FighterSpec Staff = new() { Weapon = WeaponKind.Staff };
 
@@ -12,6 +15,8 @@ public sealed record FighterSpec
     public static readonly FighterSpec EnemyDefault = new()
     {
         IsEnemy = true,
+        UsesSuperArmorDown = true,
+        DownDamageReduction = EnemyDownDamageReduction,
         Skills = SkillTable.Empty,
         WalkSpeed = 3.2f,
         DashSpeed = 6.2f,
@@ -23,6 +28,8 @@ public sealed record FighterSpec
     {
         IsEnemy = true,
         IsBoss = true,
+        UsesSuperArmorDown = true,
+        DownDamageReduction = EnemyDownDamageReduction,
         VanishesOnDefeat = true,
         Skills = SkillTable.Boss,
         MaxHp = 900,
@@ -34,7 +41,7 @@ public sealed record FighterSpec
         KdMax = 140f,
     };
 
-    /// <summary>X-4 の大型ボス。<see cref="BossDefault"/> の技の強化版に加え、スキル2で <see cref="MoveId.LargeBossSlam"/> を出す。</summary>
+    /// <summary>X-8 の大型ボス。<see cref="BossDefault"/> の技の強化版に加え、スキル2で <see cref="MoveId.LargeBossSlam"/> を出す。</summary>
     public static readonly FighterSpec LargeBossDefault = BossDefault with
     {
         Moves = MoveTable.Default.WithBossScale(1.35f, 1.3f),
@@ -61,6 +68,20 @@ public sealed record FighterSpec
         KdMax = 240f,
     };
 
+    /// <summary>休憩マップに置く、技の練習用の巨大なカカシ。動かず、倒れない。</summary>
+    public static readonly FighterSpec RestScarecrowDefault = new()
+    {
+        IsEnemy = true,
+        Immovable = true,
+        Skills = SkillTable.Empty,
+        MaxHp = 5000,
+        WalkSpeed = 0f,
+        DashSpeed = 0f,
+        HurtboxWidth = 1.6f,
+        HurtboxHeight = 2.8f,
+        PushboxWidth = 1.4f,
+    };
+
     private readonly SkillTable? _skills;
 
     /// <summary>既定の性能に、武器種だけを変えたもの。</summary>
@@ -80,6 +101,12 @@ public sealed record FighterSpec
 
     /// <summary>その場から動かない巨体か。のけぞりはするが、撃破されるまで押されも浮きもダウンもしない。</summary>
     public bool IsImmovable { get; init; }
+
+    /// <summary>
+    /// 練習用のカカシか。攻撃は普通に当たるが、操作・ノックバック・浮き・押し出し・ダウンでは一切動かず、HPが尽きると即座に全快する。
+    /// 撃破できるエリアボスには <see cref="IsImmovable"/> を使う。
+    /// </summary>
+    public bool Immovable { get; init; }
 
     /// <summary>敵か。攻撃ボタンが <see cref="MoveId.EnemySlash"/> / <see cref="MoveId.EnemyHeavySa"/> になる。</summary>
     public bool IsEnemy { get; init; }
@@ -182,6 +209,12 @@ public sealed record FighterSpec
     /// <summary>のけぞりから復帰した後、ダウン値が 0 に戻るまでのティック数。</summary>
     public int KdResetDelayFrames { get; init; } = 1;
 
+    /// <summary>ダウンが確定してから行動できるようになるまで、無敵の代わりにスーパーアーマーで耐えるか。</summary>
+    public bool UsesSuperArmorDown { get; init; }
+
+    /// <summary><see cref="UsesSuperArmorDown"/> によるダウンの最中に、被ダメージを減らす割合（0〜1）。</summary>
+    public float DownDamageReduction { get; init; }
+
     public int DownFrames { get; init; } = 24;
     public int WakeupFrames { get; init; } = 14;
 
@@ -243,8 +276,8 @@ public sealed record FighterSpec
         return this with
         {
             Build = build,
-            Moves = Moves.WithBuild(build),
-            Skills = Skills.WithCooldownScale(build.CooldownMultiplier),
+            Moves = Moves.WithBuild(build, Skills),
+            Skills = Skills.WithBuild(build),
             WalkSpeed = WalkSpeed * speed,
             DashSpeed = DashSpeed * speed,
             DashJumpSpeed = DashJumpSpeed * speed,

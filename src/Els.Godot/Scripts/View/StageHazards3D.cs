@@ -249,23 +249,22 @@ public partial class StageHazards3D : Node3D
         var shown = Mathf.Min(hazard.Ticks / 6f, 1f);
         var blink = GetBlink(progress);
         var (from, to) = (hazard.S - hazard.HalfWidth, hazard.S + hazard.HalfWidth);
-        var ground = _stage.Map.GroundY;
         var edge = DangerEdge with { A = shown * (0.6f + (0.4f * blink)) };
-        AddBand(from, to, -WaveHalfDepth, WaveHalfDepth, ground, Danger with { A = shown * (0.24f + (0.12f * blink)) });
+        AddBand(from, to, -WaveHalfDepth, WaveHalfDepth, 0f, Danger with { A = shown * (0.24f + (0.12f * blink)) });
 
         // ボスのいる右端から左へ満ちていき、満ちきると噴き上がる。
         var front = Mathf.Lerp(to, from, progress);
-        AddBand(front, to, -WaveHalfDepth, WaveHalfDepth, ground, DangerFill with { A = shown * (0.3f + (0.25f * blink)) });
-        AddBand(front, front + 0.16f, -WaveHalfDepth, WaveHalfDepth, ground, edge);
-        AddBand(from, to, WaveHalfDepth - BorderWidth, WaveHalfDepth, ground, edge);
-        AddBand(from, to, -WaveHalfDepth, -WaveHalfDepth + BorderWidth, ground, edge);
+        AddBand(front, to, -WaveHalfDepth, WaveHalfDepth, 0f, DangerFill with { A = shown * (0.3f + (0.25f * blink)) });
+        AddBand(front, front + 0.16f, -WaveHalfDepth, WaveHalfDepth, 0f, edge);
+        AddBand(from, to, WaveHalfDepth - BorderWidth, WaveHalfDepth, 0f, edge);
+        AddBand(from, to, -WaveHalfDepth, -WaveHalfDepth + BorderWidth, 0f, edge);
 
         // 当たる高さまでを薄い幕で、その上端を破線で示す。
         var curtain = Danger with { A = shown * (0.2f + (0.14f * blink)) };
-        AddCurtain(from, to, 0f, ground, ground + hazard.TopY, curtain, curtain with { A = curtain.A * 0.3f });
+        AddCurtain(from, to, 0f, 0f, hazard.TopY, curtain, curtain with { A = curtain.A * 0.3f });
         for (var s = from; s < to; s += 0.8f)
         {
-            AddCurtain(s, Mathf.Min(s + 0.5f, to), 0f, ground + hazard.TopY - 0.035f, ground + hazard.TopY + 0.035f, edge, edge);
+            AddCurtain(s, Mathf.Min(s + 0.5f, to), 0f, hazard.TopY - 0.035f, hazard.TopY + 0.035f, edge, edge);
         }
 
         // 逃げる向きの矢印を、下から上へ流す。
@@ -275,17 +274,18 @@ public partial class StageHazards3D : Node3D
             {
                 var t = Mathf.PosMod((_time * 1.3f) + (i / 3f), 1f);
                 var color = DangerEdge.Lerp(Safe, t) with { A = shown * Mathf.Sin(t * Mathf.Pi) * 0.95f };
-                AddUpArrow(s, ground + 0.25f + (t * (hazard.TopY - 0.1f)), color);
+                AddUpArrow(s, 0.25f + (t * (hazard.TopY - 0.1f)), color);
             }
         }
 
         foreach (var platform in _stage.Map.Platforms)
         {
             var (left, right) = (Mathf.Max(platform.SStart, from), Mathf.Min(platform.SEnd, to));
-            if (left < right && platform.Y > ground + hazard.TopY)
+            var middle = (left + right) * 0.5f;
+            if (left < right && platform.GetYAt(middle) > _stage.Map.GetGroundY(middle) + hazard.TopY)
             {
-                AddBand(left, right, -1f, 1f, platform.Y, Safe with { A = shown * (0.3f + (0.2f * blink)) });
-                AddCurtain(left, right, 1.16f, platform.Y - 0.14f, platform.Y + 0.03f, Safe with { A = shown * 0.85f }, Safe with { A = shown * 0.85f });
+                AddBand(left, right, -1f, 1f, 0f, Safe with { A = shown * (0.3f + (0.2f * blink)) }, platform);
+                AddCurtain(left, right, 1.16f, -0.14f, 0.03f, Safe with { A = shown * 0.85f }, Safe with { A = shown * 0.85f }, platform);
             }
         }
     }
@@ -294,14 +294,13 @@ public partial class StageHazards3D : Node3D
     private void PlaceHint(in StageHazard hazard, float focusS)
     {
         var s = Mathf.Clamp(focusS, hazard.S - hazard.HalfWidth + 1.5f, hazard.S + hazard.HalfWidth - 2.5f);
-        _hint.Position = GetPoint(s, 1.3f, _stage.Map.GroundY + 2f + (0.08f * Mathf.Sin(_time * 9f)));
+        _hint.Position = GetPoint(s, 1.3f, 2f + (0.08f * Mathf.Sin(_time * 9f)));
         _hint.Modulate = Safe.Lerp(Colors.White, 0.35f) with { A = Mathf.Min(hazard.Ticks / 6f, 1f) };
     }
 
     /// <summary>判定の高さちょうどの、手前から奥まで3枚重ねたエネルギーの壁を作る。</summary>
     private void BuildWall(in StageHazard hazard)
     {
-        var ground = _stage.Map.GroundY;
         var (from, to) = (hazard.S - hazard.HalfWidth, hazard.S + hazard.HalfWidth);
         var count = Mathf.CeilToInt((to - from) / SegmentLength);
         _wallMesh.ClearSurfaces();
@@ -315,7 +314,7 @@ public partial class StageHazards3D : Node3D
                 foreach (var (s, v) in (ReadOnlySpan<(float, float)>)[(a, 0f), (a, 1f), (b, 1f), (a, 0f), (b, 1f), (b, 0f)])
                 {
                     _wallMesh.SurfaceSetUV(new Vector2(s + (lateral * 3f), v));
-                    _wallMesh.SurfaceAddVertex(GetPoint(s, lateral, ground + (v * hazard.TopY)));
+                    _wallMesh.SurfaceAddVertex(GetPoint(s, lateral, v * hazard.TopY));
                 }
             }
         }
@@ -330,29 +329,28 @@ public partial class StageHazards3D : Node3D
         var progress = Mathf.Clamp((float)hazard.Ticks / hazard.WindupTicks, 0f, 1f);
         var shown = Mathf.Min(hazard.Ticks / 6f, 1f);
         var blink = GetBlink(progress);
-        var ground = _stage.Map.GroundY;
         var (s, half) = (hazard.S, hazard.HalfWidth);
         var edge = DangerEdge with { A = shown * (0.6f + (0.4f * blink)) };
-        AddBand(s - half, s + half, -CrystalHalfDepth, CrystalHalfDepth, ground, Danger with { A = shown * (0.34f + (0.14f * blink)) });
-        AddBand(s - (half * progress), s + (half * progress), -CrystalHalfDepth * progress, CrystalHalfDepth * progress, ground, DangerFill with { A = shown * 0.6f });
-        AddBand(s - half, s + half, CrystalHalfDepth - BorderWidth, CrystalHalfDepth, ground, edge);
-        AddBand(s - half, s + half, -CrystalHalfDepth, -CrystalHalfDepth + BorderWidth, ground, edge);
-        AddBand(s - half, s - half + BorderWidth, -CrystalHalfDepth, CrystalHalfDepth, ground, edge);
-        AddBand(s + half - BorderWidth, s + half, -CrystalHalfDepth, CrystalHalfDepth, ground, edge);
+        AddBand(s - half, s + half, -CrystalHalfDepth, CrystalHalfDepth, 0f, Danger with { A = shown * (0.34f + (0.14f * blink)) });
+        AddBand(s - (half * progress), s + (half * progress), -CrystalHalfDepth * progress, CrystalHalfDepth * progress, 0f, DangerFill with { A = shown * 0.6f });
+        AddBand(s - half, s + half, CrystalHalfDepth - BorderWidth, CrystalHalfDepth, 0f, edge);
+        AddBand(s - half, s + half, -CrystalHalfDepth, -CrystalHalfDepth + BorderWidth, 0f, edge);
+        AddBand(s - half, s - half + BorderWidth, -CrystalHalfDepth, CrystalHalfDepth, 0f, edge);
+        AddBand(s + half - BorderWidth, s + half, -CrystalHalfDepth, CrystalHalfDepth, 0f, edge);
 
         var column = Danger with { A = shown * (0.26f + (0.16f * blink)) };
-        AddCurtain(s - half, s + half, 0f, ground, ground + ColumnHeight, column, column with { A = 0.04f });
+        AddCurtain(s - half, s + half, 0f, 0f, ColumnHeight, column, column with { A = 0.04f });
         foreach (var side in (ReadOnlySpan<float>)[-1f, 1f])
         {
             var line = s + (side * half);
-            AddCurtain(line - 0.03f, line + 0.03f, 0f, ground, ground + ColumnHeight, edge, edge with { A = 0f });
+            AddCurtain(line - 0.03f, line + 0.03f, 0f, 0f, ColumnHeight, edge, edge with { A = 0f });
         }
 
         // 下向きの矢印が、柱の中を落ちていく。
         for (var i = 0; i < 3; i++)
         {
             var t = Mathf.PosMod((_time * 1.5f) + (i / 3f), 1f);
-            AddUpArrow(s, ground + Mathf.Lerp(3.4f, 0.5f, t), edge with { A = shown * Mathf.Sin(t * Mathf.Pi) * 0.8f }, up: -1f);
+            AddUpArrow(s, Mathf.Lerp(3.4f, 0.5f, t), edge with { A = shown * Mathf.Sin(t * Mathf.Pi) * 0.8f }, up: -1f);
         }
     }
 
@@ -391,7 +389,7 @@ public partial class StageHazards3D : Node3D
 
     private void PlaceCrystal(in Slot slot, float s, float height, Vector3 scale, float spin)
     {
-        var transform = _stage.SampleTransform(s, _stage.Map.GroundY + height, 1);
+        var transform = _stage.SampleTransform(s, _stage.Map.GetGroundY(s) + height, 1);
         slot.Crystal.Transform = new Transform3D((transform.Basis * new Basis(Vector3.Up, spin)).ScaledLocal(scale.Max(Vector3.One * 0.01f)), transform.Origin);
     }
 
@@ -417,7 +415,7 @@ public partial class StageHazards3D : Node3D
     }
 
     // --- F1 の判定表示 ---
-    /// <summary>Simが当たりの計算に使う範囲をそのまま描く。予告中は黄、当たる間は赤。</summary>
+    /// <summary>Simが当たりの計算に使う範囲を、その場の地面の高さからそのまま描く。予告中は黄、当たる間は赤。</summary>
     private void DrawBoxes()
     {
         const float halfDepth = 0.4f;
@@ -436,7 +434,7 @@ public partial class StageHazards3D : Node3D
                 started = true;
             }
 
-            var box = slot.Hazard.GetBox(_stage.Map.GroundY);
+            var box = slot.Hazard.GetBox(0f);
             var (from, to) = (box.CenterS - (box.Width * 0.5f), box.CenterS + (box.Width * 0.5f));
             var (bottom, top) = (box.CenterY - (box.Height * 0.5f), box.CenterY + (box.Height * 0.5f));
             var color = slot.Hazard.IsActive ? new Color(1f, 0.15f, 0.1f, 0.4f) : new Color(1f, 0.9f, 0.2f, 0.16f);
@@ -472,27 +470,34 @@ public partial class StageHazards3D : Node3D
     private static float GetBlink(float progress) =>
         0.5f + (0.5f * Mathf.Sin(Mathf.Tau * ((2f * progress) + (5f * progress * progress * progress))));
 
-    /// <summary>高さ <paramref name="y"/> の床に、ラインの曲がりに沿った帯を敷く。</summary>
-    private void AddBand(float from, float to, float back, float front, float y, Color color)
+    /// <summary>床から <paramref name="y"/> の高さに、ラインの曲がりと起伏に沿った帯を敷く。</summary>
+    /// <param name="platform">床にする足場。省略すると地面。</param>
+    private void AddBand(float from, float to, float back, float front, float y, Color color, PlatformDef? platform = null)
     {
         var count = Mathf.Max(Mathf.CeilToInt((to - from) / SegmentLength), 1);
         for (var i = 0; i < count; i++)
         {
             var a = Mathf.Lerp(from, to, (float)i / count);
             var b = Mathf.Lerp(from, to, (i + 1f) / count);
-            AddFlat(GetPoint(a, back, y + LiftY), GetPoint(a, front, y + LiftY), GetPoint(b, front, y + LiftY), GetPoint(b, back, y + LiftY), color, color);
+            AddFlat(
+                GetPoint(a, back, y + LiftY, platform), GetPoint(a, front, y + LiftY, platform),
+                GetPoint(b, front, y + LiftY, platform), GetPoint(b, back, y + LiftY, platform), color, color);
         }
     }
 
-    /// <summary>ラインに沿って立つ幕を張る。</summary>
-    private void AddCurtain(float from, float to, float lateral, float bottom, float top, Color bottomColor, Color topColor)
+    /// <summary>ラインに沿って立つ幕を張る。高さは床から測る。</summary>
+    /// <param name="platform">床にする足場。省略すると地面。</param>
+    private void AddCurtain(
+        float from, float to, float lateral, float bottom, float top, Color bottomColor, Color topColor, PlatformDef? platform = null)
     {
         var count = Mathf.Max(Mathf.CeilToInt((to - from) / SegmentLength), 1);
         for (var i = 0; i < count; i++)
         {
             var a = Mathf.Lerp(from, to, (float)i / count);
             var b = Mathf.Lerp(from, to, (i + 1f) / count);
-            AddFlat(GetPoint(a, lateral, bottom), GetPoint(b, lateral, bottom), GetPoint(b, lateral, top), GetPoint(a, lateral, top), bottomColor, topColor);
+            AddFlat(
+                GetPoint(a, lateral, bottom, platform), GetPoint(b, lateral, bottom, platform),
+                GetPoint(b, lateral, top, platform), GetPoint(a, lateral, top, platform), bottomColor, topColor);
         }
     }
 
@@ -511,10 +516,11 @@ public partial class StageHazards3D : Node3D
         }
     }
 
-    private Vector3 GetPoint(float s, float lateral, float y)
+    /// <summary>床から <paramref name="height"/> の高さの位置。床は <paramref name="platform"/>、省略すると地面。</summary>
+    private Vector3 GetPoint(float s, float lateral, float height, PlatformDef? platform = null)
     {
         var frame = _stage.SampleFrame(s);
-        return frame.Position + (frame.Lateral * lateral) + (Vector3.Up * y);
+        return frame.Position + (frame.Lateral * lateral) + (Vector3.Up * ((platform?.GetYAt(s) ?? _stage.Map.GetGroundY(s)) + height));
     }
 
     private void AddFlat(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Color ab, Color cd)

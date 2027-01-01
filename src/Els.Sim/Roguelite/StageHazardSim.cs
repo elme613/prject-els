@@ -129,7 +129,8 @@ public static class StageHazardSim
         LineMap map, ReadOnlySpan<FighterSpec> specs, RunSnapshot state, Span<FighterEvents> events, in StageHazard hazard, int slot)
     {
         ref readonly var player = ref state.Fighters[RunRules.Player];
-        if (player.IsInvincible || !hazard.GetBox(map.GroundY).Overlaps(CombatBox.GetHurtbox(player, specs[RunRules.Player])))
+        var groundY = map.GetGroundY(hazard.Kind == StageHazardKind.GroundWave ? player.S : hazard.S);
+        if (player.IsInvincible || !hazard.GetBox(groundY).Overlaps(CombatBox.GetHurtbox(player, specs[RunRules.Player])))
         {
             return false;
         }

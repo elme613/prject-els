@@ -34,13 +34,16 @@ public partial class DropShadow3D : MeshInstance3D
         CastShadow = ShadowCastingSetting.Off;
     }
 
-    /// <summary>親が論理座標 (s, y) に置かれている前提で、床の高さへ合わせる。</summary>
-    public void Update(Stage3D stage, float s, float y)
+    /// <summary>親が論理座標 (s, y) の同じ奥行きレーンに置かれている前提で、そのレーンの床の高さと傾きへ合わせる。</summary>
+    public void Update(Stage3D stage, float s, float y, byte depthLane)
     {
         // 補間中のわずかな沈み込みで1段下の床を拾わないよう、少し余裕を持たせる。
-        var floorY = stage.Map.GetFloorBelow(s, y + 0.02f);
+        var floorY = stage.Map.GetFloorBelow(s, y + 0.02f, depthLane);
         var height = Mathf.Max(y - floorY, 0f);
         Position = Vector3.Up * (floorY - y + 0.02f);
+
+        // 親は -Z が s の増える向き。坂では、影を斜面に寝かせる。
+        Rotation = Vector3.Right * Mathf.Atan(stage.GetSurfaceSlope(s, floorY));
         Scale = Vector3.One * Mathf.Clamp(1f - (height * 0.08f), 0.5f, 1f);
         _material.AlbedoColor = new Color(0f, 0f, 0f, Mathf.Clamp(0.75f - (height * 0.07f), 0.3f, 0.75f));
     }

@@ -224,18 +224,6 @@ public partial class BattleAudio : Node
 
     private void PlaySwing(in FighterState previous, in FighterState current, FighterEvents events, FighterSpec spec)
     {
-        // 本気モードも暗転スキルと同じく、発動で暗転音、行動できる瞬間に炸裂音を鳴らす。
-        if ((events & FighterEvents.SeriousModeActivated) != 0)
-        {
-            Play(SoundId.SkillFreeze);
-            Play(SoundId.SkillCharge);
-        }
-
-        if (previous.SeriousTransformTimer > 0 && current.SeriousTransformTimer == 0)
-        {
-            Play(SoundId.SkillBurst);
-        }
-
         if (current.ActiveMove == MoveId.None)
         {
             return;

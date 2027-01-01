@@ -4,7 +4,7 @@ using Godot;
 
 namespace Els.Game.View;
 
-/// <summary>X-4 の大型ボス「エンシェント・タイタンナイト」のメッシュ。黒曜石の鎧に金銅の飾りと燃える琥珀の紋様を持ち、全高は約2.8m（角を除く）。</summary>
+/// <summary>X-8 の大型ボス「エンシェント・タイタンナイト」のメッシュ。黒曜石の鎧に金銅の飾りと燃える琥珀の紋様を持ち、全高は約2.8m（角を除く）。</summary>
 internal static partial class BossMeshes
 {
     private const float TitanHipY = 1f;
@@ -47,8 +47,8 @@ internal static partial class BossMeshes
         ShadowSize = 2.5f,
         OutlineWidth = 0.055f,
 
-        // 足場の下を歩いても頭や肩が刺さらないよう、奥へ寄せる。
-        LaneOffset = 1.6f,
+        // 当たり判定と床の警告に体を一致させるため、奥へずらさない。
+        LaneOffset = 0f,
         Telegraphs = true,
         Torso = BuildTitanTorso(),
         TorsoGlow = BuildTitanCore(),

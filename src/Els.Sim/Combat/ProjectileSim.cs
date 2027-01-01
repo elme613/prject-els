@@ -49,8 +49,16 @@ internal static class ProjectileSim
         projectile.VelY -= projectile.Gravity * FighterSim.Dt;
         var nextS = projectile.S + (projectile.VelS * FighterSim.Dt);
         var nextY = projectile.Y + (projectile.VelY * FighterSim.Dt);
+        var previousS = projectile.S;
         projectile.S = map.ClampS(nextS);
-        var hitsFloor = map.TryFindSolidFloor(projectile.S, projectile.Y, nextY, out var floorY);
+        if (projectile is { VelY: 0f, Gravity: 0f })
+        {
+            var shift = map.GetTerrainShift(previousS, projectile.S, projectile.Y, projectile.DepthLane);
+            projectile.Y += shift;
+            nextY += shift;
+        }
+
+        var hitsFloor = map.TryFindSolidFloor(projectile.S, projectile.Y, nextY, out var floorY, projectile.DepthLane);
         projectile.Y = hitsFloor ? floorY : nextY;
         return hitsFloor || projectile.S != nextS;
     }
@@ -72,6 +80,7 @@ internal static class ProjectileSim
     {
         var (sin, cos) = SinCos(((shot - ((def.Count - 1) * 0.5f)) * def.SpreadAngleDeg) + owner.AimAngleDeg);
         var offsetS = def.OffsetS + (shot * def.SpacingStride % def.Count * def.SpacingS);
+        var s = map.ClampS(owner.S + (owner.Facing * offsetS));
         return new ProjectileState
         {
             Active = true,
@@ -82,8 +91,9 @@ internal static class ProjectileSim
             Kind = def.Kind,
             SourceMove = owner.ActiveMove,
             FiredInAir = !owner.Grounded,
-            S = map.ClampS(owner.S + (owner.Facing * offsetS)),
-            Y = owner.Y + def.OffsetY,
+            S = s,
+            Y = owner.Y + def.OffsetY + map.GetTerrainShift(owner.S, s, owner.Y, owner.DepthLane),
+            DepthLane = owner.DepthLane,
             VelS = owner.Facing * ((def.VelS * cos) - (def.VelY * sin)),
             VelY = (def.VelS * sin) + (def.VelY * cos),
             Gravity = def.Gravity,

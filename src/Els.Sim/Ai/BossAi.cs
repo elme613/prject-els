@@ -38,7 +38,7 @@ public static class BossAi
     public static bool IsEnraged(in FighterState boss, FighterSpec spec) => !boss.IsDefeated && boss.Hp * 2 <= spec.MaxHp;
 
     public static InputFrame DecideInput(
-        in FighterState self, in FighterState target, FighterSpec spec, in WorldState world, ref BossAiState ai)
+        in FighterState self, in FighterState target, FighterSpec spec, in WorldState world, ref BossAiState ai, LineMap? map = null)
     {
         if (world.IsSkillFreezing)
         {
@@ -71,7 +71,8 @@ public static class BossAi
         var toward = dx >= 0f ? InputButtons.Right : InputButtons.Left;
 
         // 跳んでいるだけの相手は、着地を狙って同じ高さにいるものとして扱う。
-        var sameHeight = !target.Grounded || MathF.Abs(target.Y - self.Y) <= EnemyAi.AttackHeight;
+        var sameHeight = !target.Grounded || MathF.Abs(target.Y - self.Y) <= EnemyAi.AttackHeight
+            || (map is { GroundProfile.Count: > 0 } && IsOnGround(self, map) && IsOnGround(target, map));
         if (ai.AttackCooldown == 0 && self.Grounded && sameHeight && !target.IsInvincible)
         {
             var attack = ChooseAttack(distance, enraged, spec.Skills[1] is not null, ref ai);
@@ -142,6 +143,10 @@ public static class BossAi
         var quake = ai.Retaliating || (enraged ? ai.AttackCount % 2 == 1 : ai.AttackCount % 3 == 2);
         return quake ? InputButtons.Skill1 : InputButtons.AttackZ;
     }
+
+    /// <summary>起伏のある地面に立っているか。同じ地面の上なら、坂道の高低差があっても別の段とはみなさない。</summary>
+    private static bool IsOnGround(in FighterState state, LineMap map) =>
+        state.Grounded && MathF.Abs(state.Y - map.GetGroundY(state.S)) <= 0.05f;
 
     /// <summary>歩いて近づき、遠いときはダブルタップを入れて走る。</summary>
     private static InputButtons Approach(in FighterState self, float distance, InputButtons toward, ref BossAiState ai)

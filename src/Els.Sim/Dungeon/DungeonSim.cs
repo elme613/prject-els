@@ -288,7 +288,7 @@ public static class DungeonSim
 
         if (phase == DungeonPhase.BossIntro)
         {
-            fighters[rules.BossIndex] = Spawn(rules, map, fighters, rules.BossIndex, DungeonRules.BossSpawnS, map.GroundY);
+            fighters[rules.BossIndex] = Spawn(rules, map, fighters, rules.BossIndex, DungeonRules.BossSpawnS, map.GetGroundY(DungeonRules.BossSpawnS));
             bossAi = BossAiState.Create();
             dungeon.WaveEnemiesAlive++;
         }

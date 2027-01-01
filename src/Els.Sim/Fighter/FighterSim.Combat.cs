@@ -20,6 +20,7 @@ public static partial class FighterSim
         state.DashMomentum = false;
         state.CanReverseJump = false;
         state.PendingLandingShockwave = false;
+        state.SuperArmorDown = false;
     }
 
     /// <summary>
@@ -88,15 +89,6 @@ public static partial class FighterSim
             ClearSkillBuffer(ref state);
         }
 
-        if ((pressed & InputButtons.SeriousMode) != 0)
-        {
-            state.SeriousBufferTimer = spec.AttackBufferFrames;
-        }
-        else if (!frozen && state.SeriousBufferTimer > 0)
-        {
-            state.SeriousBufferTimer--;
-        }
-
         // 通常時のダブルタップは成立した瞬間に使われるので、すぐ使えないときだけ残す。
         if (dashDir != 0 && (attacking || frozen))
         {
@@ -113,11 +105,6 @@ public static partial class FighterSim
     private static void UpdateRealTimeTimers(ref FighterState state)
     {
         state.MpGainBuffTimer = Math.Max(state.MpGainBuffTimer - 1, 0);
-        if (state.SeriousTransformTimer <= 0)
-        {
-            state.SeriousModeTimer = Math.Max(state.SeriousModeTimer - 1, 0);
-        }
-
         state.GiantSwordTimer = Math.Max(state.GiantSwordTimer - 1, 0);
         state.TeleportBuffTimer = Math.Max(state.TeleportBuffTimer - 1, 0);
         state.SkillCd0 = Math.Max(state.SkillCd0 - 1, 0);
@@ -222,15 +209,22 @@ public static partial class FighterSim
 
         var step = dirS != 0 && dirY != 0 ? distance * Diagonal : distance;
         var wasGrounded = state.Grounded;
+        var previousS = state.S;
         state.S = map.ClampS(state.S + (dirS * step));
-        state.Y = MathF.Max(state.Y + (dirY * step), map.GroundY);
+        if (wasGrounded && dirY == 0)
+        {
+            state.Y = map.SlideAlongGround(previousS, state.S, state.Y, state.DepthLane);
+        }
+
+        state.Y = MathF.Max(state.Y + (dirY * step), map.GetLowestFloor(state.S, state.DepthLane));
         state.VelS = 0f;
         state.VelY = 0f;
         state.DashMomentum = false;
         state.AttackFastFalling = false;
         state.JumpBufferTimer = 0;
         state.DropThroughTimer = 0;
-        state.Grounded = map.IsSupported(state.S, state.Y);
+        state.Grounded = map.IsSupported(state.S, state.Y, state.DepthLane);
+        UpdateDepthLane(ref state, map);
         if (state.Grounded)
         {
             state.AirJumpsUsed = 0;
@@ -666,7 +660,13 @@ public static partial class FighterSim
 
             case FighterLocomotionState.Down when --state.DownTimer <= 0:
                 events |= FighterEvents.WakeupStarted;
-                if ((held & AttackButtons) != 0)
+                if (state.SuperArmorDown)
+                {
+                    // 無敵の付く起き上がり（攻撃・転がり）は出さず、その場で起き上がる。
+                    state.WakeupTimer = spec.WakeupFrames;
+                    SetLocomotion(ref state, FighterLocomotionState.Wakeup);
+                }
+                else if ((held & AttackButtons) != 0)
                 {
                     // 攻撃ボタンを押していれば、その場で無敵のまま起き上がって全方位を攻撃する。
                     state.VelS = 0f;
@@ -697,6 +697,7 @@ public static partial class FighterSim
                 break;
 
             case FighterLocomotionState.Wakeup when --state.WakeupTimer <= 0:
+                state.SuperArmorDown = false;
                 state.Kd = 0f;
                 state.KdResetTimer = 0;
                 state.WillKnockdown = false;
@@ -712,7 +713,11 @@ public static partial class FighterSim
             state.BounceOnLanding = false;
             state.HitstunTimer = 0;
             state.DownTimer = state.IsDefeated ? spec.RespawnFrames : spec.DownFrames;
-            state.InvincibleTimer = spec.DownFrames + spec.WakeupFrames + spec.WakeupInvincibleFrames;
+            if (!state.SuperArmorDown)
+            {
+                state.InvincibleTimer = spec.DownFrames + spec.WakeupFrames + spec.WakeupInvincibleFrames;
+            }
+
             SetLocomotion(ref state, FighterLocomotionState.Down);
         }
         else if (state.BounceOnLanding)

@@ -138,12 +138,17 @@ public sealed class SkillTable
         return new SkillTable(_pool, indices);
     }
 
-    /// <summary>枠への配置はそのままに、全スキルの再使用待ちだけを変えた表を作る。</summary>
-    internal SkillTable WithCooldownScale(float scale)
+    /// <summary>枠への配置はそのままに、ビルド補正と枠ごとの強化で再使用待ちだけを変えた表を作る。</summary>
+    internal SkillTable WithBuild(BuildModifiers build)
     {
         return new SkillTable(Array.ConvertAll(_pool, Scale), Array.ConvertAll(_slots, s => s is null ? null : Scale(s)));
 
-        SkillDef Scale(SkillDef skill) => skill with { CooldownTicks = (int)MathF.Round(skill.CooldownTicks * scale) };
+        SkillDef Scale(SkillDef skill)
+        {
+            var slot = Array.FindIndex(_slots, s => s?.MoveId == skill.MoveId);
+            var upgrade = slot < 0 ? 1f : 1f - (BuildModifiers.SkillUpgradeCooldownPerLevel * build.GetSkillLevel(slot));
+            return skill with { CooldownTicks = (int)MathF.Round(skill.CooldownTicks * build.CooldownMultiplier * upgrade) };
+        }
     }
 
     /// <summary>技IDからスキルを探す。枠に入っていれば枠の番号付きで返す。スキルでなければ null。</summary>

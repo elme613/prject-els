@@ -27,7 +27,7 @@ internal static partial class BossMeshes
     private static readonly Color Horn = new("e9dcb8");
     private static Color Moss => SceneryMeshes.Moss;
 
-    /// <summary>X-3 の精鋭ボス。練習場とダンジョンのボスも同じ。</summary>
+    /// <summary>ランの精鋭ボス。練習場とダンジョンのボスも同じ。</summary>
     public static EnemyBody Create() => new()
     {
         HipY = HipY,

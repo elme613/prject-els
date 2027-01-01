@@ -14,22 +14,16 @@ public sealed class PlatformGeneratorTests
     }
 
     [Fact]
-    public void Generate_VariesAcrossFloorsAndSeeds_AndIncludesSlopes()
+    public void Generate_VariesAcrossFloorsAndSeeds()
     {
         var layouts = new HashSet<string>();
-        var sawSlope = false;
         for (var floor = 1; floor <= 16; floor++)
         {
             var platforms = PlatformGenerator.Generate(777u, floor, minS: 1f, maxS: 22f, groundY: 0f);
             layouts.Add(string.Join("|", platforms));
-            if (platforms.Any(p => p.IsSlope))
-            {
-                sawSlope = true;
-            }
         }
 
         Assert.True(layouts.Count >= 8, $"フロアごとのバリエーションが不足しています: {layouts.Count}");
-        Assert.True(sawSlope, "プロシージャル生成に坂道テンプレートが含まれていません。");
 
         var seedA = PlatformGenerator.Generate(100u, floor: 1, minS: 1f, maxS: 22f, groundY: 0f);
         var seedB = PlatformGenerator.Generate(200u, floor: 1, minS: 1f, maxS: 22f, groundY: 0f);
@@ -56,21 +50,21 @@ public sealed class PlatformGeneratorTests
 
                 Assert.NotEmpty(platforms);
 
-                // すべての足場・坂道が境界内・有効な高さ・最小幅を満たす
+                // すべての足場が境界内・最小幅を満たし、地面から浮いている（地面に接する坂道がない）
                 foreach (var p in platforms)
                 {
                     Assert.True(p.SStart >= map.MinS && p.SEnd <= map.MaxS, $"範囲外: {p}");
                     Assert.True(p.SEnd - p.SStart >= 2.5f, $"幅不足: {p}");
-                    if (p.IsSlope)
+                    Assert.True(p.IsOneWay);
+                    for (var s = p.SStart; s <= p.SEnd; s += 0.125f)
                     {
-                        Assert.True(p.MinY >= map.GroundY && p.MaxY <= PlatformGenerator.Tier2Height, $"坂道の高さ不正: {p}");
+                        Assert.True(p.GetYAt(s) >= map.GetGroundY(s) + 0.5f, $"地面に近すぎます (seed={seed}, floor={floor}, s={s}): {p}");
                     }
-                    else
+
+                    if (map.GroundProfile.Count == 0 && !p.IsSlope)
                     {
                         Assert.True(p.Y is PlatformGenerator.Tier1Height or PlatformGenerator.Tier2Height, $"想定外の高さ: {p}");
                     }
-
-                    Assert.True(p.IsOneWay);
                 }
 
                 // 同じ高さの水平足場同士が重ならない
@@ -88,18 +82,33 @@ public sealed class PlatformGeneratorTests
                     }
                 }
 
-                // 2段目がある場合は、水平距離 3.5m 以内に1段目が存在する（確実に登れる）
-                var tier1 = flats.Where(p => MathF.Abs(p.Y - PlatformGenerator.Tier1Height) < 0.01f).ToArray();
-                var tier2 = flats.Where(p => MathF.Abs(p.Y - PlatformGenerator.Tier2Height) < 0.01f).ToArray();
-                Assert.NotEmpty(tier1);
-                foreach (var high in tier2)
+                // どの足場も、地面か、すでに登れる足場から1回のジャンプで届く
+                var reached = platforms.Where(p => Samples(p).Any(s => p.GetYAt(s) - map.GetGroundY(s) <= MaxReach)).ToList();
+                for (var pass = 0; pass < platforms.Count; pass++)
                 {
-                    var reachable = tier1.Any(low => HorizontalGap(low, high) <= 3.5f);
-                    Assert.True(reachable, $"2段目に登れません (seed={seed}, floor={floor}): {high}");
+                    reached.AddRange(platforms.Where(high => !reached.Contains(high) && reached.Any(low => CanReach(low, high))).ToArray());
                 }
+
+                Assert.True(reached.Count == platforms.Count, $"登れない足場があります (seed={seed}, floor={floor}): {string.Join(" / ", platforms.Except(reached))}");
             }
         }
     }
+
+    /// <summary>ジャンプの最高到達点(3.76m)に余裕を持たせた、登れる高さの差。</summary>
+    private const float MaxReach = 2.7f;
+
+    private static IEnumerable<float> Samples(PlatformDef p)
+    {
+        for (var s = p.SStart; s <= p.SEnd; s += 0.25f)
+        {
+            yield return s;
+        }
+    }
+
+    private static bool CanReach(PlatformDef low, PlatformDef high) =>
+        HorizontalGap(low, high) is var gap && gap > 0f
+            ? gap <= 3.5f && high.GetYAt(low.SStart) - low.GetYAt(high.SStart) <= MaxReach
+            : Samples(high).Any(s => low.ContainsS(s) && high.GetYAt(s) - low.GetYAt(s) <= MaxReach);
 
     [Fact]
     public void Fighter_WalksSmoothlyUpAndDownSlope_BetweenGroundAndPlatform()
@@ -160,13 +169,70 @@ public sealed class PlatformGeneratorTests
             Assert.Equal(0f, split.GetCurveWeight(split.SplitEndS), 4);
             Assert.Equal(1f, split.GetCurveWeight((split.SplitStartS + split.SplitEndS) * 0.5f), 4);
 
-            // 入口の上り坂と出口の下り坂、および中央の1段目空中ブリッジが存在する
-            Assert.Contains(platforms, p => p.IsSlope && p.YStart == 0f && p.YEnd == PlatformGenerator.Tier1Height);
-            Assert.Contains(platforms, p => p.IsSlope && p.YStart == PlatformGenerator.Tier1Height && p.YEnd == 0f);
-            Assert.Contains(platforms, p => !p.IsSlope && p.Y == PlatformGenerator.Tier1Height);
+            // 1段目のデッキが分岐の全長を覆い、坂道はない
+            Assert.DoesNotContain(platforms, p => p.IsSlope);
+            Assert.Contains(new PlatformDef(split.SplitStartS, split.SplitEndS, PlatformGenerator.Tier1Height), platforms);
+            Assert.Contains(platforms, p => p.Y == PlatformGenerator.Tier2Height);
         }
 
         Assert.True(splitCount >= 10, $"長い戦闘マップでの道中分岐の出現数が少なすぎます: {splitCount}/40");
+    }
+
+    /// <summary>起伏も含む実際の分岐マップで、歩けば地上ルートを、入口で跳び乗れば上ルートを進み、出口で合流する。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GeneratedSplit_WalkKeepsFrontLane_AndEntranceJumpEntersUpperLane(bool jumps)
+    {
+        var spec = FighterSpec.Default;
+        var rules = new RunRules(new LineMap(1f, 59f, 0f), spec);
+        var (flat, sloped) = (0, 0);
+        for (uint seed = 1; seed <= 20; seed++)
+        {
+            for (var floor = 1; floor <= RunRules.FloorCount; floor++)
+            {
+                var (chapter, stage, isAreaBoss) = RunRules.FromFloor(floor);
+                var map = rules.GetActiveMap(new RunState { Seed = seed, Chapter = chapter, Stage = stage, IsAreaBoss = isAreaBoss });
+                if (map.MidSplit is not { } split)
+                {
+                    continue;
+                }
+
+                _ = map.GroundProfile.Count == 0 ? flat++ : sloped++;
+                var label = $"seed={seed}, floor={floor}";
+                var state = FighterState.CreateGrounded(map, split.SplitStartS + 0.1f, spec);
+                if (jumps)
+                {
+                    state = FighterSim.Step(state, new InputFrame(InputButtons.Jump), spec, map, out _);
+                    for (var tick = 0; tick < 120 && !state.Grounded; tick++)
+                    {
+                        state = FighterSim.Step(state, InputFrame.Empty, spec, map, out _);
+                    }
+
+                    Assert.True(state.Grounded && state.DepthLane == 1, $"デッキに乗れません: {label}");
+                }
+
+                for (var tick = 0; tick < 1200 && state.S < split.SplitEndS + 0.2f; tick++)
+                {
+                    state = FighterSim.Step(state, new InputFrame(InputButtons.Right), spec, map, out _);
+                    if (state.S <= split.SplitEndS)
+                    {
+                        Assert.True(state.Grounded && state.DepthLane == (jumps ? 1 : 0), $"{label}, s={state.S}, y={state.Y}");
+                        Assert.Equal(!jumps, state.Y == map.GetGroundY(state.S));
+                    }
+                }
+
+                for (var tick = 0; tick < 120 && !state.Grounded; tick++)
+                {
+                    state = FighterSim.Step(state, InputFrame.Empty, spec, map, out _);
+                }
+
+                Assert.True(state.S >= split.SplitEndS, label);
+                Assert.Equal((true, map.GetGroundY(state.S), 0), (state.Grounded, state.Y, state.DepthLane));
+            }
+        }
+
+        Assert.True(flat > 0 && sloped > 0, $"flat={flat}, sloped={sloped}");
     }
 
     private static float HorizontalGap(PlatformDef a, PlatformDef b)

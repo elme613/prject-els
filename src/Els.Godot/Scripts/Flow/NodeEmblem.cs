@@ -15,19 +15,19 @@ internal readonly record struct NodeLook(
     public static NodeLook Get(NodeKind node) => node switch
     {
         NodeKind.EliteBoss => new(
-            "精鋭戦", "精鋭", "ELITE", "手強い敵、突破で回復", "手強い精鋭ボスと群れが\n待ち構える難所", $"突破時 HP {RunRules.EliteClearHealPercent}% 回復", new Color("ffb35a"), false),
+            "精鋭戦", "精鋭", "ELITE", "手強い敵、突破で回復", "手強い精鋭ボスと群れが\n待ち構える難所", $"突破時 HP {RunRules.EliteClearHealPercent}% 回復\n強化カードを1枚獲得", new Color("ffb35a"), false),
         NodeKind.LargeBoss => new(
             "大型ボス", "大型ボス", "LARGE BOSS", "チャプターの主", "チャプターの最奥を守る\n古代の巨大騎士", "突破時 強化カードを1枚獲得", new Color("ff5a5f"), false),
         NodeKind.AreaBoss => new(
             "エリアボス", "AREA BOSS", "AREA BOSS", "ワールド最後の敵", "遺跡の最深部で目覚めた\n超大型の巨像", "撃破でワールドクリア", new Color("ff4fa0"), false),
         NodeKind.Rest => new(
-            "休憩マップ", "休憩", "REST", "HPを回復", "焚き火を囲んで\nひと息つける野営地", $"HP {RunRules.RestHealPercent}% 回復", new Color("6fd58a"), true),
+            "休憩マップ", "休憩", "REST", "HP・MPを全回復", "焚き火を囲んで\nひと息つける野営地", "HP・MP 全回復", new Color("6fd58a"), true),
         NodeKind.Event => new(
             "イベントマップ", "イベント", "EVENT", "シャードを獲得", "遺跡の奥で\n何かが待っている", $"遺跡シャード +{RunRules.EventShards}", new Color("b98aff"), true),
         NodeKind.Shop => new(
             "ショップ", "ショップ", "SHOP", "買い物（準備中）", "旅の商人が\n荷を広げている", "品揃え準備中", new Color("ffc24a"), true),
         _ => new(
-            "戦闘エリア", "戦闘", "BATTLE", "敵の群れを突破", "敵の群れを突破する\n通常戦", "撃破数に応じてシャードを稼ぐ", new Color("ff7a5c"), false),
+            "戦闘エリア", "戦闘", "BATTLE", "敵の群れを突破", "敵の群れを突破する\n通常戦", "突破時 強化カードを1枚獲得", new Color("ff7a5c"), false),
     };
 }
 

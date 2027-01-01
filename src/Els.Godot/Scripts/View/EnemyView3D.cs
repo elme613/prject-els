@@ -232,7 +232,7 @@ public partial class EnemyView3D : Node3D
 
         var s = Mathf.Lerp(previous.S, current.S, alpha);
         var y = Mathf.Lerp(previous.Y, current.Y, alpha);
-        Transform = stage.SampleTransform(s, y + entranceY, 1);
+        Transform = stage.SampleTransform(s, y + entranceY, 1, current.DepthLane);
         _appear = Mathf.Min(_appear + (delta / AppearSeconds), 1f);
         _rage = Mathf.Lerp(_rage, enraged ? 1f : 0f, ViewParts.Damp(4f, delta));
         _coreExposed = Mathf.MoveToward(_coreExposed, current.IsCoreExposed && !current.IsDefeated ? 1f : 0f, delta * 6f);
@@ -242,7 +242,7 @@ public partial class EnemyView3D : Node3D
         UpdateRoot(current, spec, delta);
         UpdateGlow(current, delta);
         UpdateStatus(current, spec, delta);
-        _shadow.Update(stage, s, y + entranceY);
+        _shadow.Update(stage, s, y + entranceY, current.DepthLane);
         _telegraph?.Render(stage, current, spec, s, y, _moveTime, delta);
         _boxes.Update(current, spec);
     }
@@ -482,6 +482,7 @@ public partial class EnemyView3D : Node3D
         _label.Text = state.IsInvincible ? $"{action}INVINCIBLE"
             : state.IsSuperArmor ? $"SUPER ARMOR  HP {state.Hp}"
             : $"{action}HP {state.Hp}  KD {label.Item2}";
+        ViewParts.FitFocus(_label);
         _label.Modulate = state.IsInvincible ? InvincibleColor
             : state.IsSuperArmor ? new Color("ff7a66")
             : Colors.White;
@@ -496,8 +497,8 @@ public partial class EnemyView3D : Node3D
 
     private void BuildStatus()
     {
-        // ルートの +X がカメラ側なので、板の表(+Z)をそちらへ向ける。板の +X は画面右になる。
-        var root = new Node3D { Name = "Status", Position = new Vector3(0f, StatusHeight, 0f), RotationDegrees = new Vector3(0f, 90f, 0f) };
+        // カーブや見下ろしの角度によらず、枠・ゲージ・文字をまとめて画面の正面へ向ける。最初の向きは、ルートのカメラ側（+X）にしておく。
+        var root = new CameraFacing3D { Name = "Status", Position = new Vector3(0f, StatusHeight, 0f), RotationDegrees = new Vector3(0f, 90f, 0f) };
         AddChild(root);
         _status = root;
         var size = new Vector2(BarWidth, BarHeight);

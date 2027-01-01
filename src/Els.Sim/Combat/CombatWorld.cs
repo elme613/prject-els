@@ -98,19 +98,12 @@ public static class CombatWorld
                     world.SkillFreezeMove = move.Id;
                 }
             }
-            else if ((events[i] & FighterEvents.SeriousModeActivated) != 0 && !world.IsSkillFreezing)
-            {
-                // 本気モードの暗転は全体で1秒。変身の間は本人も止まり、残り30fだけ本人が先に動ける。
-                world.SkillFreezeTicks = FighterState.SeriousFreezeTicks;
-                world.SkillFreezeOwnerIndex = i;
-                world.SkillFreezeMove = MoveId.None;
-            }
         }
 
         ApplyAllyBuffs(fighters, specs, events);
         ResolvePushboxes(fighters, specs, map);
-        ResolveHits(fighters, specs, events, friendlyFire: false, world.InfiniteHpMp);
-        ResolveProjectiles(fighters, specs, events, projectiles, stopped, world.InfiniteHpMp);
+        ResolveHits(fighters, specs, map, events, friendlyFire: false, world.InfiniteHpMp);
+        ResolveProjectiles(fighters, specs, map, events, projectiles, stopped, world.InfiniteHpMp);
         ApplyCheats(fighters, specs, world);
     }
 
@@ -180,7 +173,7 @@ public static class CombatWorld
         }
 
         ResolvePushboxes(fighters, specs, map);
-        ResolveHits(fighters, specs, events, friendlyFire: true, infinitePlayerHp: false);
+        ResolveHits(fighters, specs, map, events, friendlyFire: true, infinitePlayerHp: false);
     }
 
     private static void Validate(
@@ -210,19 +203,6 @@ public static class CombatWorld
         var owner = world.SkillFreezeOwnerIndex;
         StepFighter(ref fighters[owner], owner, inputs[owner], specs[owner], map, out events[owner], projectiles);
         ResolveFreezePushboxes(fighters, specs, map, owner);
-        if (world.SkillFreezeMove == MoveId.None)
-        {
-            // 本気モードの有利中は、発動者の攻撃と弾だけは当たる（止まっている相手の攻撃は当たらない）。
-            Span<bool> stopped = stackalloc bool[projectiles.Length];
-            for (var i = 0; i < projectiles.Length; i++)
-            {
-                stopped[i] = projectiles[i].Active && projectiles[i].OwnerIndex == owner
-                    && ProjectileSim.Move(ref projectiles[i], map);
-            }
-
-            ResolveHits(fighters, specs, events, friendlyFire: false, world.InfiniteHpMp, onlyAttacker: owner);
-            ResolveProjectiles(fighters, specs, events, projectiles, stopped, world.InfiniteHpMp, onlyOwner: owner);
-        }
         if (--world.SkillFreezeTicks == 0)
         {
             world.EndSkillFreeze();
@@ -256,7 +236,8 @@ public static class CombatWorld
         for (var i = 0; i < fighters.Length; i++)
         {
             if (i == owner
-                || fighters[owner].IsInvincible || fighters[i].IsInvincible
+                || !AreDepthsAligned(map, fighters[owner], fighters[i])
+                || IsDownedOrInvincible(fighters[owner]) || IsDownedOrInvincible(fighters[i])
                 || IsPassingThrough(fighters[owner], specs[owner]) || IsPassingThrough(fighters[i], specs[i])
                 || fighters[owner].Y >= fighters[i].Y + specs[i].HurtboxHeight
                 || fighters[i].Y >= fighters[owner].Y + specs[owner].HurtboxHeight)
@@ -269,7 +250,7 @@ public static class CombatWorld
                 - (dir * (fighters[i].S - fighters[owner].S));
             if (overlap > PushEpsilon)
             {
-                fighters[owner].S = map.ClampS(fighters[owner].S - (dir * overlap));
+                MoveTo(ref fighters[owner], map.ClampS(fighters[owner].S - (dir * overlap)), map);
             }
         }
     }
@@ -297,7 +278,9 @@ public static class CombatWorld
     /// <returns>重なっていて押し離したら true。</returns>
     private static bool PushApart(ref FighterState a, FighterSpec aSpec, ref FighterState b, FighterSpec bSpec, LineMap map)
     {
-        if (a.IsInvincible || b.IsInvincible || IsPassingThrough(a, aSpec) || IsPassingThrough(b, bSpec)
+        if ((aSpec.Immovable && bSpec.Immovable) || IsDownedOrInvincible(a) || IsDownedOrInvincible(b)
+            || IsPassingThrough(a, aSpec) || IsPassingThrough(b, bSpec)
+            || !AreDepthsAligned(map, a, b)
             || a.Y >= b.Y + bSpec.HurtboxHeight || b.Y >= a.Y + aSpec.HurtboxHeight)
         {
             return false;
@@ -311,13 +294,40 @@ public static class CombatWorld
             return false;
         }
 
-        // 半分ずつ離し、壁際で a が下がれなかった分は b が、b が下がれなかった分は a が引き受ける。
-        var aS = map.ClampS(a.S - (dir * overlap * 0.5f));
-        var bS = map.ClampS(b.S + (dir * (overlap - MathF.Abs(aS - a.S))));
-        a.S = map.ClampS(a.S - (dir * (overlap - MathF.Abs(bS - b.S))));
-        b.S = bS;
+        // 半分ずつ離し、壁際で a が下がれなかった分は b が、b が下がれなかった分は a が引き受ける。動かないカカシの分は、相手が全て引き受ける。
+        var aS = aSpec.Immovable ? a.S : map.ClampS(a.S - (dir * overlap * 0.5f));
+        var bS = bSpec.Immovable ? b.S : map.ClampS(b.S + (dir * (overlap - MathF.Abs(aS - a.S))));
+        if (!aSpec.Immovable)
+        {
+            MoveTo(ref a, map.ClampS(a.S - (dir * (overlap - MathF.Abs(bS - b.S)))), map);
+        }
+
+        if (!bSpec.Immovable)
+        {
+            MoveTo(ref b, bS, map);
+        }
+
         return true;
     }
+
+    /// <summary>押し出しで横へずらす。起伏のある地面に立っていれば、足元を地面に沿わせる。</summary>
+    private static void MoveTo(ref FighterState state, float s, LineMap map)
+    {
+        if (state.Grounded)
+        {
+            state.Y = map.SlideAlongGround(state.S, s, state.Y, state.DepthLane);
+        }
+
+        state.S = s;
+    }
+
+    /// <summary>道中分岐の手前と奥に離れておらず、互いに触れられるか。</summary>
+    private static bool AreDepthsAligned(LineMap map, in FighterState a, in FighterState b) =>
+        map.AreDepthsAligned(a.S, a.DepthLane, b.S, b.DepthLane);
+
+    /// <summary>体の押し出しが起きない状態か。倒れている相手は、攻撃が当たる場合でも踏み越えられる。</summary>
+    private static bool IsDownedOrInvincible(in FighterState state) =>
+        state.IsInvincible || state.Locomotion is FighterLocomotionState.Down or FighterLocomotionState.Wakeup;
 
     private static bool IsPassingThrough(in FighterState state, FighterSpec spec) =>
         state.ActiveMove != MoveId.None && spec.Moves[state.ActiveMove].PassThrough;
@@ -328,10 +338,10 @@ public static class CombatWorld
     private static void ResolveHits(
         Span<FighterState> fighters,
         ReadOnlySpan<FighterSpec> specs,
+        LineMap map,
         Span<FighterEvents> events,
         bool friendlyFire,
-        bool infinitePlayerHp,
-        int onlyAttacker = -1)
+        bool infinitePlayerHp)
     {
         var count = fighters.Length;
         Span<Attack> attacks = stackalloc Attack[count];
@@ -341,15 +351,13 @@ public static class CombatWorld
         for (var a = 0; a < count; a++)
         {
             ref readonly var attacker = ref fighters[a];
-            if ((onlyAttacker >= 0 && a != onlyAttacker)
-                || attacker.HitstopTimer > 0 || !CombatBox.TryGetHitbox(attacker, specs[a], out var box, out var hitbox, out var hitIndex))
+            if (attacker.HitstopTimer > 0 || !CombatBox.TryGetHitbox(attacker, specs[a], out var box, out var hitbox, out var hitIndex))
             {
                 continue;
             }
 
             var record = new HitRecord(a, attacker.AttackInstanceId, hitIndex);
-            var scale = attacker.DamageScale
-                * specs[a].Build.GetAttackScale(attacker, specs[a].Moves[attacker.ActiveMove], inAir: !attacker.Grounded);
+            var scale = specs[a].Build.GetAttackScale(attacker, specs[a].Moves[attacker.ActiveMove], inAir: !attacker.Grounded);
             attacks[a] = new Attack(hitbox, attacker.Facing, attacker.S, record, a, scale);
             for (var t = 0; t < count; t++)
             {
@@ -358,6 +366,7 @@ public static class CombatWorld
                     || target.IsInvincible
                     || (!friendlyFire && target.Team == attacker.Team)
                     || target.RecentHits.Contains(record)
+                    || !AreDepthsAligned(map, attacker, target)
                     || !box.Overlaps(CombatBox.GetHurtbox(target, specs[t])))
                 {
                     continue;
@@ -405,16 +414,16 @@ public static class CombatWorld
     private static void ResolveProjectiles(
         Span<FighterState> fighters,
         ReadOnlySpan<FighterSpec> specs,
+        LineMap map,
         Span<FighterEvents> events,
         Span<ProjectileState> projectiles,
         ReadOnlySpan<bool> stopped,
-        bool infinitePlayerHp,
-        int onlyOwner = -1)
+        bool infinitePlayerHp)
     {
         for (var i = 0; i < projectiles.Length; i++)
         {
             ref var projectile = ref projectiles[i];
-            if (!projectile.Active || (onlyOwner >= 0 && projectile.OwnerIndex != onlyOwner))
+            if (!projectile.Active)
             {
                 continue;
             }
@@ -427,7 +436,7 @@ public static class CombatWorld
             }
 
             var reflected = false;
-            var touched = FindNearestTarget(fighters, specs, projectile);
+            var touched = FindNearestTarget(fighters, specs, map, projectile);
             var ends = stopped[i] || --projectile.LifeTicks <= 0 || (touched >= 0 && !projectile.Piercing);
             if (projectile.Piercing || (ends && projectile.BlastHalfWidth > 0f))
             {
@@ -435,7 +444,7 @@ public static class CombatWorld
                 var box = ends ? projectile.GetBlastBox() : projectile.GetBox();
                 for (var t = 0; t < fighters.Length; t++)
                 {
-                    if (CanHit(fighters[t], specs[t], t, projectile, box))
+                    if (CanHit(fighters[t], specs[t], map, t, projectile, box))
                     {
                         reflected |= ApplyProjectile(fighters, specs, events, ref projectile, t, infinitePlayerHp);
                     }
@@ -452,13 +461,13 @@ public static class CombatWorld
 
     /// <summary>弾に触れている相手のうち、最も手前（飛んできた側）の1人。いなければ -1。</summary>
     private static int FindNearestTarget(
-        ReadOnlySpan<FighterState> fighters, ReadOnlySpan<FighterSpec> specs, in ProjectileState projectile)
+        ReadOnlySpan<FighterState> fighters, ReadOnlySpan<FighterSpec> specs, LineMap map, in ProjectileState projectile)
     {
         var nearest = -1;
         var box = projectile.GetBox();
         for (var t = 0; t < fighters.Length; t++)
         {
-            if (CanHit(fighters[t], specs[t], t, projectile, box)
+            if (CanHit(fighters[t], specs[t], map, t, projectile, box)
                 && (nearest < 0 || (fighters[t].S - fighters[nearest].S) * projectile.Facing < 0f))
             {
                 nearest = t;
@@ -469,11 +478,12 @@ public static class CombatWorld
     }
 
     private static bool CanHit(
-        in FighterState target, FighterSpec spec, int index, in ProjectileState projectile, in CombatBox box) =>
+        in FighterState target, FighterSpec spec, LineMap map, int index, in ProjectileState projectile, in CombatBox box) =>
         index != projectile.OwnerIndex
         && target.Team != projectile.Team
         && !target.IsInvincible
         && !projectile.HasHit(index)
+        && map.AreDepthsAligned(projectile.S, projectile.DepthLane, target.S, target.DepthLane)
         && box.Overlaps(CombatBox.GetHurtbox(target, spec));
 
     /// <returns>カウンターで反射したら true。</returns>
@@ -492,6 +502,7 @@ public static class CombatWorld
         {
             projectile.Team = fighters[target].Team;
             projectile.OwnerIndex = target;
+            projectile.DepthLane = fighters[target].DepthLane;
             projectile.AttackInstanceId = fighters[target].AttackInstanceId;
             projectile.HitTargets = 0;
             projectile.HitResetTimer = 0;
@@ -518,7 +529,7 @@ public static class CombatWorld
 
         // 同じ攻撃者の近接攻撃の記録を消して二重に当たらないよう、弾は別の攻撃者番号で記録する。
         var record = new HitRecord(MaxFighters + owner, projectile.AttackInstanceId, projectile.ShotIndex);
-        var scale = attacker.DamageScale * specs[owner].Build.GetAttackScale(attacker, move, projectile.FiredInAir);
+        var scale = specs[owner].Build.GetAttackScale(attacker, move, projectile.FiredInAir);
         var attack = new Attack(hitbox, projectile.Facing, projectile.S, record, owner, scale);
         if (ApplyToTarget(fighters, specs, events, target, attack, infinitePlayerHp))
         {
@@ -598,7 +609,7 @@ public static class CombatWorld
                 countered.HitstopTimer = Math.Max(countered.HitstopTimer, 6);
                 countered.HitstunTimer = 30;
                 countered.Facing = -target.Facing;
-                countered.VelS = specs[attack.AttackerIndex].IsImmovable ? 0f : target.Facing * 2.5f;
+                countered.VelS = specs[attack.AttackerIndex] is { IsImmovable: true } or { Immovable: true } ? 0f : target.Facing * 2.5f;
                 countered.StateTicks = 0;
                 countered.Locomotion = countered.Grounded
                     ? FighterLocomotionState.Hitstun
@@ -623,18 +634,26 @@ public static class CombatWorld
             * (target.IsSuperArmor ? attackerBuild.SaDamageMultiplier : 1f)
             * (fighters[attack.AttackerIndex].ComboCount >= BuildModifiers.ComboDamageThreshold ? attackerBuild.ComboDamageMultiplier : 1f)
             * spec.Build.DamageTakenMultiplier
-            * (target.IsCoreExposed ? FighterState.CoreExposedDamageScale : 1f));
+            * (target.IsCoreExposed ? FighterState.CoreExposedDamageScale : 1f)
+            * (target.SuperArmorDown ? 1f - spec.DownDamageReduction : 1f));
+        if (target.SuperArmorDown && hitbox.Damage > 0)
+        {
+            damage = Math.Max(damage, 1);
+        }
+
         var wasAlive = !target.IsDefeated;
         if (!infinitePlayerHp || target.Team != FighterState.PlayerTeam)
         {
             target.Hp = Math.Max(target.Hp - damage, 0);
         }
 
-        var killed = wasAlive && target.IsDefeated;
+        if (spec.Immovable && target.IsDefeated)
+        {
+            // 練習用のカカシは倒れず、その場で全快する。
+            target.Hp = spec.MaxHp;
+        }
 
-        // やる気ゲージは、与えたダメージでそのまま、受けたダメージで半分溜まる。
-        fighters[attack.AttackerIndex].AddMotivation(damage);
-        target.AddMotivation(damage * 0.5f);
+        var killed = wasAlive && target.IsDefeated;
 
         target.Mp = MathF.Min(spec.MaxMp, target.Mp + (spec.MpGainOnHitReceived * target.MpGainScale * spec.Build.MpGainMultiplier));
         target.MeditationTicks = 0;
@@ -642,6 +661,19 @@ public static class CombatWorld
         {
             target.HitstopTimer = Math.Max(target.HitstopTimer, Math.Min(hitbox.EffectiveTargetHitstopTicks, SuperArmorHitstopTicks));
             events |= FighterEvents.SuperArmorAbsorbed;
+            return false;
+        }
+
+        if (spec.Immovable)
+        {
+            // ヒットの揺れだけを見せ、向き・位置・ダウン値は変えない。
+            FighterSim.InterruptByHit(ref target);
+            target.HitstopTimer = Math.Max(target.HitstopTimer, hitbox.EffectiveTargetHitstopTicks);
+            target.HitstunTimer = hitbox.HitstunTicks;
+            target.VelS = 0f;
+            target.StateTicks = 0;
+            target.Locomotion = FighterLocomotionState.Hitstun;
+            events |= FighterEvents.HitReceived;
             return false;
         }
 
@@ -677,6 +709,7 @@ public static class CombatWorld
         if (knockdown)
         {
             target.WillKnockdown = true;
+            target.SuperArmorDown = spec.UsesSuperArmorDown && !target.IsDefeated;
             events |= FighterEvents.KnockedDown;
         }
 

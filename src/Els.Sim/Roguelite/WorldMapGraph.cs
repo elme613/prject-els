@@ -1,7 +1,7 @@
 namespace Els.Sim;
 
 /// <summary>
-/// ワールド全体（1-1〜8-4 とエリアボスの33列）の、枝分かれする行き先の地図。線は交差せず、選んだノードから伸びる先だけへ進める。
+/// ワールド全体（1-1〜3-8 とエリアボスの25列）の、枝分かれする行き先の地図。線は交差せず、選んだノードから伸びる先だけへ進める。
 /// 内容は種とステージだけで決まり、確保もしないので、どの時点からでも先読みできる。
 /// </summary>
 public static class WorldMapGraph
@@ -14,7 +14,7 @@ public static class WorldMapGraph
     private const uint EdgePatternCount = 10;
 
     /// <summary>
-    /// X-2 から X-3 への枝の全パターン。1行が1通りで、レーン 0・1・2 の接続先のビットを並べる。
+    /// X-2〜X-6 から次のステージへの枝の全パターン。1行が1通りで、レーン 0・1・2 の接続先のビットを並べる。
     /// 出次数1〜2・非交差・孤立なしを満たす組み合わせは、この10通りだけ。
     /// （バイト列なら、最適化なしのビルドでも読むときに確保しない）
     /// </summary>
@@ -32,7 +32,7 @@ public static class WorldMapGraph
         0b011, 0b110, 0b100,
     ];
 
-    /// <summary>ステージに並ぶノードの種類を、レーンの順に書き込む。X-2 と X-3 は重複のない3種になる。</summary>
+    /// <summary>ステージに並ぶノードの種類を、レーンの順に書き込む。X-2〜X-7 は重複のない3種になる。</summary>
     /// <param name="isAreaBoss">エリアボスの列か。true なら <paramref name="chapter"/> と <paramref name="stage"/> は無視する。</param>
     /// <param name="destination">出力先。長さは <see cref="MaxLanes"/> 以上。返した数より後ろは変えない。</param>
     /// <returns>ノードの数（1 か 3）。</returns>
@@ -59,7 +59,7 @@ public static class WorldMapGraph
         return MaxLanes;
     }
 
-    /// <summary>ノードから次の列へ伸びる枝を、行き先のレーンのビット（0〜2）で返す。X-4 の先は次のチャプターかエリアボス。</summary>
+    /// <summary>ノードから次の列へ伸びる枝を、行き先のレーンのビット（0〜2）で返す。X-8 の先は次のチャプターかエリアボス。</summary>
     /// <returns>そのレーンにノードがなければ 0。</returns>
     public static byte GetOutgoingMask(uint seed, int chapter, int fromStage, int fromLane)
     {
@@ -71,12 +71,12 @@ public static class WorldMapGraph
         return fromStage switch
         {
             1 => 0b111,
-            2 => EdgePatterns[((int)(GetRandom(seed, EdgeSalt, chapter, fromStage) % EdgePatternCount) * MaxLanes) + fromLane],
+            >= 2 and <= RunRules.StagesPerChapter - 2 => EdgePatterns[((int)(GetRandom(seed, EdgeSalt, chapter, fromStage) % EdgePatternCount) * MaxLanes) + fromLane],
             _ => 0b001,
         };
     }
 
-    private static bool IsBranching(int stage) => stage is 2 or 3;
+    private static bool IsBranching(int stage) => stage >= 2 && stage < RunRules.StagesPerChapter;
 
     private static uint GetRandom(uint seed, uint salt, int chapter, int stage) =>
         UpgradeCatalog.Mix(seed ^ UpgradeCatalog.Mix(salt + ((uint)chapter * 16u) + (uint)stage));

@@ -5,7 +5,7 @@ using Godot;
 namespace Els.Game.Flow;
 
 /// <summary>
-/// X-1 と X-2 を突破したときに開く、ワールド全体の分岐を見渡して次の行き先を選ぶマップ。
+/// X-1〜X-6 を終えたときに開く、ワールド全体の分岐を見渡して次の行き先を選ぶマップ。
 /// 選んだ結果は <see cref="RouteChosen"/> で伝えるだけで、ランの状態は変えない。
 /// </summary>
 public partial class RouteSelectOverlay : CanvasLayer

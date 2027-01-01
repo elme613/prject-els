@@ -13,6 +13,7 @@ namespace Els.Game.Character;
 /// <param name="ToeOut">つま先を外へ開く角度（ラジアン）。</param>
 /// <param name="HeadPitch">うなずきの角度（正で上を向く）。</param>
 /// <param name="HeadYaw">首を振る角度（正で体の左を向く）。</param>
+/// <param name="Breath">呼吸の大きさ（0〜1）。立ち止まっている間だけ 1 にして、肩と腰をはっきり上下させる。</param>
 internal readonly record struct ChibiPose(
     Vector3 Hip,
     float TorsoPitch,
@@ -26,7 +27,8 @@ internal readonly record struct ChibiPose(
     float RightFootPitch,
     float ToeOut,
     float HeadPitch,
-    float HeadYaw);
+    float HeadYaw,
+    float Breath);
 
 /// <summary>
 /// 約3.5頭身の着せ替えキャラ。<see cref="ChibiAppearance"/> から全部品のメッシュを作り、関節の階層に組み立てる。
@@ -80,8 +82,16 @@ public partial class ChibiRig3D : Node3D
     private float _untilBlink = 3f;
     private float _breath;
 
-    /// <summary>立ち姿勢からの胴体の動き。背負った物を体に付いてこさせるときに掛ける。</summary>
-    internal Transform3D TorsoMotion => _hip.Transform * _torso.Transform * new Transform3D(Basis.Identity, Vector3.Down * HipY);
+    /// <summary>今の手のひらの中心（リグの座標）。腕が届かなかったときも、実際の手の位置を返す。持った物の柄をここに合わせる。</summary>
+    /// <param name="side">左手は -1、右手は 1。</param>
+    internal Vector3 GetPalm(int side) =>
+        GetHand(side) * (Vector3.Down * ChibiBodyMeshes.GetPalmDistance(Appearance.Glove));
+
+    /// <summary>今の手の位置を、<see cref="ChibiPose.LeftHand"/>・<see cref="ChibiPose.RightHand"/>（両手で握っていないとき）の値に直したもの。</summary>
+    internal Vector3 GetRestingHand(int side) =>
+        GetHand(side).Origin - (Vector3.Right * (side * ChibiBodyMeshes.GetHandClearance(Appearance.Glove)));
+
+    private Transform3D GetHand(int side) => _hip.Transform * _torso.Transform * (side < 0 ? _leftHand : _rightHand).Transform;
 
     public ChibiAppearance Appearance { get; private set; } = ChibiPresets.Default;
 
@@ -166,21 +176,28 @@ public partial class ChibiRig3D : Node3D
     /// <summary>手足・頭を姿勢に合わせ、髪を揺らす。</summary>
     internal void ApplyPose(in ChibiPose pose, float delta)
     {
-        // 立っている間も、呼吸でわずかに上下させる。
+        // 呼吸で上下させる。立ち止まっている間は、遠目にも見える大きさにして、頭と手を少し遅らせて付いてこさせる。
         _breath = Mathf.PosMod(_breath + (delta * 2.6f), Mathf.Tau);
         var breath = Mathf.Sin(_breath);
-        _hip.Position = new Vector3(0f, HipY, 0f) + pose.Hip;
+        var follow = Mathf.Sin(_breath - 0.7f) * pose.Breath;
+
+        // 脚が伸びきらないよう、腰は立ち姿勢から下へだけ動かす。
+        _hip.Position = new Vector3(0f, HipY + ((breath - 1f) * 0.006f * pose.Breath), 0f) + pose.Hip;
         _torso.Transform = new Transform3D(
-            Basis.FromEuler(new Vector3(pose.TorsoPitch, pose.TorsoTwist, 0f)), new Vector3(0f, breath * 0.0025f, 0f));
+            Basis.FromEuler(new Vector3(pose.TorsoPitch + (breath * 0.025f * pose.Breath), pose.TorsoTwist, 0f)),
+            new Vector3(0f, breath * Mathf.Lerp(0.0025f, 0.008f, pose.Breath), 0f));
         _head.Transform = new Transform3D(
-            Basis.FromEuler(new Vector3(pose.HeadPitch - pose.TorsoPitch, pose.HeadYaw - pose.TorsoTwist, 0f)),
+            Basis.FromEuler(new Vector3(pose.HeadPitch - pose.TorsoPitch + (follow * 0.03f), pose.HeadYaw - pose.TorsoTwist, 0f)),
             new Vector3(0f, NeckY + (breath * 0.002f), 0f));
 
         var toTorso = (_hip.Transform * _torso.Transform).AffineInverse();
         var palm = pose.Gripping ? ChibiBodyMeshes.GetPalmDistance(Appearance.Glove) : 0f;
         var clearance = Vector3.Right * (pose.Gripping ? 0f : ChibiBodyMeshes.GetHandClearance(Appearance.Glove));
-        PlaceHand(_leftArm, _leftHand, toTorso * (pose.LeftHand - clearance), palm, -1);
-        PlaceHand(_rightArm, _rightHand, toTorso * (pose.RightHand + clearance), palm, 1);
+
+        // 武器を握っている手は、柄から離れないよう動かさない。
+        var handBreath = pose.Gripping ? Vector3.Zero : new Vector3(0.008f, 0.012f, 0f) * follow;
+        PlaceHand(_leftArm, _leftHand, toTorso * (pose.LeftHand - clearance + (handBreath with { X = -handBreath.X })), palm, -1);
+        PlaceHand(_rightArm, _rightHand, toTorso * (pose.RightHand + clearance + handBreath), palm, 1);
         PlaceFoot(_leftLeg, _leftShoe, pose.LeftFoot, pose.LeftFootPitch, pose.ToeOut, -1);
         PlaceFoot(_rightLeg, _rightShoe, pose.RightFoot, pose.RightFootPitch, pose.ToeOut, 1);
         SwaySkirt();

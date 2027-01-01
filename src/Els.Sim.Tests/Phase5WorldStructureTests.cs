@@ -4,7 +4,7 @@ using Loco = Els.Sim.FighterLocomotionState;
 
 namespace Els.Sim.Tests;
 
-/// <summary>1-1〜8-4 とエリアボスの進行、ルート分岐、ステージギミックの検証。</summary>
+/// <summary>1-1〜3-8 とエリアボスの進行、ルート分岐、ステージギミックの検証。</summary>
 public class Phase5WorldStructureTests
 {
     /// <summary>本編と同じ足場の並び。</summary>
@@ -63,7 +63,7 @@ public class Phase5WorldStructureTests
             return Step();
         }
 
-        /// <summary>突破の直後から WIPEOUT 演出を終わらせる。途中でカードも行き先も出ないことを確かめる。</summary>
+        /// <summary>突破の直後から WIPEOUT 演出を終わらせる。途中でカードが出ないことを確かめる。</summary>
         public Run Wipeout()
         {
             Assert.Equal((RunPhase.Intermission, RunSubPhase.WipeoutTransition), (Now.Phase, Now.SubPhase));
@@ -71,6 +71,16 @@ public class Phase5WorldStructureTests
             Step(Right | AttackZ, RunRules.WipeoutTicks - 1);
             Assert.Equal((RunSubPhase.WipeoutTransition, floor), (Now.SubPhase, Now.Floor));
             return Step();
+        }
+
+        /// <summary>並んでいる先頭のカードを取る。</summary>
+        /// <param name="card">指定すれば、先頭をそのカードに差し替える。</param>
+        public Run Draft(UpgradeId card = UpgradeId.None)
+        {
+            Assert.True(Now.IsAwaitingDraft);
+            Now.Draft0 = card == UpgradeId.None ? Now.Draft0 : card;
+            Assert.True(RunSim.ChooseDraft(Rules, State, 0));
+            return this;
         }
 
         public Run Jump(int chapter, int stage, bool isAreaBoss = false)
@@ -82,7 +92,7 @@ public class Phase5WorldStructureTests
         /// <summary>エリアボス戦を始め、指定した種類のギミックの予告が出るまで進める。</summary>
         public Run StartGimmick(StageHazardKind kind)
         {
-            Jump(8, 4, isAreaBoss: true).Step(None, DungeonRules.BossIntroTicks);
+            Jump(3, 8, isAreaBoss: true).Step(None, DungeonRules.BossIntroTicks);
             Now.Seed = 1;
             State.Gimmick.Count = kind == StageHazardKind.GroundWave ? 0 : 1;
             State.Gimmick.Timer = 1;
@@ -98,14 +108,17 @@ public class Phase5WorldStructureTests
     // ---- 1. 進行 ----
 
     [Fact]
-    public void FirstStage_LeadsToWipeout_ThenRouteChoice_WithoutDraft()
+    public void FirstStage_LeadsToWipeout_ThenDraft_ThenRouteChoice()
     {
         var r = new Run();
         Assert.Equal(("1-1", NodeKind.Battle, RunPhase.Combat, 2), (r.Now.StageLabel, r.Now.Node, r.Now.Phase, r.Now.EnemiesAlive));
         Assert.False(RunSim.ChooseRoute(r.Rules, r.State, 0));
         r.Clear().Wipeout();
-        Assert.True(r.Now.IsAwaitingRoute);
-        Assert.False(r.Now.IsAwaitingDraft);
+        Assert.Equal((true, false, 0), (r.Now.IsAwaitingDraft, r.Now.IsAwaitingRoute, r.Now.RouteCount));
+        Assert.False(RunSim.ChooseRoute(r.Rules, r.State, 0));
+        r.Draft();
+        Assert.Equal((true, false, 1), (r.Now.IsAwaitingRoute, r.Now.IsAwaitingDraft, r.Now.Cards.Total));
+        Assert.False(RunSim.ChooseDraft(r.Rules, r.State, 0));
         Assert.Equal(3, r.Now.RouteCount);
 
         var paused = r.State.ComputeChecksum();
@@ -137,77 +150,104 @@ public class Phase5WorldStructureTests
 
         static NodeKind[] Roll(uint seed)
         {
-            var r = new Run(seed).Clear().Wipeout();
+            var r = new Run(seed).Clear().Wipeout().Draft();
             return [.. Enumerable.Range(0, r.Now.RouteCount).Select(i => r.Now.GetRouteNode(i)!.Value)];
         }
     }
 
     [Theory]
-    [InlineData(NodeKind.Battle)]
-    [InlineData(NodeKind.EliteBoss)]
-    [InlineData(NodeKind.Rest)]
-    [InlineData(NodeKind.Event)]
-    [InlineData(NodeKind.Shop)]
-    public void Chapter_RunsThroughRoute_Elite_Large_ThenDraft(NodeKind node)
+    [InlineData(NodeKind.Battle, 400)]
+    [InlineData(NodeKind.EliteBoss, 650)]
+    [InlineData(NodeKind.Rest, 400)]
+    [InlineData(NodeKind.Event, 400)]
+    [InlineData(NodeKind.Shop, 400)]
+    public void Node_GivesDraftOnlyAfterCombat_ThenRouteChoice(NodeKind node, int expectedHp)
     {
         var r = new Run();
         r.Player.Hp = 400;
-        r.Clear().Wipeout();
+        r.Clear().Wipeout().Draft(UpgradeId.PowerCrest);
         r.Now.Route0 = node;
         Assert.True(RunSim.ChooseRoute(r.Rules, r.State, 0));
-        if (node == NodeKind.Battle)
-        {
-            Assert.Equal((RunPhase.Combat, 3), (r.Now.Phase, r.Now.EnemiesAlive));
-            Assert.False(RunSim.CompleteSpecialNode(r.Rules, r.State));
-            r.Clear().Wipeout();
-        }
-        else if (node == NodeKind.EliteBoss)
-        {
-            // 精鋭戦は通常マップの雑魚(3体) + 精鋭ボス(1体) = 4体で、精鋭ボスは一番奥に配置される。
-            var map2 = r.Rules.GetActiveMap(r.Now);
-            Assert.Equal((RunPhase.BossIntro, 4, 900), (r.Now.Phase, r.Now.EnemiesAlive, r.Boss.Hp));
-            Assert.True(r.Boss.S > map2.MaxS - 4f, $"精鋭ボスが最奥にいません: {r.Boss.S} / MaxS={map2.MaxS}");
-            r.Clear().Wipeout();
-        }
-        else
+        if (node.IsSpecial())
         {
             Assert.Equal((true, 0), (r.Now.IsInSpecialNode, r.Now.EnemiesAlive));
             var paused = r.State.ComputeChecksum();
             Assert.Equal(paused, r.Step(Right, 20, ai: true).State.ComputeChecksum());
             Assert.True(RunSim.CompleteSpecialNode(r.Rules, r.State));
         }
-
-        // X-2 突破後は X-3 のルート選択に入る。
-        var expectedHpAfterStage2 = node switch
+        else
         {
-            NodeKind.Rest => 700,
-            NodeKind.EliteBoss => 650,
-            _ => 400,
-        };
-        Assert.Equal((expectedHpAfterStage2, node == NodeKind.Event ? 15 : 0), (r.Player.Hp, r.Now.BonusShards));
+            // 精鋭戦は通常戦と同じ数の雑魚に、最奥の精鋭ボスが加わる。
+            var isElite = node == NodeKind.EliteBoss;
+            Assert.Equal((isElite ? RunPhase.BossIntro : RunPhase.Combat, isElite ? 3 : 2), (r.Now.Phase, r.Now.EnemiesAlive));
+            Assert.True(!isElite || (r.Boss.Hp == 900 && r.Boss.S > r.Now.ActiveMaxS - 4f), $"精鋭ボスが最奥にいません: {r.Boss.S}");
+            Assert.False(RunSim.CompleteSpecialNode(r.Rules, r.State));
+            r.Clear().Wipeout();
+            Assert.True(r.Now.IsAwaitingDraft);
+            r.Draft(UpgradeId.PowerCrest);
+        }
+
         Assert.True(r.Now.IsAwaitingRoute);
+        Assert.Equal(("1-2", node.IsSpecial() ? 1 : 2), (r.Now.StageLabel, r.Now.Cards.Total));
+        Assert.Equal((expectedHp, node == NodeKind.Event ? 15 : 0), (r.Player.Hp, r.Now.BonusShards));
+    }
 
-        var stage2Map = r.Rules.GetActiveMap(r.Now);
-        r.Now.Route0 = NodeKind.EliteBoss;
+    [Theory]
+    [InlineData(NodeKind.Battle)]
+    [InlineData(NodeKind.EliteBoss)]
+    [InlineData(NodeKind.Rest)]
+    public void Stage7_LeadsToLargeBoss_ThenNextChapter(NodeKind node)
+    {
+        var r = new Run();
+        Assert.True(RunSim.DebugJumpToRoute(r.Rules, r.State, 1, 6));
+        r.Now.Route0 = node;
         Assert.True(RunSim.ChooseRoute(r.Rules, r.State, 0));
-        var stage3Map = r.Rules.GetActiveMap(r.Now);
-        Assert.True(
-            stage3Map.MaxS - stage3Map.MinS > stage2Map.MaxS - stage2Map.MinS,
-            $"X-3 のマップ長({stage3Map.MaxS - stage3Map.MinS})は X-2({stage2Map.MaxS - stage2Map.MinS})より長い必要があります。");
-        Assert.Equal(("1-3", NodeKind.EliteBoss, RunPhase.BossIntro, 900, 4), (r.Now.StageLabel, r.Now.Node, r.Now.Phase, r.Boss.Hp, r.Now.EnemiesAlive));
-        Assert.True(r.Boss.S > stage3Map.MaxS - 4f, $"X-3 精鋭ボスが最奥にいません: {r.Boss.S} / MaxS={stage3Map.MaxS}");
-
-        var hp = r.Player.Hp;
-        r.Clear().Wipeout();
-        Assert.Equal(hp + 250, r.Player.Hp);
-        Assert.Equal(("1-4", NodeKind.LargeBoss, RunPhase.BossIntro, 1350), (r.Now.StageLabel, r.Now.Node, r.Now.Phase, r.Boss.Hp));
+        Assert.Equal("1-7", r.Now.StageLabel);
+        LeaveStage(r);
+        Assert.Equal(("1-8", NodeKind.LargeBoss, RunPhase.BossIntro, 1350), (r.Now.StageLabel, r.Now.Node, r.Now.Phase, r.Boss.Hp));
+        Assert.Equal((1, node.IsSpecial() ? 0 : 1), (r.Now.EnemiesAlive, r.Now.Cards.Total));
         Assert.Equal((1.55f, 2.65f, 1.35f, 180f), (r.BossSpec.HurtboxWidth, r.BossSpec.HurtboxHeight, r.BossSpec.PushboxWidth, r.BossSpec.KdMax));
 
+        r.Clear().Wipeout().Draft();
+        Assert.Equal(("2-1", NodeKind.Battle, RunPhase.Combat), (r.Now.StageLabel, r.Now.Node, r.Now.Phase));
+    }
+
+    [Fact]
+    public void Stages_GetLonger_AndMoreCrowded_WithinChapter()
+    {
+        var r = new Run();
+        Assert.Equal([21f, 21f, 21f, 21f, 32f, 32f, 32f, 20f], Stages(r => r.Now.ActiveMaxS - r.Now.ActiveMinS));
+        Assert.Equal([2, 2, 2, 3, 3, 3, 3, 0], Stages(r => r.State.Fighters.Skip(RunRules.FirstMinion).Take(RunRules.MinionCount).Count(f => !f.IsVanished)));
+
+        IEnumerable<T> Stages<T>(Func<Run, T> get) =>
+            [.. Enumerable.Range(1, RunRules.StagesPerChapter).Select(stage => get(r.Jump(1, stage)))];
+    }
+
+    [Theory]
+    [InlineData(1, 1, "1-1", RunSubPhase.RouteSelect)]
+    [InlineData(1, 7, "1-8", RunSubPhase.None)]
+    [InlineData(1, 8, "2-1", RunSubPhase.None)]
+    [InlineData(3, 8, "AREA BOSS", RunSubPhase.None)]
+    public void Draft_IsSkipped_WhenEveryCardIsMaxed(int chapter, int stage, string next, RunSubPhase subPhase)
+    {
+        // 最後の1枚を取るまでは、残った1枚だけが並ぶ。
+        var r = new Run().Jump(chapter, stage);
+        foreach (var card in UpgradeCatalog.All.Where(c => c.Weapon is null or WeaponKind.Greatsword))
+        {
+            for (var i = card.Id == UpgradeId.PowerCrest ? 1 : 0; i < card.MaxStacks; i++)
+            {
+                r.Now.Cards = r.Now.Cards.Add(card.Id);
+            }
+        }
+
         r.Clear().Wipeout();
-        Assert.True(r.Now.IsAwaitingDraft);
-        Assert.Equal(0, r.Now.Cards.Total);
-        Assert.True(RunSim.ChooseDraft(r.Rules, r.State, 0));
-        Assert.Equal(("2-1", NodeKind.Battle, 1), (r.Now.StageLabel, r.Now.Node, r.Now.Cards.Total));
+        Assert.Equal((true, UpgradeId.PowerCrest, UpgradeId.None), (r.Now.IsAwaitingDraft, r.Now.Draft0, r.Now.Draft1));
+        r.Draft();
+        Assert.Equal((next, subPhase, false), (r.Now.StageLabel, r.Now.SubPhase, r.Rules.CanDraft(r.Now)));
+
+        r.Jump(chapter, stage).Clear().Wipeout();
+        Assert.Equal((next, subPhase), (r.Now.StageLabel, r.Now.SubPhase));
+        Assert.Equal(subPhase == RunSubPhase.RouteSelect ? 3 : 0, r.Now.RouteCount);
     }
 
     [Fact]
@@ -215,12 +255,13 @@ public class Phase5WorldStructureTests
     {
         var r = new Run();
         Assert.Equal((2, 220), (r.Now.EnemiesAlive, r.State.Fighters[1].Hp));
-        r.Jump(8, 1);
-        Assert.Equal((3, 374), (r.Now.EnemiesAlive, r.State.Fighters[1].Hp));
-        r.Jump(3, 3);
+        r.Jump(3, 1);
+        Assert.Equal((3, 330), (r.Now.EnemiesAlive, r.State.Fighters[1].Hp));
+        r.Jump(3, 8);
+        Assert.Equal(2160, r.Boss.Hp);
 
-        Assert.Equal(33, RunRules.FloorCount);
-        Assert.Equal(["1-1", "1-4", "2-1", "8-4", "AREA BOSS"], new[] { 1, 4, 5, 32, 33 }.Select(RunRules.GetFloorLabel));
+        Assert.Equal(25, RunRules.FloorCount);
+        Assert.Equal(["1-1", "1-8", "2-1", "3-8", "AREA BOSS"], new[] { 1, 8, 9, 24, 25 }.Select(RunRules.GetFloorLabel));
         for (var floor = 1; floor <= RunRules.FloorCount; floor++)
         {
             var (chapter, stage, isAreaBoss) = RunRules.FromFloor(floor);
@@ -234,17 +275,24 @@ public class Phase5WorldStructureTests
         var r = new Run().Clear().Wipeout();
         var before = r.State.ComputeChecksum();
         Assert.False(RunSim.DebugJumpToStage(r.Rules, r.State, 0, 1));
-        Assert.False(RunSim.DebugJumpToStage(r.Rules, r.State, 9, 1));
-        Assert.False(RunSim.DebugJumpToStage(r.Rules, r.State, 1, 5));
+        Assert.False(RunSim.DebugJumpToStage(r.Rules, r.State, 4, 1));
+        Assert.False(RunSim.DebugJumpToStage(r.Rules, r.State, 1, 9));
+        Assert.False(RunSim.DebugJumpToRoute(r.Rules, r.State, 1, 7));
+        Assert.False(RunSim.DebugJumpToRoute(r.Rules, r.State, 4, 1));
         Assert.Equal(before, r.State.ComputeChecksum());
 
-        r.Jump(1, 3);
-        Assert.Equal(("1-3", RunSubPhase.None, 0), (r.Now.StageLabel, r.Now.SubPhase, r.Now.RouteCount));
+        r.Jump(1, 7);
+        Assert.Equal(("1-7", RunSubPhase.None, 0), (r.Now.StageLabel, r.Now.SubPhase, r.Now.RouteCount));
         r.Step(None, DungeonRules.BossIntroTicks);
         (r.Player.Hp, r.Player.Locomotion, r.Player.DownTimer) = (0, Loco.Down, 100);
         Assert.Equal(RunPhase.GameOver, r.Step().Now.Phase);
-        r.Jump(1, 4);
+        r.Jump(1, 8);
         Assert.Equal((RunPhase.BossIntro, 1000, Loco.Idle), (r.Now.Phase, r.Player.Hp, r.Player.Locomotion));
+
+        // 突破もカード選択も飛ばして、1-2 の行き先を選べる。
+        Assert.True(RunSim.DebugJumpToRoute(r.Rules, r.State, 1, 1));
+        Assert.Equal(("1-1", true, 3, 0, 0), (r.Now.StageLabel, r.Now.IsAwaitingRoute, r.Now.RouteCount, r.Now.EnemiesAlive, r.Now.Cards.Total));
+        Assert.All(r.State.Fighters.Skip(RunRules.FirstMinion), f => Assert.True(f.IsVanished));
     }
 
     // ---- 枝分かれの地図 ----
@@ -260,8 +308,8 @@ public class Phase5WorldStructureTests
             for (var chapter = 1; chapter <= RunRules.ChapterCount; chapter++)
             {
                 Assert.Equal((1, NodeKind.Battle), (WorldMapGraph.GetStageNodes(seed, chapter, 1, false, nodes), nodes[0]));
-                Assert.Equal((1, NodeKind.LargeBoss), (WorldMapGraph.GetStageNodes(seed, chapter, 4, false, nodes), nodes[0]));
-                for (var stage = 2; stage <= 3; stage++)
+                Assert.Equal((1, NodeKind.LargeBoss), (WorldMapGraph.GetStageNodes(seed, chapter, 8, false, nodes), nodes[0]));
+                for (var stage = 2; stage <= 7; stage++)
                 {
                     Assert.Equal(3, WorldMapGraph.GetStageNodes(seed, chapter, stage, false, nodes));
                     Assert.Equal(3, WorldMapGraph.GetStageNodes(seed, chapter, stage, false, again));
@@ -271,27 +319,34 @@ public class Phase5WorldStructureTests
                 }
 
                 Assert.Equal(0b111, WorldMapGraph.GetOutgoingMask(seed, chapter, 1, 0));
-                Assert.Equal(0b001, WorldMapGraph.GetOutgoingMask(seed, chapter, 4, 0));
-                var (reached, previousMax, pattern) = (0, 0, 0);
+                Assert.Equal(0b001, WorldMapGraph.GetOutgoingMask(seed, chapter, 8, 0));
                 for (var lane = 0; lane < WorldMapGraph.MaxLanes; lane++)
                 {
-                    Assert.Equal(0b001, WorldMapGraph.GetOutgoingMask(seed, chapter, 3, lane));
-                    int mask = WorldMapGraph.GetOutgoingMask(seed, chapter, 2, lane);
-                    Assert.Equal(mask, WorldMapGraph.GetOutgoingMask(seed, chapter, 2, lane));
-                    var targets = Enumerable.Range(0, 8).Where(i => (mask & (1 << i)) != 0).ToArray();
-                    Assert.InRange(targets.Length, 1, 2);
-                    Assert.True(targets[^1] < WorldMapGraph.MaxLanes);
-                    Assert.True(previousMax <= targets[0], $"枝が交差しています: seed={seed} chapter={chapter} lane={lane}");
-                    previousMax = targets[^1];
-                    reached |= mask;
-                    pattern = (pattern << 3) | mask;
+                    Assert.Equal(0b001, WorldMapGraph.GetOutgoingMask(seed, chapter, 7, lane));
                 }
 
-                Assert.Equal(0b111, reached);
-                patterns.Add(pattern);
+                for (var stage = 2; stage <= 6; stage++)
+                {
+                    var (reached, previousMax, pattern) = (0, 0, 0);
+                    for (var lane = 0; lane < WorldMapGraph.MaxLanes; lane++)
+                    {
+                        int mask = WorldMapGraph.GetOutgoingMask(seed, chapter, stage, lane);
+                        Assert.Equal(mask, WorldMapGraph.GetOutgoingMask(seed, chapter, stage, lane));
+                        var targets = Enumerable.Range(0, 8).Where(i => (mask & (1 << i)) != 0).ToArray();
+                        Assert.InRange(targets.Length, 1, 2);
+                        Assert.True(targets[^1] < WorldMapGraph.MaxLanes);
+                        Assert.True(previousMax <= targets[0], $"枝が交差しています: seed={seed} {chapter}-{stage} lane={lane}");
+                        previousMax = targets[^1];
+                        reached |= mask;
+                        pattern = (pattern << 3) | mask;
+                    }
+
+                    Assert.Equal(0b111, reached);
+                    patterns.Add(pattern);
+                }
             }
 
-            Assert.Equal((1, NodeKind.AreaBoss), (WorldMapGraph.GetStageNodes(seed, 8, 4, true, nodes), nodes[0]));
+            Assert.Equal((1, NodeKind.AreaBoss), (WorldMapGraph.GetStageNodes(seed, 3, 8, true, nodes), nodes[0]));
         }
 
         // 3条件を満たす10通りが、すべて実際に現れる。
@@ -302,7 +357,7 @@ public class Phase5WorldStructureTests
     }
 
     [Fact]
-    public void Stage3Routes_AreLimitedToEdgesOfChosenStage2Lane()
+    public void Routes_AreLimitedToEdgesOfChosenLane_UntilLargeBoss()
     {
         var nodes = new NodeKind[WorldMapGraph.MaxLanes];
         for (var seed = 0u; seed < 20; seed++)
@@ -311,25 +366,24 @@ public class Phase5WorldStructureTests
             {
                 for (var lane = 0; lane < WorldMapGraph.MaxLanes; lane++)
                 {
-                    var r = new Run(seed).Jump(chapter, 1).Clear().Wipeout();
-                    WorldMapGraph.GetStageNodes(seed, chapter, 2, false, nodes);
-                    Assert.Equal(nodes.Select((k, i) => (k, i)), Routes(r));
-                    Assert.True(RunSim.ChooseRoute(r.Rules, r.State, lane));
-                    Assert.Equal((nodes[lane], lane), (r.Now.Node, r.Now.NodeLane));
+                    var r = new Run(seed).Jump(chapter, 1);
                     LeaveStage(r);
+                    for (var stage = 2; stage < RunRules.StagesPerChapter; stage++)
+                    {
+                        Assert.True(r.Now.IsAwaitingRoute);
+                        WorldMapGraph.GetStageNodes(seed, chapter, stage, false, nodes);
+                        var mask = WorldMapGraph.GetOutgoingMask(seed, chapter, stage - 1, r.Now.NodeLane);
+                        Assert.Equal(nodes.Select((k, i) => (k, i)).Where(n => (mask & (1 << n.i)) != 0), Routes(r));
+                        Assert.False(RunSim.ChooseRoute(r.Rules, r.State, r.Now.RouteCount));
 
-                    Assert.True(r.Now.IsAwaitingRoute);
-                    WorldMapGraph.GetStageNodes(seed, chapter, 3, false, nodes);
-                    var mask = WorldMapGraph.GetOutgoingMask(seed, chapter, 2, lane);
-                    Assert.Equal(nodes.Select((k, i) => (k, i)).Where(n => (mask & (1 << n.i)) != 0), Routes(r));
-                    Assert.False(RunSim.ChooseRoute(r.Rules, r.State, r.Now.RouteCount));
+                        var slot = stage == 2 ? lane : r.Now.RouteCount - 1;
+                        var target = r.Now.GetRouteLane(slot);
+                        Assert.True(RunSim.ChooseRoute(r.Rules, r.State, slot));
+                        Assert.Equal((stage, nodes[target], target), (r.Now.Stage, r.Now.Node, r.Now.NodeLane));
+                        LeaveStage(r);
+                    }
 
-                    var last = r.Now.RouteCount - 1;
-                    var target = r.Now.GetRouteLane(last);
-                    Assert.True(RunSim.ChooseRoute(r.Rules, r.State, last));
-                    Assert.Equal((nodes[target], target), (r.Now.Node, r.Now.NodeLane));
-                    LeaveStage(r);
-                    Assert.Equal((4, 0, NodeKind.LargeBoss), (r.Now.Stage, r.Now.NodeLane, r.Now.Node));
+                    Assert.Equal((8, 0, NodeKind.LargeBoss), (r.Now.Stage, r.Now.NodeLane, r.Now.Node));
                 }
             }
         }
@@ -338,12 +392,16 @@ public class Phase5WorldStructureTests
             Enumerable.Range(0, r.Now.RouteCount).Select(i => (r.Now.GetRouteNode(i)!.Value, r.Now.GetRouteLane(i)));
     }
 
-    /// <summary>今のステージを突破するか、特殊ノードを終える。</summary>
+    /// <summary>今のステージを突破してカードを取るか、特殊ノードを終える。</summary>
     private static void LeaveStage(Run r)
     {
         if (!RunSim.CompleteSpecialNode(r.Rules, r.State))
         {
             r.Clear().Wipeout();
+            if (r.Now.IsAwaitingDraft)
+            {
+                r.Draft();
+            }
         }
     }
 
@@ -357,7 +415,7 @@ public class Phase5WorldStructureTests
         AssertVisited(r.Now, expected);
         while (!r.Now.IsAreaBoss)
         {
-            if (r.Now is { Chapter: 4, Stage: 2 })
+            if (r.Now is { Chapter: 2, Stage: 2 })
             {
                 saved.CopyFrom(r.State);
             }
@@ -366,13 +424,9 @@ public class Phase5WorldStructureTests
             var lane = 0;
             if (r.Now.IsAwaitingRoute)
             {
-                var slot = r.Now.Chapter % r.Now.RouteCount;
+                var slot = r.Now.Floor % r.Now.RouteCount;
                 lane = r.Now.GetRouteLane(slot);
                 Assert.True(RunSim.ChooseRoute(r.Rules, r.State, slot));
-            }
-            else if (r.Now.IsAwaitingDraft)
-            {
-                Assert.True(RunSim.ChooseDraft(r.Rules, r.State, 0));
             }
 
             expected[r.Now.Floor - 1] = lane;
@@ -382,15 +436,15 @@ public class Phase5WorldStructureTests
         Assert.DoesNotContain(RunState.UnvisitedLane, expected);
         Assert.Equal([0, 1, 2], expected.Distinct().Order());
 
-        // 4-2 へ巻き戻すと、その先だけが未到達へ戻る。
-        var floor = RunRules.ToFloor(4, 2, false);
+        // 2-2 へ巻き戻すと、その先だけが未到達へ戻る。
+        var floor = RunRules.ToFloor(2, 2, false);
         r.State.CopyFrom(saved);
         Assert.Equal(saved.ComputeChecksum(), r.State.ComputeChecksum());
         AssertVisited(r.Now, [.. expected.Select((lane, i) => i < floor ? lane : RunState.UnvisitedLane)]);
 
         // デバッグジャンプで戻ったときも、移った先より後ろは残らない。
         r.Jump(2, 1);
-        AssertVisited(r.Now, [.. expected.Select((lane, i) => i < 5 ? lane : RunState.UnvisitedLane)]);
+        AssertVisited(r.Now, [.. expected.Select((lane, i) => i < 9 ? lane : RunState.UnvisitedLane)]);
         Assert.Equal(RunState.UnvisitedLane, r.Now.GetVisitedLane(0));
         Assert.Equal(RunState.UnvisitedLane, r.Now.GetVisitedLane(RunRules.FloorCount + 1));
 
@@ -408,7 +462,7 @@ public class Phase5WorldStructureTests
     [Fact]
     public void LargeBoss_UsesSlam_WhichHitsNearThenFarAfterLongWindup()
     {
-        var r = new Run().Jump(1, 4).Step(None, DungeonRules.BossIntroTicks);
+        var r = new Run().Jump(1, 8).Step(None, DungeonRules.BossIntroTicks);
         r.PlacePlayer(r.Boss.S - 6f, 0f);
         r.State.BossAi = new BossAiState { AttackCount = 3 };
         r.Step(ai: true);
@@ -433,11 +487,9 @@ public class Phase5WorldStructureTests
     [Fact]
     public void LastDraft_LeadsToAreaBoss()
     {
-        var r = new Run().Jump(8, 4).Clear().Wipeout();
-        Assert.True(r.Now.IsAwaitingDraft);
-        Assert.True(RunSim.ChooseDraft(r.Rules, r.State, 0));
+        var r = new Run().Jump(3, 8).Clear().Wipeout().Draft();
         Assert.Equal(("AREA BOSS", true, NodeKind.AreaBoss, RunPhase.BossIntro), (r.Now.StageLabel, r.Now.IsAreaBoss, r.Now.Node, r.Now.Phase));
-        Assert.Equal((53.5f, 2200, 33), (r.Boss.S, r.Boss.Hp, r.Now.Floor));
+        Assert.Equal((53.5f, 2200, 25), (r.Boss.S, r.Boss.Hp, r.Now.Floor));
         Assert.Equal((2.6f, 4f, 2f, 240f), (r.BossSpec.HurtboxWidth, r.BossSpec.HurtboxHeight, r.BossSpec.PushboxWidth, r.BossSpec.KdMax));
 
         // 何もしなくても、最初のギミックが自分から始まる。
@@ -513,7 +565,7 @@ public class Phase5WorldStructureTests
 
         static (int Damage, FighterState Boss) Hit(bool exposed)
         {
-            var r = new Run().Jump(8, 4, isAreaBoss: true).Step(None, DungeonRules.BossIntroTicks);
+            var r = new Run().Jump(3, 8, isAreaBoss: true).Step(None, DungeonRules.BossIntroTicks);
             r.PlacePlayer(51.8f, 0f);
             r.Boss.CoreExposedTimer = exposed ? 60 : 0;
             for (var i = 0; i < 30 && r.Boss.Hp == 2200; i++)
@@ -530,7 +582,7 @@ public class Phase5WorldStructureTests
     [Fact]
     public void AreaBossDefeat_ClearsWorld_AndGrantsReward()
     {
-        var r = new Run().Jump(8, 4, isAreaBoss: true);
+        var r = new Run().Jump(3, 8, isAreaBoss: true);
         r.Now.BonusShards = 30;
         r.Now.TotalEnemiesDefeated = 50;
         r.Clear();
@@ -541,11 +593,11 @@ public class Phase5WorldStructureTests
         Assert.All(r.State.Hazards, h => Assert.False(h.IsPresent));
 
         var result = RunSim.GetResult(r.Rules, r.Now);
-        Assert.True(result is { Cleared: true, FloorReached: 33, EnemiesDefeated: 50, BonusShards: 30 });
+        Assert.True(result is { Cleared: true, FloorReached: 25, EnemiesDefeated: 50, BonusShards: 30 });
         var reward = MetaRules.ResolveRunReward(new MetaProgress(), result);
         var withoutBonus = MetaRules.ResolveRunReward(new MetaProgress(), result with { BonusShards = 0 });
         Assert.Equal(withoutBonus.ShardsGained + 30, reward.ShardsGained);
-        Assert.Equal((1, 33), (reward.After.ClearCount, reward.After.BestFloor));
+        Assert.Equal((1, 25), (reward.After.ClearCount, reward.After.BestFloor));
         Assert.True(reward.NewUnlocks.Contains(UnlockId.HatCrown));
     }
 
@@ -575,6 +627,22 @@ public class Phase5WorldStructureTests
         }
     }
 
+    /// <summary>通った道の戦闘の数。全カードの上限を超えた分は手に入らない。</summary>
+    private static int CountExpectedCards(Run r)
+    {
+        var nodes = new NodeKind[WorldMapGraph.MaxLanes];
+        var battles = 0;
+        for (var floor = 1; floor < RunRules.FloorCount; floor++)
+        {
+            var (chapter, stage, isAreaBoss) = RunRules.FromFloor(floor);
+            WorldMapGraph.GetStageNodes(r.Now.Seed, chapter, stage, isAreaBoss, nodes);
+            battles += nodes[r.Now.GetVisitedLane(floor)].IsSpecial() ? 0 : 1;
+        }
+
+        Assert.InRange(battles, 9, RunRules.FloorCount - 2);
+        return Math.Min(battles, UpgradeCatalog.All.Where(c => c.Weapon is null || c.Weapon == r.Rules.Weapon).Sum(c => c.MaxStacks));
+    }
+
     private static Run CreateTough() => new(5, FighterSpec.Default with { MaxHp = 100000 });
 
     [Fact]
@@ -583,7 +651,7 @@ public class Phase5WorldStructureTests
         var (a, b) = (CreateTough(), CreateTough());
         PlayAll(a);
         PlayAll(b);
-        Assert.Equal((RunPhase.StageClear, 8), (a.Now.Phase, a.Now.Cards.Total));
+        Assert.Equal((RunPhase.StageClear, CountExpectedCards(a)), (a.Now.Phase, a.Now.Cards.Total));
         Assert.Equal(a.Now, b.Now);
         Assert.Equal(a.State.ComputeChecksum(), b.State.ComputeChecksum());
 

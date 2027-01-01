@@ -15,8 +15,8 @@ internal enum WeaponHold
     /// <summary>左手で弓を構え、右手で弦を引く。</summary>
     Drawn,
 
-    /// <summary>背負ったまま、手足で戦う。</summary>
-    Sheathed,
+    /// <summary>片手に提げたまま、足で戦う（弓の蹴り）。</summary>
+    Carried,
 }
 
 /// <summary>大剣の前転斬りと、大剣以外の技の全身の動き。武器の振りと体の傾きは <see cref="SwingPose"/> が決める。</summary>
@@ -60,7 +60,7 @@ internal readonly record struct ActionPose(WeaponHold Hold)
     public static ActionPose Get(MoveDef move, float time, float elapsed, float progress, int hitIndex, bool grounded)
     {
         var action = GetStrike(move, time, elapsed, progress, hitIndex, grounded);
-        if (!grounded || action is not { Hold: WeaponHold.Sheathed, Body: { } body })
+        if (!grounded || action is not { Hold: WeaponHold.Carried, Body: { } body })
         {
             return action;
         }
@@ -156,7 +156,7 @@ internal readonly record struct ActionPose(WeaponHold Hold)
             LeftFoot = grounded ? new Vector3(-0.09f, 0f, 0.03f) : new Vector3(-0.12f, 0.3f, 0.12f),
             LeftFootPitch = grounded ? 0f : -1f,
         };
-        return new ActionPose(WeaponHold.Sheathed)
+        return new ActionPose(WeaponHold.Carried)
         {
             Body = rightLeg ? body : Mirror(body),
             Twist = (rightLeg ? 0.4f : -0.4f) * extend,

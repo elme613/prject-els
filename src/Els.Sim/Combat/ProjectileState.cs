@@ -28,6 +28,9 @@ public record struct ProjectileState
     public float S;
     public float Y;
 
+    /// <summary>発射したファイターから引き継いだ奥行きレーン（<see cref="FighterState.DepthLane"/>）。飛んでいる間は変わらない。</summary>
+    public byte DepthLane;
+
     /// <summary>速度。S は s の増加方向が正（向きは掛け合わせ済み）。</summary>
     public float VelS;
     public float VelY;

@@ -1,29 +1,43 @@
 namespace Els.Sim;
 
 /// <summary>
-/// シードとステージ範囲から、すり抜け足場・坂道（<see cref="PlatformDef"/>）および
+/// シードとステージ範囲から、地面の起伏（<see cref="GroundPoint"/>）、すり抜け足場（<see cref="PlatformDef"/>）および
 /// 道中分岐区間（<see cref="MidSplitDef"/>）のレイアウトをプロシージャルに生成する純粋関数。
-/// ジャンプ高度に合わせた2段グリッド（+2.3m / +4.6m）と、地面から駆け上がれる坂道・分岐ルートにより、
-/// 毎回違うが必ず登れて戦いやすい地形を保証する。
+/// ジャンプ高度に合わせた2段グリッド（+2.3m / +4.6m）と分岐ルートにより、
+/// 毎回違うが必ず登れて戦いやすい地形を保証する。足場はすべて地面から浮いていて、歩くだけなら地面を進み続ける。
 /// </summary>
-public static class PlatformGenerator
+public static partial class PlatformGenerator
 {
     public const float Tier1Height = 2.3f;
     public const float Tier2Height = 4.6f;
+
+    /// <summary>起伏の上でも水平のまま置く足場の、地面の高低差の上限。これより大きければ地面に沿って傾ける。</summary>
+    internal const float MaxLevelRise = 0.6f;
 
     private const float EdgePadding = 1.4f;
     private const float MinSameTierGap = 1.6f;
     private const float MinPlatformWidth = 2.6f;
 
-    /// <summary>指定されたシード・フロア・移動範囲に対するすり抜け足場・坂道の一覧を決定的に生成する。</summary>
+    /// <summary>平地に置く、すり抜け足場の一覧を決定的に生成する。</summary>
     public static PlatformDef[] Generate(
         uint seed, int floor, float minS, float maxS, float groundY, bool isBossStage = false, bool isAreaBoss = false) =>
         GenerateWithSplit(seed, floor, minS, maxS, groundY, isBossStage, isAreaBoss, out _);
 
     /// <summary>
-    /// すり抜け足場・坂道の一覧と同時に、道中で地上ルートと足場ルートが別 Path3D に分岐して合流する区間（<paramref name="midSplit"/>）を生成する。
+    /// 平地に置く足場と、道中で地上ルートと足場ルートが別 Path3D に分岐して合流する区間（<paramref name="midSplit"/>）を生成する。
+    /// 地面の起伏も使うなら <see cref="GenerateLayout"/> を呼ぶ。
     /// </summary>
     public static PlatformDef[] GenerateWithSplit(
+        uint seed, int floor, float minS, float maxS, float groundY, bool isBossStage, bool isAreaBoss, out MidSplitDef? midSplit)
+    {
+        var layout = GenerateLayout(seed, floor, minS, maxS, groundY, isBossStage, isAreaBoss, allowSlopedGround: false);
+        midSplit = layout.MidSplit;
+        return layout.Platforms;
+    }
+
+    /// <summary>地面の起伏と、それに合わせた足場・道中分岐を決定的に生成する。ボス戦は床の警告が見やすいよう平地にする。</summary>
+    /// <param name="allowSlopedGround">false なら、起伏だけを取り除いた平地の地形を作る。</param>
+    public static TerrainLayout GenerateLayout(
         uint seed,
         int floor,
         float minS,
@@ -31,106 +45,180 @@ public static class PlatformGenerator
         float groundY,
         bool isBossStage,
         bool isAreaBoss,
-        out MidSplitDef? midSplit)
+        bool allowSlopedGround = true)
     {
-        midSplit = null;
+        isBossStage |= isAreaBoss;
         var usableMin = minS + EdgePadding;
         var usableMax = maxS - EdgePadding;
         var span = usableMax - usableMin;
+        var plan = PickPlan(seed, floor, isBossStage);
+        var shape = isBossStage || span < 13f ? GroundShape.Flat : plan.Shape;
         if (span < MinPlatformWidth)
         {
-            return [];
+            return new TerrainLayout([], null, [], GroundShape.Flat, PlatformTemplate.CentralCanopy);
         }
 
         var rng = UpgradeCatalog.Mix(seed ^ UpgradeCatalog.Mix(0x504C4154u + ((uint)floor * 0x9E3779B9u)));
-        var tier1Y = groundY + Tier1Height;
-        var tier2Y = groundY + Tier2Height;
 
-        var list = new List<PlatformDef>(6);
+        // 道中分岐は、上ルートと地面の高さの関係が崩れないよう、平地か緩やかな一直線の坂だけで使う。
+        var useSplit = !isBossStage && span >= 16f
+            && shape is GroundShape.Flat or GroundShape.Uphill or GroundShape.Downhill
+            && NextUInt(ref rng) % 100u < (span >= 24f ? 85u : 50u);
+        var ground = allowSlopedGround ? BuildGround(ref rng, shape, minS, maxS, groundY, gentle: useSplit) : [];
+        if (!allowSlopedGround)
+        {
+            shape = GroundShape.Flat;
+        }
 
-        if (isAreaBoss || span < 13f)
+        // 足場の型は「地面からの高さ」で組み立て、最後に起伏へ載せる。
+        var list = new List<PlatformDef>(8);
+        MidSplitDef? midSplit = null;
+        var template = useSplit ? plan.Split : plan.Template;
+        if (useSplit)
+        {
+            midSplit = BuildSplitRoute(ref rng, usableMin, usableMax, Tier1Height, Tier2Height, list, template);
+        }
+        else if (isAreaBoss || span < 13f)
         {
             // 狭いエリアボス戦は中央寄りの2段構成にして、床ハザード回避と反撃の足場を確実に確保する。
-            BuildCentralCanopy(ref rng, usableMin, usableMax, tier1Y, tier2Y, list, compact: true);
-            return Normalize(list, usableMin, usableMax);
+            template = PlatformTemplate.CentralCanopy;
+            BuildCentralCanopy(ref rng, usableMin, usableMax, Tier1Height, Tier2Height, list, compact: true);
         }
-
-        // 戦闘ステージかつ十分な長さがあるときは、道中分岐＆合流ルートを生成する。
-        // 長いマップ（X-3 の 32m 等）では約 50%、通常マップ（21m 等）では約 25% で登場させる。
-        if (!isBossStage && span >= 16f)
+        else
         {
-            var splitRoll = (NextUInt(ref rng) + (uint)floor) % 4u;
-            var useSplit = span >= 24f ? splitRoll < 2u : splitRoll == 0u;
-            if (useSplit)
-            {
-                midSplit = BuildSplitRoute(ref rng, usableMin, usableMax, groundY, tier1Y, tier2Y, list);
-                return Normalize(list, usableMin, usableMax);
-            }
+            BuildTemplate(ref rng, template, usableMin, usableMax, list);
         }
 
-        // 前後のフロアで同じ型が連続しにくいよう、フロア番号とシードを混ぜてテンプレートを選ぶ。
-        var templateCount = isBossStage ? 5 : 8;
-        var template = (int)((NextUInt(ref rng) + (uint)floor) % (uint)templateCount);
+        return new TerrainLayout(DrapeOverGround(Normalize(list, usableMin, usableMax), ground, groundY), midSplit, ground, shape, template);
+    }
 
+    private static void BuildTemplate(
+        ref uint rng, PlatformTemplate template, float minS, float maxS, List<PlatformDef> list)
+    {
         switch (template)
         {
-            case 0:
-                BuildCentralCanopy(ref rng, usableMin, usableMax, tier1Y, tier2Y, list, compact: false);
+            case PlatformTemplate.CentralCanopy:
+                BuildCentralCanopy(ref rng, minS, maxS, Tier1Height, Tier2Height, list, compact: false);
                 break;
-            case 1:
-                BuildSteppingStones(ref rng, usableMin, usableMax, tier1Y, tier2Y, list);
+            case PlatformTemplate.SteppingStones:
+                BuildSteppingStones(ref rng, minS, maxS, Tier1Height, Tier2Height, list);
                 break;
-            case 2:
-                BuildStairs(ref rng, usableMin, usableMax, tier1Y, tier2Y, list, ascendingRight: true);
+            case PlatformTemplate.StairsRight:
+                BuildStairs(ref rng, minS, maxS, Tier1Height, Tier2Height, list, ascendingRight: true);
                 break;
-            case 3:
-                BuildStairs(ref rng, usableMin, usableMax, tier1Y, tier2Y, list, ascendingRight: false);
+            case PlatformTemplate.StairsLeft:
+                BuildStairs(ref rng, minS, maxS, Tier1Height, Tier2Height, list, ascendingRight: false);
                 break;
-            case 4:
-                BuildRampCanopy(ref rng, usableMin, usableMax, groundY, tier1Y, tier2Y, list, slopeOnLeft: (NextUInt(ref rng) & 1u) == 0u);
+            case PlatformTemplate.TwinTowers:
+                BuildTwinTowers(ref rng, minS, maxS, Tier1Height, Tier2Height, list);
                 break;
-            case 5:
-                BuildTwinTowers(ref rng, usableMin, usableMax, tier1Y, tier2Y, list);
+            case PlatformTemplate.LowBridge:
+                BuildLowBridge(ref rng, minS, maxS, Tier1Height, Tier2Height, list);
                 break;
-            case 6:
-                BuildLowBridge(ref rng, usableMin, usableMax, tier1Y, tier2Y, list);
+            case PlatformTemplate.ArenaWings:
+                BuildArenaWings(ref rng, minS, maxS, list);
+                break;
+            case PlatformTemplate.Zigzag:
+                BuildZigzag(ref rng, minS, maxS, list);
                 break;
             default:
-                BuildTwinRamps(ref rng, usableMin, usableMax, groundY, tier1Y, tier2Y, list);
+                BuildArchBridges(ref rng, minS, maxS, list);
                 break;
         }
+    }
 
-        return Normalize(list, usableMin, usableMax);
+    /// <summary>左右の端に2段の高台を置き、中央を広く空けた闘技場。</summary>
+    private static void BuildArenaWings(ref uint rng, float minS, float maxS, List<PlatformDef> list)
+    {
+        var span = maxS - minS;
+        var w1 = Math.Clamp(span * Range(ref rng, 0.24f, 0.29f), 3.75f, 7f);
+        var w2 = Math.Clamp(w1 * Range(ref rng, 0.62f, 0.80f), 2.9f, 5f);
+        var left = minS + Range(ref rng, 0f, 0.6f);
+        var right = maxS - Range(ref rng, 0f, 0.6f);
+        AddRange(list, left, left + w1, Tier1Height, minS, maxS);
+        AddRange(list, right - w1, right, Tier1Height, minS, maxS);
+        AddRange(list, left, left + w2, Tier2Height, minS, maxS);
+        AddRange(list, right - w2, right, Tier2Height, minS, maxS);
+    }
+
+    /// <summary>1段目と2段目の短い足場を交互に並べ、跳び移りながら進むルート。</summary>
+    private static void BuildZigzag(ref uint rng, float minS, float maxS, List<PlatformDef> list)
+    {
+        var span = maxS - minS;
+        var count = span >= 24f ? 5 : 4;
+        var width = Math.Clamp(span * Range(ref rng, 0.18f, 0.23f), 3.25f, 5f);
+        var step = (span - width) / (count - 1);
+        var startsHigh = count % 2 == 0 && (NextUInt(ref rng) & 1u) == 0u;
+        for (var i = 0; i < count; i++)
+        {
+            AddCentered(
+                list, minS + (width * 0.5f) + (step * i), width, (i % 2 == 1) != startsHigh ? Tier2Height : Tier1Height, minS, maxS);
+        }
+    }
+
+    /// <summary>両端の下がったアーチ橋を並べ、そのうち1つの上に2段目を載せる。</summary>
+    private static void BuildArchBridges(ref uint rng, float minS, float maxS, List<PlatformDef> list)
+    {
+        const float SideWidth = 2.75f;
+        const float FootHeight = 1.6f;
+        const float Gap = 1.25f;
+        var start = MathF.Ceiling(minS * 4f) * 0.25f;
+        var end = MathF.Floor(maxS * 4f) * 0.25f;
+        var count = end - start >= 24f ? 3 : 2;
+        var width = MathF.Floor((end - start - (Gap * (count - 1))) / count * 4f) * 0.25f;
+        var perch = (int)(NextUInt(ref rng) % (uint)count);
+        for (var i = 0; i < count; i++)
+        {
+            var left = start + (i * (width + Gap));
+            var right = left + width;
+            AddSlope(list, left, left + SideWidth, FootHeight, Tier1Height, minS, maxS);
+            AddRange(list, left + SideWidth, right - SideWidth, Tier1Height, minS, maxS);
+            AddSlope(list, right - SideWidth, right, Tier1Height, FootHeight, minS, maxS);
+            if (i == perch)
+            {
+                AddCentered(list, (left + right) * 0.5f, Range(ref rng, 3.2f, 4.4f), Tier2Height, minS, maxS);
+            }
+        }
     }
 
     /// <summary>
     /// 地上ルート（メイン Path3D）と、奥へカーブして最後に合流する足場ルート（上ルート Path3D）の道中分岐を生成する。
-    /// 入口の上り坂 → 長い空中ブリッジ → 出口の下り坂で1本の連続した上ルートを構成する。
+    /// 上ルートは分岐の全長にわたる1段目デッキ。地面を歩けば地上ルートを進み、入口か出口の合流部で跳び乗れば上ルートに入る。
     /// </summary>
     private static MidSplitDef BuildSplitRoute(
-        ref uint rng, float minS, float maxS, float groundY, float tier1Y, float tier2Y, List<PlatformDef> list)
+        ref uint rng, float minS, float maxS, float tier1Y, float tier2Y, List<PlatformDef> list, PlatformTemplate style)
     {
+        var isSkyway = style == PlatformTemplate.SplitSkyway;
         var span = maxS - minS;
-        var marginLeft = Range(ref rng, 0.5f, Math.Min(2.0f, span * 0.10f));
-        var marginRight = Range(ref rng, 0.5f, Math.Min(2.0f, span * 0.10f));
+        var marginLeft = isSkyway ? 0.25f : Range(ref rng, 0.5f, Math.Min(2.0f, span * 0.10f));
+        var marginRight = isSkyway ? 0.25f : Range(ref rng, 0.5f, Math.Min(2.0f, span * 0.10f));
         var splitStart = SnapQuarter(minS + marginLeft);
         var splitEnd = SnapQuarter(maxS - marginRight);
         var splitSpan = splitEnd - splitStart;
 
-        var rampW = SnapQuarter(Math.Clamp(splitSpan * Range(ref rng, 0.21f, 0.26f), 3.25f, 5.25f));
-        var deckStart = SnapQuarter(splitStart + rampW);
-        var deckEnd = SnapQuarter(splitEnd - rampW);
+        AddRange(list, splitStart, splitEnd, tier1Y, minS, maxS);
 
-        AddSlope(list, splitStart, deckStart, groundY, tier1Y, minS, maxS);
-        AddRange(list, deckStart, deckEnd, tier1Y, minS, maxS);
-        AddSlope(list, deckEnd, splitEnd, tier1Y, groundY, minS, maxS);
-
-        // 上ルート中央の2段目足場（十分な長さがあるとき）
-        var deckW = deckEnd - deckStart;
-        if (deckW >= 5.5f)
+        // 2段目は、合流部にかからないよう両端を空けて載せる。
+        var inset = SnapQuarter(Math.Clamp(splitSpan * Range(ref rng, 0.21f, 0.26f), 3.75f, 5.25f));
+        var upperStart = splitStart + inset;
+        var upperEnd = splitEnd - inset;
+        var upperW = upperEnd - upperStart;
+        if (style == PlatformTemplate.SplitTowers && upperW >= 7.5f)
         {
-            var topW = Math.Clamp(deckW * Range(ref rng, 0.42f, 0.60f), 3.0f, 5.8f);
-            AddCentered(list, (deckStart + deckEnd) * 0.5f, topW, tier2Y, minS, maxS);
+            // デッキの両側寄りに2段目の櫓を立てる。
+            var towerW = Math.Clamp(upperW * Range(ref rng, 0.26f, 0.34f), 2.75f, 4.5f);
+            AddRange(list, upperStart, upperStart + towerW, tier2Y, minS, maxS);
+            AddRange(list, upperEnd - towerW, upperEnd, tier2Y, minS, maxS);
+        }
+        else if (isSkyway)
+        {
+            // デッキのほぼ全長に、もう1本の長い道を重ねる。
+            AddCentered(list, (upperStart + upperEnd) * 0.5f, upperW * Range(ref rng, 0.72f, 0.86f), tier2Y, minS, maxS);
+        }
+        else if (upperW >= 5.5f)
+        {
+            var topW = Math.Clamp(upperW * Range(ref rng, 0.42f, 0.60f), 3.0f, 5.8f);
+            AddCentered(list, (upperStart + upperEnd) * 0.5f, topW, tier2Y, minS, maxS);
         }
 
         var lateralOffset = -Range(ref rng, 3.5f, 4.4f);
@@ -205,58 +293,6 @@ public static class PlatformGenerator
                 AddRange(list, sideStart, sideStart + sideW, tier1Y, minS, maxS);
             }
         }
-    }
-
-    /// <summary>地面から1段目高台へ駆け上がれる坂道＋2段目足場。</summary>
-    private static void BuildRampCanopy(
-        ref uint rng, float minS, float maxS, float groundY, float tier1Y, float tier2Y, List<PlatformDef> list, bool slopeOnLeft)
-    {
-        var span = maxS - minS;
-        var rampW = Math.Clamp(span * Range(ref rng, 0.22f, 0.28f), 4.0f, 5.4f);
-        var flatW = Math.Clamp(span * Range(ref rng, 0.30f, 0.40f), 4.8f, 8.2f);
-        var topW = Math.Clamp(flatW * Range(ref rng, 0.58f, 0.78f), 3.2f, 5.6f);
-        var totalW = rampW + flatW;
-        var start = minS + ((span - totalW) * Range(ref rng, 0.3f, 0.7f));
-        start = Math.Clamp(start, minS, maxS - totalW);
-
-        if (slopeOnLeft)
-        {
-            var join = SnapQuarter(start + rampW);
-            var end = SnapQuarter(Math.Min(join + flatW, maxS));
-            AddSlope(list, SnapQuarter(start), join, groundY, tier1Y, minS, maxS);
-            AddRange(list, join, end, tier1Y, minS, maxS);
-            AddCentered(list, (join + end) * 0.5f, topW, tier2Y, minS, maxS);
-        }
-        else
-        {
-            var flatStart = SnapQuarter(start);
-            var join = SnapQuarter(flatStart + flatW);
-            var end = SnapQuarter(Math.Min(join + rampW, maxS));
-            AddRange(list, flatStart, join, tier1Y, minS, maxS);
-            AddSlope(list, join, end, tier1Y, groundY, minS, maxS);
-            AddCentered(list, (flatStart + join) * 0.5f, topW, tier2Y, minS, maxS);
-        }
-    }
-
-    /// <summary>左右の坂道から中央の1段目高台へ駆け上がれる対称アリーナ＋2段目足場。</summary>
-    private static void BuildTwinRamps(
-        ref uint rng, float minS, float maxS, float groundY, float tier1Y, float tier2Y, List<PlatformDef> list)
-    {
-        var span = maxS - minS;
-        var rampW = Math.Clamp(span * Range(ref rng, 0.20f, 0.25f), 3.8f, 4.8f);
-        var deckW = Math.Clamp(span * Range(ref rng, 0.28f, 0.38f), 4.4f, 8.6f);
-        var center = (minS + maxS) * 0.5f;
-        var deckStart = SnapQuarter(Math.Max(minS + rampW, center - (deckW * 0.5f)));
-        var deckEnd = SnapQuarter(Math.Min(maxS - rampW, center + (deckW * 0.5f)));
-        var leftStart = SnapQuarter(Math.Max(minS, deckStart - rampW));
-        var rightEnd = SnapQuarter(Math.Min(maxS, deckEnd + rampW));
-
-        AddSlope(list, leftStart, deckStart, groundY, tier1Y, minS, maxS);
-        AddRange(list, deckStart, deckEnd, tier1Y, minS, maxS);
-        AddSlope(list, deckEnd, rightEnd, tier1Y, groundY, minS, maxS);
-
-        var topW = Math.Clamp((deckEnd - deckStart) * Range(ref rng, 0.62f, 0.82f), 3.2f, 5.4f);
-        AddCentered(list, (deckStart + deckEnd) * 0.5f, topW, tier2Y, minS, maxS);
     }
 
     private static void BuildTwinTowers(

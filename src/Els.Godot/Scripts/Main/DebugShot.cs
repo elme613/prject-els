@@ -3,7 +3,7 @@ using Godot;
 namespace Els.Game.Main;
 
 /// <summary>
-/// 開発用。起動引数に --els-shot があるときだけ、本気モードと暗転スキルを自動で出して
+/// 開発用。起動引数に --els-shot があるときだけ、暗転スキルを自動で出して
 /// 画面を agent-scratch へ保存し、自動で終了する。見た目の確認用。
 /// </summary>
 public partial class DebugShot : Node
@@ -15,12 +15,6 @@ public partial class DebugShot : Node
         _frame++;
         switch (_frame)
         {
-            case 60:
-                Input.ActionPress("serious_mode");
-                break;
-            case 66:
-                Input.ActionRelease("serious_mode");
-                break;
             case 170:
                 Input.ActionPress("skill_4");
                 break;

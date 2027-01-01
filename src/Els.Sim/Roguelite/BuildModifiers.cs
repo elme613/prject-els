@@ -1,7 +1,7 @@
 namespace Els.Sim;
 
 /// <summary>
-/// 取得済みカードと恒久強化から決まる、1ラン中の性能補正。<see cref="FighterSpec.ApplyBuild"/> で性能へ反映する。
+/// 取得済みカード・恒久強化・2つ目の職業・スキル強化から決まる、1ラン中の性能補正。<see cref="FighterSpec.ApplyBuild"/> で性能へ反映する。
 /// 倍率は 1、加算は 0 が「補正なし」（<see cref="None"/>）。
 /// </summary>
 public readonly record struct BuildModifiers
@@ -21,6 +21,10 @@ public readonly record struct BuildModifiers
     public const int MetaHpPerLevel = 20;
     public const float MetaDamagePerLevel = 0.05f;
     public const float MetaStartingMpPerLevel = 20f;
+
+    // --- スキル強化の1レベルあたりの効果 ---
+    public const float SkillUpgradeDamagePerLevel = 0.25f;
+    public const float SkillUpgradeCooldownPerLevel = 0.1f;
 
     /// <summary>集中モードに入るまでを0.7秒に縮めたティック数。</summary>
     private const int FastMeditationTicks = 42;
@@ -89,6 +93,35 @@ public readonly record struct BuildModifiers
     /// <summary>テレポート直後に与ダメージが増えるティック数と、その倍率。</summary>
     public int TeleportBuffTicks { get; init; }
     public float TeleportDamageMultiplier { get; init; } = 1f;
+
+    // --- スキル枠ごとの強化レベル（0〜RunState.MaxSkillUpgradeLevel） ---
+    public byte SkillLevel0 { get; init; }
+    public byte SkillLevel1 { get; init; }
+    public byte SkillLevel2 { get; init; }
+    public byte SkillLevel3 { get; init; }
+
+    public int GetSkillLevel(int slot) => slot switch
+    {
+        0 => SkillLevel0,
+        1 => SkillLevel1,
+        2 => SkillLevel2,
+        3 => SkillLevel3,
+        _ => throw new ArgumentOutOfRangeException(nameof(slot), slot, null),
+    };
+
+    /// <summary>ランの進行状態から、カード・恒久強化・デュアル職業・スキル強化をすべて合わせた補正を求める。</summary>
+    /// <param name="primary">最初に選んだ職業の武器。</param>
+    public static BuildModifiers Create(in RunState run, WeaponKind primary, in MetaUpgrades meta)
+    {
+        var build = Create(run.Cards, meta) with
+        {
+            SkillLevel0 = run.SkillLevel0,
+            SkillLevel1 = run.SkillLevel1,
+            SkillLevel2 = run.SkillLevel2,
+            SkillLevel3 = run.SkillLevel3,
+        };
+        return run.SecondaryWeapon is { } secondary ? DualClassCatalog.Get(primary, secondary).Apply(build) : build;
+    }
 
     /// <summary>
     /// カードと恒久強化から補正を求める。同じカードの増加は足し合わせ、減少（再使用待ち・被ダメージ）は掛け合わせる。

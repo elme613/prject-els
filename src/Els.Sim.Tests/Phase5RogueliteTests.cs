@@ -524,10 +524,10 @@ public class Phase5RogueliteTests
             return Step();
         }
 
-        /// <summary>1-4 を突破し、カードの選択まで進める。</summary>
+        /// <summary>1-8 を突破し、カードの選択まで進める。</summary>
         public Run ReachDraft()
         {
-            Assert.True(RunSim.DebugJumpToStage(Rules, State, 1, 4));
+            Assert.True(RunSim.DebugJumpToStage(Rules, State, 1, 8));
             Step(None, DungeonRules.BossIntroTicks).ClearFloor().Step(None, RunRules.WipeoutTicks);
             Assert.True(State.Run.IsAwaitingDraft);
             return this;
@@ -586,7 +586,7 @@ public class Phase5RogueliteTests
     }
 
     /// <summary>最も近い敵へ寄って、攻撃とスキルを振り続ける操作。</summary>
-    private static InputFrame Bot(RunSnapshot state)
+    private static InputFrame Bot(RunRules rules, RunSnapshot state)
     {
         ref readonly var player = ref state.Fighters[RunRules.Player];
         var (nearest, distance) = (-1, float.MaxValue);
@@ -605,6 +605,11 @@ public class Phase5RogueliteTests
 
         var tick = player.Tick;
         var toward = state.Fighters[nearest].S > player.S ? Right : Left;
+        if (ChangeRoute(rules.GetActiveMap(state.Run), player, state.Fighters[nearest], toward) is { } route)
+        {
+            return new InputFrame(route);
+        }
+
         if (distance > 1.6f)
         {
             return new InputFrame(toward);
@@ -619,6 +624,34 @@ public class Phase5RogueliteTests
         return new InputFrame(facing | (tick % 6 != 0 ? None : tick % 240 == 0 ? Skill1 : tick % 48 < 24 ? AttackZ : AttackX));
     }
 
+    /// <summary>道中分岐で相手が別の道にいるとき、入口へ戻って同じ道へ入り直す操作。同じ道で戦えるなら null。</summary>
+    private static InputButtons? ChangeRoute(LineMap map, in FighterState player, in FighterState enemy, InputButtons toward)
+    {
+        if (!map.IsDepthSeparated(enemy.S) || map.MidSplit is not { } split)
+        {
+            return null;
+        }
+
+        if (map.IsDepthSeparated(player.S))
+        {
+            return player.DepthLane == enemy.DepthLane ? null : Left;
+        }
+
+        if (!split.ContainsS(player.S))
+        {
+            return toward;
+        }
+
+        // 奥へは合流部で地面からデッキへ跳び乗り、手前へは合流部のデッキから↓で降りる。
+        if ((player.DepthLane != 0) == (enemy.DepthLane != 0))
+        {
+            return player.DepthLane == 0 || player.Grounded ? toward : None;
+        }
+
+        var change = enemy.DepthLane != 0 ? Jump : Down;
+        return player.Grounded && (player.PrevButtons & change) == 0 ? change : None;
+    }
+
     /// <summary>決着するまで自動で戦う。</summary>
     private static void PlayToEnd(RunRules rules, RunSnapshot state, FighterEvents[] events, int limit = 400000)
     {
@@ -626,13 +659,14 @@ public class Phase5RogueliteTests
         {
             if (state.Run.IsAwaitingDraft)
             {
-                RunSim.ChooseDraft(rules, state, (int)(state.Run.Seed % 3));
+                // 残りのカードが少なく、その位置が空いていれば先頭を取る。
+                _ = RunSim.ChooseDraft(rules, state, (int)(state.Run.Seed % 3)) || RunSim.ChooseDraft(rules, state, 0);
             }
 
             RunSim.ChooseRoute(rules, state, Math.Min((int)(state.Run.Seed % 2), state.Run.RouteCount - 1));
             RunSim.CompleteSpecialNode(rules, state);
 
-            RunSim.Step(rules, state, Bot(state), events);
+            RunSim.Step(rules, state, Bot(rules, state), events);
         }
     }
 
@@ -649,7 +683,8 @@ public class Phase5RogueliteTests
         var (a, b) = (new Run(CreateToughRules(weapon), 7), new Run(CreateToughRules(weapon), 7));
         PlayToEnd(a.Rules, a.State, a.Events);
         PlayToEnd(b.Rules, b.State, b.Events);
-        Assert.Equal((RunPhase.StageClear, true, 8), (a.State.Run.Phase, a.State.Run.IsAreaBoss, a.State.Run.Cards.Total));
+        Assert.Equal((RunPhase.StageClear, true), (a.State.Run.Phase, a.State.Run.IsAreaBoss));
+        Assert.True(a.State.Run.Cards.Total > RunRules.ChapterCount * 2);
         Assert.True(a.State.Run is { MaxCombo: > 3, DamageTaken: > 0 });
         AssertSame(a.State, b.State);
     }
@@ -666,7 +701,7 @@ public class Phase5RogueliteTests
         var end = new RunSnapshot();
         end.CopyFrom(run.State);
 
-        // カードを8枚取った後から、1枚もない時点まで戻す。
+        // カードを何枚も取った後から、1枚もない時点まで戻す。
         run.State.CopyFrom(saved);
         AssertSame(saved, run.State);
         Assert.Equal(0, run.State.Run.Cards.Total);

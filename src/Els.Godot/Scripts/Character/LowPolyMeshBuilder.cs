@@ -22,6 +22,9 @@ internal sealed class LowPolyMeshBuilder(int seed)
     /// <summary>なめらかに陰影を付ける体の肌の印にする、頂点カラーのアルファ。</summary>
     private const float SkinAlpha = 0.7f;
 
+    /// <summary>頂点カラーのアルファに入れる、背景の材質の番号1つ分。<see cref="LowPolyShader"/> の印（0.3 以上）とは重ならない。</summary>
+    private const float SurfaceStep = 0.02f;
+
     private readonly List<Vector3> _vertices = [];
     private readonly List<Vector3> _normals = [];
     private readonly List<Color> _colors = [];
@@ -52,8 +55,14 @@ internal sealed class LowPolyMeshBuilder(int seed)
     /// <summary>以降に追加する頂点の色を、メッシュ内の位置に応じて変える関数。木の葉の高さグラデーションなどに使う。</summary>
     public Func<Vector3, Color, Color>? Tint { get; set; }
 
-    /// <summary>以降に追加する面の、木目が流れる向き（メッシュ内の座標）。0 なら縦。UV に詰めて <see cref="LowPolyShader"/> へ渡す。</summary>
+    /// <summary>以降に追加する面の背景の材質。<see cref="View.SceneryShader"/> だけが使う。</summary>
+    public View.SurfaceKind Surface { get; set; }
+
+    /// <summary>以降に追加する面の、木目が流れる向き（メッシュ内の座標）。0 なら縦。UV に詰めて <see cref="View.SceneryShader"/> へ渡す。</summary>
     public Vector3 GrainAxis { get; set; }
+
+    /// <summary><see cref="GrainAxis"/> を付けた材の番号（-100〜100）。番号が違えば、隣り合う板でも木目がつながらない。</summary>
+    public int GrainPiece { get; set; }
 
     /// <summary>以降に追加する四角面へ、四隅が 0〜1 の UV を振るか。面の縁を光らせるシェーダーに使う。</summary>
     public bool FaceUv { get; set; }
@@ -427,7 +436,7 @@ internal sealed class LowPolyMeshBuilder(int seed)
         {
             // 木目の向きは表裏を問わないので、上向きにそろえれば x と z だけで表せる。
             var axis = GrainAxis.Normalized();
-            uvA = uvB = uvC = new Vector2(axis.X, axis.Z) * (axis.Y < 0f ? -1f : 1f);
+            uvA = uvB = uvC = (new Vector2(axis.X, axis.Z) * (axis.Y < 0f ? -1f : 1f)) + (Vector2.Right * (GrainPiece * 4f));
         }
 
         _vertices.AddRange([a, b, c]);
@@ -461,7 +470,7 @@ internal sealed class LowPolyMeshBuilder(int seed)
     }
 
     /// <summary>
-    /// 色ムラ。頂点カラーのアルファは面の種類の印で、顔は1、肌は <see cref="SkinAlpha"/>、光る面は <see cref="GlowAlpha"/>、通常の面は0。
+    /// 色ムラ。頂点カラーのアルファは面の種類の印で、顔は1、肌は <see cref="SkinAlpha"/>、光る面は <see cref="GlowAlpha"/>、通常の面は <see cref="Surface"/>（キャラクターでは0）。
     /// 肌にはムラを付けない。
     /// </summary>
     private Color Jitter(Color color, float amount)
@@ -475,7 +484,7 @@ internal sealed class LowPolyMeshBuilder(int seed)
         h = Mathf.PosMod(h + (Next() * HueJitter * amount), 1f);
         s = Mathf.Clamp(s * (1f + (Next() * 0.06f * amount)), 0f, 1f);
         v = Mathf.Clamp(v * (1f + (Next() * ValueJitter * amount)), 0f, 1f);
-        return Color.FromHsv(h, s, v, Glowing ? GlowAlpha : 0f);
+        return Color.FromHsv(h, s, v, Glowing ? GlowAlpha : (int)Surface * SurfaceStep);
     }
 
     private float Next() => (_random.NextSingle() * 2f) - 1f;

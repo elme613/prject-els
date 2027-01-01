@@ -45,47 +45,59 @@ internal readonly record struct BodyPose
         Plant = 1f,
     };
 
-    /// <summary>片膝を胸へ引きつけ、もう片方のかかとを後ろへ跳ね上げる。</summary>
+    /// <summary>片膝を胸へ高く引きつけ、両腕を振り上げて真上へ跳ぶ。手は顔を隠さないよう、頭の横へ上げる。</summary>
     private static readonly BodyPose Jump = new()
     {
-        LeftHand = new(-0.25f, 0.865f, -0.09f),
-        RightHand = new(0.26f, 0.895f, 0f),
-        LeftFoot = new(-0.12f, 0.24f, -0.17f),
-        RightFoot = new(0.12f, 0.17f, 0.2f),
-        LeftFootPitch = -0.25f,
-        RightFootPitch = -1.05f,
+        LeftHand = new(-0.26f, 1.01f, 0.01f),
+        RightHand = new(0.25f, 1.04f, 0.06f),
+        LeftFoot = new(-0.12f, 0.36f, -0.22f),
+        RightFoot = new(0.12f, 0.1f, 0.2f),
+        LeftFootPitch = -0.2f,
+        RightFootPitch = -1.1f,
     };
 
-    /// <summary>落下では両膝を軽くたたみ、腕を羽のように広げる。</summary>
+    /// <summary>両脚を前後へ大きく開き、腕を互い違いに振って前へ鋭く飛び出す。</summary>
+    private static readonly BodyPose DashJump = new()
+    {
+        TorsoPitch = -0.12f,
+        LeftHand = new(-0.22f, 0.8f, 0.16f),
+        RightHand = new(0.13f, 0.95f, -0.23f),
+        LeftFoot = new(-0.12f, 0.27f, -0.29f),
+        RightFoot = new(0.12f, 0.2f, 0.33f),
+        LeftFootPitch = 0.1f,
+        RightFootPitch = -1.2f,
+    };
+
+    /// <summary>落下では両腕を羽のように高く広げ、足を左右前後へ開く。</summary>
     private static readonly BodyPose Fall = new()
     {
-        LeftHand = new(-0.27f, 0.935f, -0.05f),
-        RightHand = new(0.27f, 0.935f, -0.02f),
-        LeftFoot = new(-0.125f, 0.17f, -0.1f),
-        RightFoot = new(0.125f, 0.14f, 0.15f),
+        LeftHand = new(-0.265f, 1.03f, -0.05f),
+        RightHand = new(0.265f, 1.03f, -0.02f),
+        LeftFoot = new(-0.19f, 0.2f, -0.17f),
+        RightFoot = new(0.19f, 0.14f, 0.2f),
         LeftFootPitch = -0.2f,
         RightFootPitch = -0.7f,
     };
 
-    /// <summary>両脚をそろえて後ろへたたみ、胸を張って滑空する。</summary>
+    /// <summary>両腕と両脚を後ろへ流し、胸を張って頭から突っ込む。</summary>
     private static readonly BodyPose AirDash = new()
     {
         TorsoPitch = 0.1f,
-        LeftHand = new(-0.24f, 0.785f, 0.11f),
-        RightHand = new(0.14f, 0.885f, -0.2f),
-        LeftFoot = new(-0.115f, 0.25f, 0.2f),
-        RightFoot = new(0.12f, 0.27f, -0.11f),
-        LeftFootPitch = -1.2f,
-        RightFootPitch = -0.6f,
+        LeftHand = new(-0.2f, 0.79f, 0.17f),
+        RightHand = new(0.2f, 0.79f, 0.17f),
+        LeftFoot = new(-0.115f, 0.2f, 0.32f),
+        RightFoot = new(0.12f, 0.3f, 0.24f),
+        LeftFootPitch = -1.25f,
+        RightFootPitch = -1.3f,
     };
 
-    /// <summary>片足で踏みつける姿勢。</summary>
+    /// <summary>片膝を高く引き上げ、両腕を掲げて、もう片足で踏みつける姿勢。</summary>
     private static readonly BodyPose FastFall = new()
     {
-        LeftHand = new(-0.25f, 0.985f, 0.02f),
-        RightHand = new(0.25f, 0.985f, 0.02f),
-        LeftFoot = new(-0.11f, 0.06f, -0.04f),
-        RightFoot = new(0.125f, 0.25f, 0f),
+        LeftHand = new(-0.235f, 1.07f, 0.02f),
+        RightHand = new(0.235f, 1.07f, 0.02f),
+        LeftFoot = new(-0.11f, 0.02f, -0.05f),
+        RightFoot = new(0.125f, 0.36f, -0.12f),
         LeftFootPitch = 0.05f,
         RightFootPitch = -0.45f,
     };
@@ -93,9 +105,9 @@ internal readonly record struct BodyPose
     /// <summary>大剣を振るときの、足を前後に大きく開いて腰を落とした踏ん張り。</summary>
     private static readonly BodyPose GroundAttack = Idle with
     {
-        Hip = new(0f, -0.085f, 0f),
-        LeftFoot = new(-0.14f, 0f, -0.2f),
-        RightFoot = new(0.15f, 0f, 0.19f),
+        Hip = new(0f, -0.12f, 0f),
+        LeftFoot = new(-0.14f, 0f, -0.25f),
+        RightFoot = new(0.15f, 0f, 0.24f),
         RightFootPitch = -0.35f,
     };
 
@@ -118,22 +130,25 @@ internal readonly record struct BodyPose
         RightFootPitch = -0.6f,
     };
 
+    /// <summary>胸を反らし、両手を前上へ放り出してのけぞる。</summary>
     private static readonly BodyPose Hitstun = Idle with
     {
-        Hip = new(0f, -0.06f, 0f),
-        LeftHand = new(-0.21f, 0.845f, -0.15f),
-        RightHand = new(0.23f, 0.805f, -0.14f),
-        LeftFoot = new(-0.14f, 0f, -0.13f),
-        RightFoot = new(0.14f, 0f, 0.12f),
+        Hip = new(0f, -0.08f, 0f),
+        TorsoPitch = 0.15f,
+        LeftHand = new(-0.24f, 0.91f, -0.19f),
+        RightHand = new(0.26f, 0.87f, -0.18f),
+        LeftFoot = new(-0.14f, 0f, -0.18f),
+        RightFoot = new(0.14f, 0f, 0.16f),
         LeftFootPitch = 0.25f,
     };
 
+    /// <summary>手足を大の字に投げ出して吹き飛ぶ。</summary>
     private static readonly BodyPose Launch = new()
     {
-        LeftHand = new(-0.22f, 0.925f, -0.14f),
-        RightHand = new(0.24f, 0.865f, -0.12f),
-        LeftFoot = new(-0.12f, 0.18f, -0.18f),
-        RightFoot = new(0.125f, 0.1f, -0.02f),
+        LeftHand = new(-0.27f, 1f, -0.1f),
+        RightHand = new(0.28f, 0.95f, -0.08f),
+        LeftFoot = new(-0.21f, 0.2f, -0.26f),
+        RightFoot = new(0.21f, 0.08f, -0.06f),
         LeftFootPitch = -0.2f,
         RightFootPitch = -0.5f,
     };
@@ -149,11 +164,13 @@ internal readonly record struct BodyPose
         Lying = 1f,
     };
 
-    /// <summary>しゃがんだ状態から立ち上がる。</summary>
+    /// <summary>膝に手をついて深くしゃがんだ状態から、勢いよく立ち上がる。</summary>
     private static readonly BodyPose Wakeup = Idle with
     {
-        Hip = new(0f, -0.2f, 0.03f),
-        TorsoPitch = -0.2f,
+        Hip = new(0f, -0.27f, 0.04f),
+        TorsoPitch = -0.3f,
+        LeftHand = new(-0.19f, 0.74f, -0.15f),
+        RightHand = new(0.19f, 0.74f, -0.15f),
         LeftFoot = new(-0.15f, 0f, -0.1f),
         RightFoot = new(0.15f, 0f, 0.07f),
         RightFootPitch = -0.4f,
@@ -161,7 +178,8 @@ internal readonly record struct BodyPose
 
     public static BodyPose Get(in FighterState state) => state.Locomotion switch
     {
-        FighterLocomotionState.Jump or FighterLocomotionState.DashJump => Jump,
+        FighterLocomotionState.Jump => Jump,
+        FighterLocomotionState.DashJump => DashJump,
         FighterLocomotionState.AirDash => AirDash,
         FighterLocomotionState.Fall => Fall,
         FighterLocomotionState.FastFall => FastFall,

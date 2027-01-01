@@ -21,12 +21,15 @@ public partial class HubScreen : CanvasLayer
     private const float DragDegrees = 0.45f;
     private const float ButtonDegrees = 45f;
 
-    /// <summary>背負った武器とスキンが見えるよう、武器を選ぶ間はキャラの背中を斜めに見せる。</summary>
+    /// <summary>手に持った武器とスキンが見えるよう、武器を選ぶ間はキャラの背中を斜めに見せる。</summary>
     private const float WeaponViewDegrees = 138f;
     private const float FrontViewDegrees = -16f;
 
     private static readonly string[] TabNames = ["出撃", "職業", "着せ替え", "成長"];
-    private static readonly (string Name, string Note)[] Floors = [("X-1", "雑魚戦"), ("X-2", "ルート分岐"), ("X-3", "精鋭ボス"), ("X-4", "大型ボス"), ("突破", "🃏 カード選択")];
+
+    /// <summary>1チャプターの流れ。</summary>
+    private static readonly (string Text, Color Color)[] ChapterSteps =
+        [("X-1 雑魚戦", new Color("7fc6a0")), ("X-2〜X-7 進路分岐", new Color("ffb35a")), ("X-8 大型ボス", new Color("ff7a6a"))];
 
     private static readonly (MetaUpgradeKind Kind, string Name, Func<int, string> Effect)[] Upgrades =
     [
@@ -174,33 +177,26 @@ public partial class HubScreen : CanvasLayer
     private void BuildSortiePage(VBoxContainer page)
     {
         AddWorldList(page);
-        MenuUi.AddParagraph(page, "1-1 から 8-4 まで進み、最奥のエリアボスに挑むローグライト。各チャプターの大型ボスを倒すと、強化カードを3枚から1枚選べる。倒れても、経験値と遺跡シャードは持ち帰れる。", 15, new Color("dfe7f2"));
+        MenuUi.AddParagraph(page, "1-1 から 3-8 まで進み、最奥のエリアボスに挑むローグライト。戦闘に勝利するたびに強化カードを3枚から1枚選べる。倒れても、経験値と遺跡シャードは持ち帰れる。", 15, new Color("dfe7f2"));
         var steps = new VBoxContainer();
         steps.AddThemeConstantOverride("separation", 6);
         page.AddChild(steps);
         var route = MenuUi.AddRow(steps, 4);
-        for (var i = 0; i < Floors.Length; i++)
+        for (var i = 0; i < ChapterSteps.Length; i++)
         {
             if (i > 0)
             {
                 MenuUi.AddLabel(route, "›", 20, MenuUi.Hint);
             }
 
-            var color = (i + 1) switch
-            {
-                RunRules.EliteStage => new Color("ffb35a"),
-                RunRules.StagesPerChapter => new Color("ff7a6a"),
-                > RunRules.StagesPerChapter => new Color("c79bff"),
-                _ => new Color("7fc6a0"),
-            };
-            AddStepChip(route, $"{Floors[i].Name}\n{Floors[i].Note}", color);
+            AddStepChip(route, ChapterSteps[i].Text, ChapterSteps[i].Color);
         }
 
-        // 8チャプターくり返した後だけ、エリアボスへ続く。
+        // 全チャプターをくり返した後だけ、エリアボスへ続く。
         var last = MenuUi.AddRow(steps, 4);
         AddStepChip(last, $"1〜{RunRules.ChapterCount} 章をくり返す", new Color("7f9cc6"));
         MenuUi.AddLabel(last, "›", 20, MenuUi.Hint);
-        AddStepChip(last, $"{RunRules.ChapterCount}-{RunRules.StagesPerChapter} 突破後 : エリアボス", new Color("ff5a7a"));
+        AddStepChip(last, $"{RunRules.ChapterCount}-{RunRules.StagesPerChapter} 突破後：エリアボス", new Color("ff5a7a"));
 
         _sortieInfo = MenuUi.AddCard(page, 8);
         page.AddChild(new Control { SizeFlagsVertical = Control.SizeFlags.ExpandFill });

@@ -63,7 +63,7 @@ public partial class SpecialNodeOverlay : CanvasLayer
         AddStat(card, "仮効果", look.Effect, look.Color.Lightened(0.35f));
         AddStat(card, "", run.Node switch
         {
-            NodeKind.Rest => $"進むと HP {hp} → {Math.Min(hp + (maxHp * RunRules.RestHealPercent / 100), maxHp)}",
+            NodeKind.Rest => $"進むと HP {hp} → {maxHp}、MPとスキルの再使用待ちも全快",
             NodeKind.Event => $"進むと、ラン終了時の報酬に ◆ {RunRules.EventShards} を加算",
             _ => "まだ何も購入できません",
         }, MenuUi.Hint);

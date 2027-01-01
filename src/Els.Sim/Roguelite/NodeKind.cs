@@ -6,16 +6,16 @@ public enum NodeKind : byte
     /// <summary>通常の雑魚戦。</summary>
     Battle,
 
-    /// <summary>X-3 の中型精鋭ボス。</summary>
+    /// <summary>X-2〜X-7 の分岐に現れる中型精鋭ボス。</summary>
     EliteBoss,
 
-    /// <summary>X-4 の大型ボス。</summary>
+    /// <summary>X-8 の大型ボス。</summary>
     LargeBoss,
 
-    /// <summary>8-4 の後に待つ、ステージギミック主軸の超大型ボス。</summary>
+    /// <summary>3-8 の後に待つ、ステージギミック主軸の超大型ボス。</summary>
     AreaBoss,
 
-    /// <summary>休憩。HPを回復する（仮）。</summary>
+    /// <summary>休憩。回復・転職・スキル強化から1つを選べる。</summary>
     Rest,
 
     /// <summary>イベント。シャードを得る（仮）。</summary>

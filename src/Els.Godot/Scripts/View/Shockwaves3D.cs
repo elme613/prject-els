@@ -232,7 +232,7 @@ public partial class Shockwaves3D : Node3D
     public void Spawn(Stage3D stage, in FighterState attacker, MoveDef move, int hitIndex)
     {
         var hitbox = hitIndex > 0 ? move.SecondHitbox!.Value : move.Hitbox;
-        SetFrame(stage, attacker.S + (attacker.Facing * hitbox.OffsetS), attacker.Y);
+        SetFrame(stage, attacker.S + (attacker.Facing * hitbox.OffsetS), attacker.Y, attacker.DepthLane);
         var color = SwingPose.Get(move.Id, hitIndex).Color;
         var radius = hitbox.Width * 0.75f;
         switch (move.Id)
@@ -276,7 +276,7 @@ public partial class Shockwaves3D : Node3D
             default:
                 if (move.Projectile is { } shot)
                 {
-                    SetFrame(stage, attacker.S + (attacker.Facing * 0.8f), attacker.Y);
+                    SetFrame(stage, attacker.S + (attacker.Facing * 0.8f), attacker.Y, attacker.DepthLane);
                     SpawnBurst(Vector3.Up * Mathf.Min(shot.OffsetY, 1.6f), color, 1.5f);
                     SpawnFloorRing(color, 2f, 0f);
                     break;
@@ -288,9 +288,9 @@ public partial class Shockwaves3D : Node3D
     }
 
     /// <summary>飛び道具が爆発した演出を出す。</summary>
-    public void SpawnExplosion(Stage3D stage, float s, float y, float floorY, Color color, float radius)
+    public void SpawnExplosion(Stage3D stage, float s, float y, float floorY, byte depthLane, Color color, float radius)
     {
-        SetFrame(stage, s, y);
+        SetFrame(stage, s, y, depthLane);
         var hot = color.Lerp(new Color("ffd040"), 0.5f);
         SpawnBurst(Vector3.Zero, color, radius);
         SpawnFlash(new Vector3(0f, 0f, FrontZ * 0.5f), hot, radius * 0.95f, 0.36f);
@@ -300,7 +300,7 @@ public partial class Shockwaves3D : Node3D
             return;
         }
 
-        SetFrame(stage, s, floorY);
+        SetFrame(stage, s, floorY, depthLane);
         SpawnFloorRing(hot, radius * 1.25f, 0.04f);
         for (var i = -1; i <= 1; i++)
         {
@@ -311,7 +311,7 @@ public partial class Shockwaves3D : Node3D
     /// <summary>突進で蹴り上げる土煙と火花を、足元に残す。</summary>
     public void SpawnChargeTrail(Stage3D stage, in FighterState attacker)
     {
-        SetFrame(stage, attacker.S, attacker.Y);
+        SetFrame(stage, attacker.S, attacker.Y, attacker.DepthLane);
         var color = SwingPose.Get(attacker.ActiveMove).Color;
         SpawnFloorRing(color, 1.1f, 0f);
         for (var i = 0; i < 3; i++)
@@ -328,9 +328,9 @@ public partial class Shockwaves3D : Node3D
     }
 
     /// <summary>敵が現れた場所に、光の柱と輪を立てる。</summary>
-    public void SpawnArrival(Stage3D stage, float s, float y, Color color, float radius)
+    public void SpawnArrival(Stage3D stage, float s, float y, byte depthLane, Color color, float radius)
     {
-        SetFrame(stage, s, y);
+        SetFrame(stage, s, y, depthLane);
         SpawnFloorRing(color, radius, 0f);
         SpawnFloorRing(color, radius * 1.5f, 0.1f);
         SpawnBeam(color, 0f, radius * 0.6f, radius * 3f, 0f, 0.5f);
@@ -338,9 +338,9 @@ public partial class Shockwaves3D : Node3D
     }
 
     /// <summary>瞬間移動の、消えた場所・現れた場所に光を弾けさせる。</summary>
-    public void SpawnTeleport(Stage3D stage, float s, float y, Color color)
+    public void SpawnTeleport(Stage3D stage, float s, float y, byte depthLane, Color color)
     {
-        SetFrame(stage, s, y);
+        SetFrame(stage, s, y, depthLane);
         SpawnFloorRing(color, 1.5f, 0f);
         SpawnBeam(color, 0f, 0.75f, 3.2f, 0f, 0.45f);
         SpawnBeam(Core, 0f, 0.28f, 3.6f, 0f, 0.35f);
@@ -348,10 +348,10 @@ public partial class Shockwaves3D : Node3D
     }
 
     /// <summary>味方を強化する範囲いっぱいまで、魔法の輪を床に広げる。</summary>
-    public void SpawnBuffRing(Stage3D stage, float s, float y, Color color, float radius)
+    public void SpawnBuffRing(Stage3D stage, float s, float y, byte depthLane, Color color, float radius)
     {
         const float duration = 0.95f;
-        SetFrame(stage, s, y);
+        SetFrame(stage, s, y, depthLane);
         for (var i = 0; i < 3; i++)
         {
             Emit(new Glow(i == 0 ? _ring : _thinRing, i == 1 ? color.Lerp(Colors.White, 0.55f) : color, duration)
@@ -378,10 +378,12 @@ public partial class Shockwaves3D : Node3D
         SpawnFacingRing(Vector3.Up * 0.8f, color, 2.4f, 0f);
     }
 
-    private void SetFrame(Stage3D stage, float s, float y)
+    private void SetFrame(Stage3D stage, float s, float y, byte depthLane)
     {
-        var frame = stage.SampleFrame(s);
-        _frame = new Transform3D(new Basis(frame.Tangent, Vector3.Up, frame.Lateral), frame.Position + (Vector3.Up * y));
+        var frame = stage.SampleFrame(s, depthLane);
+
+        // 床に立つ光は垂直のまま、横への広がりだけを坂に沿わせる。
+        _frame = new Transform3D(new Basis(frame.Tangent + (Vector3.Up * stage.GetSurfaceSlope(s, y)), Vector3.Up, frame.Lateral), frame.Position + (Vector3.Up * y));
     }
 
     public void Clear()

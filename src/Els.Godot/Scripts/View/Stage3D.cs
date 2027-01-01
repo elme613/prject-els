@@ -23,9 +23,36 @@ public readonly record struct LineFrame(Vector3 Position, Vector3 Tangent, Vecto
 public partial class Stage3D : Node3D
 {
     private const float TangentSampleDistance = 0.05f;
+    private const float SlopeSampleDistance = 0.2f;
 
     /// <summary>プロシージャル生成カーブの目標全長(m)。既定S字と同等に揃え、全レイアウト範囲(1〜59m)を確実に収める。</summary>
     private const float TargetCurveLength = 60.2f;
+
+    private const int CurveShapeCount = (int)CurveShape.CenterBend + 1;
+    private const int ArchetypeCount = (int)SceneryArchetype.OpenRidge + 1;
+
+    /// <summary>プロシージャルステージの、ラインの曲がり方。</summary>
+    private enum CurveShape
+    {
+        /// <summary>一直線の神殿回廊。</summary>
+        Straight,
+
+        /// <summary>大きく回り込むワイドカーブ。</summary>
+        WideArc,
+
+        /// <summary>強めのS字。</summary>
+        StrongS,
+
+        /// <summary>後半・前半だけの急カーブ。</summary>
+        LateBend,
+        EarlyBend,
+        GentleS,
+        GentleArc,
+        Wave,
+
+        /// <summary>中央で大きく折れる曲がり角。</summary>
+        CenterBend,
+    }
 
     private Path3D? _path;
     private Vector3[] _oneWayPlatforms =
@@ -52,6 +79,7 @@ public partial class Stage3D : Node3D
 
     private LineMap _baseMap = new(0f, 1f, 0f);
     private int _scenerySeed = StageScenery.DefaultSeed;
+    private SceneryArchetype? _archetype;
     private bool _isProceduralStage;
     private bool _rebuildQueued;
 
@@ -89,6 +117,9 @@ public partial class Stage3D : Node3D
     public float Length { get; private set; }
 
     public MidSplitDef? ActiveMidSplit => _midSplit;
+
+    /// <summary>今のステージの色と光。太陽・空・霧は、ステージを替えた側がこれに合わせる。</summary>
+    internal StageTheme Theme { get; private set; } = StageTheme.Morning;
 
     public override void _Ready()
     {
@@ -166,41 +197,14 @@ public partial class Stage3D : Node3D
     }
 
     /// <summary>
-    /// 位置 (<paramref name="s"/>, <paramref name="y"/>) に対する基準座標系を返す。
-    /// 道中分岐区間では、地上はメインライン、足場上は奥へカーブする上ルート <see cref="Path3D"/> に沿って配置される。
+    /// 奥行きレーン（<see cref="FighterState.DepthLane"/>）に対する基準座標系を返す。
+    /// 0 なら高さによらず常に手前のメインライン、それ以外は道中分岐区間で奥へカーブする上ルート <see cref="Path3D"/> に沿う。
     /// </summary>
-    public LineFrame SampleFrame(float s, float y)
-    {
-        var baseFrame = SampleMainExtendedFrame(s);
-        if (_midSplit is { } split && _midSplitUpperPath is not null && split.ContainsS(s))
-        {
-            var heightWeight = Mathf.SmoothStep(0.25f, 1.85f, y - Map.GroundY);
-            if (heightWeight > 0.0005f)
-            {
-                var upper = SampleMidSplitUpperFrame(s);
-                return BlendFrame(baseFrame, upper, heightWeight);
-            }
-        }
+    public LineFrame SampleFrame(float s, byte depthLane) =>
+        depthLane == 0 ? SampleMainExtendedFrame(s) : SampleMidSplitUpperFrame(s);
 
-        return baseFrame;
-    }
-
-    /// <summary>足場・坂道メッシュ配置用の基準座標系。道中分岐区間内の上ルート足場・坂道を上ルートカーブへ沿わせる。</summary>
-    public LineFrame SamplePlatformFrame(float s, float y)
-    {
-        var baseFrame = SampleMainExtendedFrame(s);
-        if (_midSplit is { } split && _midSplitUpperPath is not null && split.ContainsS(s))
-        {
-            var heightWeight = Mathf.SmoothStep(0.05f, 1.65f, y - Map.GroundY);
-            if (heightWeight > 0.0005f)
-            {
-                var upper = SampleMidSplitUpperFrame(s);
-                return BlendFrame(baseFrame, upper, heightWeight);
-            }
-        }
-
-        return baseFrame;
-    }
+    /// <summary>足場・坂道メッシュ配置用の基準座標系。道中分岐区間の足場・坂道はすべて上ルートのものなので、その上を歩くキャラと同じカーブへ沿わせる。</summary>
+    public LineFrame SamplePlatformFrame(float s) => SampleMidSplitUpperFrame(s);
 
     /// <summary>道中分岐（上ルート）で、奥へ離れたルートの分だけ飾りを横へずらす量(m)。</summary>
     public float ScenerySplitOffset(float s) =>
@@ -210,13 +214,44 @@ public partial class Stage3D : Node3D
     /// 論理座標をこのノード基準の3D姿勢に変換する。Godotの慣例どおり -Z が前（facingの向き）、+Y が上。
     /// facing=+1 のとき +X がカメラ側になる。
     /// </summary>
-    public Transform3D SampleTransform(float s, float y, int facing)
+    /// <param name="depthLane">奥行きレーン（<see cref="FighterState.DepthLane"/>）。</param>
+    public Transform3D SampleTransform(float s, float y, int facing, byte depthLane = 0)
     {
-        var frame = SampleFrame(s, y);
+        var frame = SampleFrame(s, depthLane);
         var forward = facing < 0 ? -frame.Tangent : frame.Tangent;
         var basis = new Basis(forward.Cross(Vector3.Up), Vector3.Up, -forward);
         return new Transform3D(basis, frame.Position + (Vector3.Up * y));
     }
+
+    /// <summary>位置 <paramref name="s"/> の前後 <paramref name="reach"/>(m) でならした、地面の勾配（高さ / 距離）。</summary>
+    public float GetGroundSlope(float s, float reach = SlopeSampleDistance) => (Map.GetGroundY(s + reach) - Map.GetGroundY(s - reach)) / (2f * reach);
+
+    /// <summary>
+    /// (<paramref name="floorS"/>, <paramref name="floorY"/>) にある床（地面・足場・坂道）を、そのまま <paramref name="s"/> までたどった高さ。
+    /// 床の上でなければ <paramref name="floorY"/> のまま。
+    /// </summary>
+    public float GetSurfaceY(float floorS, float floorY, float s)
+    {
+        const float tolerance = 0.05f;
+        if (Mathf.Abs(Map.GetGroundY(floorS) - floorY) <= tolerance)
+        {
+            return Map.GetGroundY(s);
+        }
+
+        foreach (var platform in Map.Platforms)
+        {
+            if (platform.ContainsS(floorS) && Mathf.Abs(platform.GetYAt(floorS) - floorY) <= tolerance)
+            {
+                return platform.GetYAt(s);
+            }
+        }
+
+        return floorY;
+    }
+
+    /// <summary>(<paramref name="s"/>, <paramref name="floorY"/>) にある床の勾配（高さ / 距離）。床の上でなければ 0。</summary>
+    public float GetSurfaceSlope(float s, float floorY) =>
+        (GetSurfaceY(s, floorY, s + SlopeSampleDistance) - GetSurfaceY(s, floorY, s - SlopeSampleDistance)) / (2f * SlopeSampleDistance);
 
     /// <summary>現在のステージの道中分岐区間に対して、奥へカーブして最後に合流する独立した上ルート <see cref="Path3D"/> を生成する。</summary>
     public void SetMidSplit(MidSplitDef? midSplit)
@@ -250,8 +285,8 @@ public partial class Stage3D : Node3D
         AddChild(_midSplitUpperPath);
     }
 
-    /// <summary>プレイヤーの現在位置と高さに応じて、カメラの道中分岐（地上／上ルート）追従重みを滑らかに更新する。</summary>
-    public void UpdateMidSplitFocus(float playerS, float playerY, float delta, bool instant = false)
+    /// <summary>プレイヤーの現在位置と奥行きレーンに応じて、カメラの道中分岐（地上／上ルート）追従重みを滑らかに更新する。</summary>
+    public void UpdateMidSplitFocus(float playerS, byte playerDepthLane, float delta, bool instant = false)
     {
         if (_midSplit is not { } split || _midSplitUpperPath is null)
         {
@@ -259,8 +294,7 @@ public partial class Stage3D : Node3D
             return;
         }
 
-        var inSplitZone = playerS >= split.SplitStartS - 2.2f && playerS <= split.SplitEndS + 2.2f;
-        var target = inSplitZone && playerY >= Map.GroundY + 1.15f ? 1f : 0f;
+        var target = playerDepthLane != 0 && split.ContainsS(playerS) ? 1f : 0f;
         _midSplitCameraWeight = instant
             ? target
             : Mathf.Lerp(_midSplitCameraWeight, target, ViewParts.Damp(7f, delta));
@@ -280,9 +314,13 @@ public partial class Stage3D : Node3D
     }
 
     /// <summary>
-    /// シードとフロア番号から Path3D カーブ・背景シード・道中分岐・すり抜け足場を一括でプロシージャル再構築する。
+    /// シードとフロア番号から Path3D カーブ・背景・地面の起伏・道中分岐・すり抜け足場を一括でプロシージャル再構築する。
     /// </summary>
-    public void ApplyProceduralStage(uint runSeed, int floor, IReadOnlyList<PlatformDef> platforms, MidSplitDef? midSplit = null)
+    /// <param name="groundProfile">地面の起伏。省略すると平地。</param>
+    /// <param name="activeRange">戦闘で移動できる範囲(s)。カーブの見せ場をここへ合わせる。省略するとライン全体。</param>
+    public void ApplyProceduralStage(
+        uint runSeed, int floor, IReadOnlyList<PlatformDef> platforms, MidSplitDef? midSplit = null,
+        IReadOnlyList<GroundPoint>? groundProfile = null, int chapter = 1, NodeKind node = NodeKind.Battle, (float Min, float Max)? activeRange = null)
     {
         EnsurePath();
         var stageSeed = Mix(runSeed ^ Mix(0x53544147u + ((uint)floor * 0x9E3779B9u)));
@@ -292,7 +330,12 @@ public partial class Stage3D : Node3D
             scenerySeed++;
         }
 
-        _path!.Curve = CreateProceduralCurve(stageSeed, floor);
+        // ボスの広場は、予告の範囲と祭壇を見渡せるよう曲がりを抑える。
+        var shape = (CurveShape)PickVaried(runSeed, 0x43555256u, floor, CurveShapeCount);
+        var bend = node is NodeKind.LargeBoss or NodeKind.AreaBoss ? 0.6f : 1f;
+        _path!.Curve = CreateProceduralCurve(stageSeed, shape, bend, activeRange ?? (0f, TargetCurveLength));
+        _archetype = (SceneryArchetype)PickVaried(runSeed, 0x5343454Eu, floor, ArchetypeCount);
+        Theme = StageTheme.Get(chapter, node);
         _scenerySeed = scenerySeed;
         _isProceduralStage = true;
 
@@ -302,14 +345,14 @@ public partial class Stage3D : Node3D
             Length - EdgeMargin,
             0f,
             _oneWayPlatforms.Select(p => new PlatformDef(p.X, p.Y, p.Z)));
-        Map = _baseMap.WithPlatforms(platforms, midSplit);
+        Map = _baseMap.WithPlatforms(platforms, midSplit, groundProfile);
         SetMidSplit(midSplit);
 
         RebuildScenery();
         RebuildPlatforms(platforms);
     }
 
-    /// <summary>カーブ・背景シード・足場をすべて既定のステージ（練習場・対戦用）へ戻す。</summary>
+    /// <summary>カーブ・背景・色・起伏・足場をすべて既定のステージ（練習場・対戦用）へ戻す。</summary>
     public void ResetToDefaultStage()
     {
         ClearMidSplit();
@@ -322,17 +365,19 @@ public partial class Stage3D : Node3D
         EnsurePath();
         _path!.Curve = CreateDefaultCurve();
         _scenerySeed = StageScenery.DefaultSeed;
+        _archetype = null;
+        Theme = StageTheme.Morning;
         _isProceduralStage = false;
         Rebuild();
     }
 
-    /// <summary>すり抜け足場の当たり判定と3Dメッシュを差し替える。</summary>
+    /// <summary>すり抜け足場の当たり判定と3Dメッシュを差し替える。地面の起伏はそのまま残す。</summary>
     public void SetPlatforms(
         IReadOnlyList<PlatformDef> collisionPlatforms,
         IReadOnlyList<PlatformDef>? visualPlatforms = null,
         MidSplitDef? midSplit = null)
     {
-        Map = _baseMap.WithPlatforms(collisionPlatforms, midSplit);
+        Map = _baseMap.WithPlatforms(collisionPlatforms, midSplit, Map.GroundProfile);
         SetMidSplit(midSplit);
         RebuildPlatforms(visualPlatforms ?? collisionPlatforms);
     }
@@ -408,91 +453,89 @@ public partial class Stage3D : Node3D
     }
 
     /// <summary>
-    /// シードとフロア番号から、カメラ距離(12m)に対して十分緩やかなカーブを生成し、全長を <see cref="TargetCurveLength"/> に正規化する。
+    /// カメラ距離(12m)より十分大きい半径(18m以上)で曲がる、全長 <see cref="TargetCurveLength"/> のカーブを作る。
+    /// 曲がり方は <paramref name="range"/> の中で見せ、その外はまっすぐへ戻す。範囲の中央が、既定のステージと同じ向きになる。
     /// </summary>
-    private static Curve3D CreateProceduralCurve(uint stageSeed, int floor)
+    /// <param name="bend">曲がりの強さの倍率。</param>
+    private static Curve3D CreateProceduralCurve(uint stageSeed, CurveShape shape, float bend, (float Min, float Max) range)
     {
+        const int pointCount = 31;
+        const int substeps = 16;
+        const float fade = 5f;
+        const float span = TargetCurveLength / (pointCount - 1);
+        const float step = span / substeps;
+
         var rng = stageSeed;
         var sign = (NextUInt(ref rng) & 1u) == 0u ? 1f : -1f;
-        var shape = (int)((NextUInt(ref rng) + (uint)floor) % 5u);
+        var strength = Range(ref rng, 0.88f, 1f) * bend * sign;
 
-        const float quarter = 14.25f;
-        float[] z = shape switch
+        // 曲率を積み上げて向きを、向きを積み上げて位置を求めるので、全長は必ず目標どおりになる。
+        var headings = new float[((pointCount - 1) * substeps) + 1];
+        for (var i = 1; i < headings.Length; i++)
         {
-            0 => MakeS(ref rng, sign),
-            1 => MakeArch(ref rng, sign),
-            2 => MakeWave(ref rng, sign),
-            3 => MakeLateBend(ref rng, sign),
-            _ => MakeEarlyBend(ref rng, sign),
-        };
-
-        var points = new Vector3[5];
-        for (var i = 0; i < 5; i++)
-        {
-            points[i] = new Vector3((i - 2) * quarter, 0f, z[i]);
+            var s = (i - 0.5f) * step;
+            var outside = Mathf.Max(Mathf.Max(range.Min - s, s - range.Max), 0f);
+            var t = Mathf.Clamp((s - range.Min) / (range.Max - range.Min), 0f, 1f);
+            headings[i] = headings[i - 1] + (GetCurvature(shape, t) * strength * Mathf.SmoothStep(1f, 0f, Mathf.Min(outside / fade, 1f)) * step);
         }
 
-        var raw = BuildSmoothCurve(points, scale: 1f);
-        var rawLength = raw.GetBakedLength();
-        var scale = rawLength > 1f ? TargetCurveLength / rawLength : 1f;
-        return BuildSmoothCurve(points, scale);
-    }
-
-    private static float[] MakeS(ref uint rng, float sign)
-    {
-        var a = Range(ref rng, 2.6f, 4.5f) * sign;
-        var mid = Range(ref rng, -0.6f, 0.6f);
-        return [0f, -a, mid, a, 0f];
-    }
-
-    private static float[] MakeArch(ref uint rng, float sign)
-    {
-        var a = Range(ref rng, 3.0f, 5.2f) * sign;
-        var shoulder = a * Range(ref rng, 0.62f, 0.78f);
-        return [0f, shoulder, a, shoulder, 0f];
-    }
-
-    private static float[] MakeWave(ref uint rng, float sign)
-    {
-        var a = Range(ref rng, 1.8f, 3.1f) * sign;
-        var b = Range(ref rng, 1.6f, 2.9f) * sign;
-        return [a * 0.4f, -a, b * 0.75f, -b, a * 0.35f];
-    }
-
-    private static float[] MakeLateBend(ref uint rng, float sign)
-    {
-        var a = Range(ref rng, 2.8f, 4.8f) * sign;
-        var w = Range(ref rng, -0.5f, 0.5f);
-        return [0f, w, w * 0.5f, a * 0.72f, a];
-    }
-
-    private static float[] MakeEarlyBend(ref uint rng, float sign)
-    {
-        var a = Range(ref rng, 2.8f, 4.8f) * sign;
-        var w = Range(ref rng, -0.5f, 0.5f);
-        return [a, a * 0.72f, w * 0.5f, w, 0f];
-    }
-
-    private static Curve3D BuildSmoothCurve(ReadOnlySpan<Vector3> points, float scale)
-    {
+        var middle = headings[Mathf.Clamp(Mathf.RoundToInt((range.Min + range.Max) * 0.5f / step), 0, headings.Length - 1)];
         var curve = new Curve3D { BakeInterval = 0.1f };
-        var count = points.Length;
-        for (var i = 0; i < count; i++)
+        var position = new Vector3(-TargetCurveLength * 0.5f, 0f, 0f);
+        for (var i = 0; i < headings.Length; i++)
         {
-            var prev = points[Math.Max(i - 1, 0)];
-            var next = points[Math.Min(i + 1, count - 1)];
-            var tangent = i == 0
-                ? (points[1] - points[0]) * 0.33f
-                : i == count - 1
-                    ? (points[count - 1] - points[count - 2]) * 0.33f
-                    : (next - prev) * (1f / 6f);
+            var heading = headings[i] - middle;
+            if (i > 0)
+            {
+                position += GetDirection((headings[i - 1] + headings[i]) * 0.5f - middle) * step;
+            }
 
-            var p = points[i] * scale;
-            var h = tangent * scale;
-            curve.AddPoint(p, i == 0 ? Vector3.Zero : -h, i == count - 1 ? Vector3.Zero : h);
+            if (i % substeps == 0)
+            {
+                var handle = GetDirection(heading) * (span / 3f);
+                curve.AddPoint(position, i == 0 ? Vector3.Zero : -handle, i == headings.Length - 1 ? Vector3.Zero : handle);
+            }
         }
 
         return curve;
+
+        static Vector3 GetDirection(float heading) => new(Mathf.Cos(heading), 0f, Mathf.Sin(heading));
+    }
+
+    /// <summary>範囲の中の進み具合 <paramref name="t"/>（0〜1）での曲率(1/m)。</summary>
+    private static float GetCurvature(CurveShape shape, float t) => shape switch
+    {
+        CurveShape.Straight => 0f,
+        CurveShape.WideArc => 1f / 21f,
+        CurveShape.StrongS => Mathf.Sin(t * Mathf.Tau) / 18f,
+        CurveShape.LateBend => Mathf.SmoothStep(0.45f, 0.7f, t) / 18f,
+        CurveShape.EarlyBend => (1f - Mathf.SmoothStep(0.3f, 0.55f, t)) / 18f,
+        CurveShape.GentleS => Mathf.Sin(t * Mathf.Tau) / 32f,
+        CurveShape.GentleArc => 1f / 44f,
+        CurveShape.Wave => Mathf.Sin(t * Mathf.Tau * 1.5f) / 22f,
+        _ => Mathf.Pow(Mathf.Sin(t * Mathf.Pi), 2f) / 18f,
+    };
+
+    /// <summary>
+    /// 1フロア目から順に抽選し、直前の2フロアと違う番号を選ぶ。特殊ノードを1つ挟んでも、続けて同じものにならない。
+    /// </summary>
+    private static int PickVaried(uint runSeed, uint salt, int floor, int count)
+    {
+        var (last, beforeLast) = (-1, -1);
+        for (var i = 1; i <= Math.Max(floor, 1); i++)
+        {
+            var rng = Mix(runSeed ^ Mix(salt + ((uint)i * 0x9E3779B9u)));
+            int pick;
+            do
+            {
+                pick = (int)(NextUInt(ref rng) % (uint)count);
+            }
+            while (pick == last || pick == beforeLast);
+
+            (last, beforeLast) = (pick, last);
+        }
+
+        return last;
     }
 
     private static uint Mix(uint x)
@@ -569,7 +612,7 @@ public partial class Stage3D : Node3D
 
         _generated = new Node3D { Name = "Generated" };
         AddChild(_generated, forceReadableName: false, InternalMode.Back);
-        new StageScenery(this, _generated, _scenerySeed).Build();
+        new StageScenery(this, _generated, _scenerySeed, _archetype).Build();
     }
 
     private void RebuildPlatforms(IReadOnlyList<PlatformDef> platforms)
@@ -582,6 +625,6 @@ public partial class Stage3D : Node3D
 
         _platformsRoot = new Node3D { Name = "Platforms" };
         AddChild(_platformsRoot, forceReadableName: false, InternalMode.Back);
-        new StageScenery(this, _platformsRoot, _scenerySeed).BuildPlatforms(platforms);
+        new StageScenery(this, _platformsRoot, _scenerySeed, _archetype).BuildPlatforms(platforms);
     }
 }

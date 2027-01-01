@@ -3,7 +3,7 @@ using Godot;
 namespace Els.Game.View;
 
 /// <summary>
-/// 遺跡のクリスタル用のシェーダー。面の中ほどは向こうが透けるターコイズ、面と面の境の稜線と先端は白〜水色に輝かせ、
+/// 遺跡のクリスタル用のシェーダー。面の中ほどは向こうが透ける <see cref="StageTheme"/> の色（朝はターコイズ）、面と面の境の稜線と先端は白〜水色に輝かせ、
 /// 内側に視差の付いた光の筋を浮かべる。スキル暗転（freeze_dim）では背景と一緒に暗くなる。
 /// </summary>
 /// <remarks>メッシュの高さは、ローカル座標で約1m（<see cref="SceneryMeshes.BuildCrystals"/>）と、四隅が 0〜1 の面 UV を前提にする。</remarks>
@@ -90,5 +90,14 @@ internal static class CrystalShader
 
     private static Shader? _shader;
 
-    public static ShaderMaterial CreateMaterial() => new() { Shader = _shader ??= new Shader { Code = Code } };
+    public static ShaderMaterial CreateMaterial(StageTheme theme)
+    {
+        var material = new ShaderMaterial { Shader = _shader ??= new Shader { Code = Code } };
+        material.SetShaderParameter("deep_color", theme.CrystalDeep);
+        material.SetShaderParameter("body_color", theme.CrystalBody);
+        material.SetShaderParameter("edge_color", theme.CrystalEdge);
+        material.SetShaderParameter("ridge_color", theme.CrystalRidge);
+        material.SetShaderParameter("glow_strength", theme.CrystalGlow);
+        return material;
+    }
 }

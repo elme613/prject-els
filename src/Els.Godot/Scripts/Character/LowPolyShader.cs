@@ -3,7 +3,8 @@ using Godot;
 namespace Els.Game.Character;
 
 /// <summary>
-/// ジオラマ模型風のシェーダー。頂点カラーに塗りムラと、粘土・石・木の細かな手触りを重ね、影は黒ではなく青紫〜深緑へ寄せる。
+/// キャラクター・敵・飛び道具用の、ジオラマ模型風のシェーダー。頂点カラーに塗りムラと細かな手触りを重ね、影は黒ではなく青紫〜深緑へ寄せる。
+/// 背景には <see cref="View.SceneryShader"/> を使う。
 /// 影の側の色は環境光（IRRADIANCE）として渡すので、SSAO の隙間影がそのまま乗る。
 /// 頂点カラーのアルファが0.3の面は、暗い所でも自分で光る（天使の輪や水晶）。
 /// 頂点カラーのアルファが0.7の面は首や手足の肌、1の面は顔。どちらも塗りムラを付けず、影も浅くしてつるんと見せる。
@@ -21,10 +22,6 @@ internal static class LowPolyShader
     private static readonly StringName OutlineColor = "outline_color";
     private static readonly StringName OutlineWidth = "outline_width";
     private static readonly StringName DimExempt = "dim_exempt";
-    private static readonly StringName WoodGrain = "wood_grain";
-    private static readonly StringName ColorDepth = "color_depth";
-    private static readonly StringName MossAmount = "moss_amount";
-    private static readonly StringName Sheen = "sheen";
     private static readonly StringName GlitchAmount = "glitch_amount";
     private static readonly StringName GlitchTime = "glitch_time";
     private static readonly StringName GlitchOrigin = "glitch_origin";
@@ -49,17 +46,6 @@ internal static class LowPolyShader
         uniform float light_strength = 1.0;
         uniform float paint_scale = 1.0;
 
-        // 塗りの深さ。上げるほど中間の色が濃く沈み、背景の淡い色を模型らしい発色にする。
-        uniform float color_depth = 1.0;
-
-        // 茶色の面へ付ける木目の強さ。
-        uniform float wood_grain : hint_range(0.0, 1.0) = 0.0;
-
-        // 上を向いた石の面に、まだらに乗せる苔の量。
-        uniform float moss_amount : hint_range(0.0, 1.0) = 0.0;
-
-        // 塗装した木・磨かれた石・葉の、粗く柔らかい照り。0 で完全なつや消し。
-        uniform float sheen : hint_range(0.0, 1.0) = 0.0;
         uniform sampler2D face_texture : source_color, hint_default_transparent, filter_linear_mipmap_anisotropic, repeat_disable;
         uniform vec3 heat_color : source_color = vec3(1.0, 0.35, 0.24);
         uniform float heat_amount : hint_range(0.0, 1.0) = 0.0;
@@ -75,9 +61,6 @@ internal static class LowPolyShader
 
         // 面の種類。0 = 通常、0.3 = 光る面、0.7 = 体の肌、1 = 顔。
         varying float face_mask;
-
-        // 照りの強さ（x）と鋭さ（y）。素材ごとに fragment で決め、light で使う。
-        varying vec2 polish;
 
         float hash(vec3 p) {
             p = fract(p * 0.3183099 + 0.1);
@@ -137,18 +120,12 @@ internal static class LowPolyShader
         void fragment() {
             // MSAA では、面の縁の頂点カラーがわずかに負へ外挿される。pow が NaN になり、グローで白い玉に広がるのを防ぐ。
             vec3 base = pow(max(COLOR.rgb, vec3(0.0)), vec3(2.2));
-            polish = vec2(0.0, 8.0);
 
             if (face_mask > 0.5) {
                 // 肌はつるんとした無地にし、顔の面だけ、絵の色をそのまま重ねる。
                 vec4 face = texture(face_texture, UV);
                 base = mix(base, face.rgb, face.a * step(0.85, face_mask));
             } else {
-                // 葉や苔は彩度ごと深くし、木・土・石は赤く焼けないよう明るさだけを沈める。
-                float leafy = smoothstep(-0.03, 0.04, base.g - base.r);
-                float value = max(dot(base, vec3(0.3, 0.55, 0.15)), 0.001);
-                base = mix(base * pow(value, color_depth - 1.0), pow(base, vec3(color_depth)), leafy);
-
                 // 絵の具の溜まりのような面をまたぐ塗りムラと、模型の地肌の細かな粒。遠くではちらつく前に消す。
                 vec3 p = local_position * paint_scale;
                 float texel = length(fwidth(p));
@@ -160,44 +137,7 @@ internal static class LowPolyShader
                 float paint = (broad.x - 0.5) * 0.24 + (fine.x - 0.5) * 0.15 * fine_fade + (grit.x - 0.5) * 0.13 * grit_fade;
                 vec3 bump = broad.yzw * 0.05 + fine.yzw * 0.075 * fine_fade + grit.yzw * 0.06 * grit_fade;
 
-                float wood = smoothstep(0.10, 0.22, base.r - base.b) * smoothstep(1.3, 1.6, base.r / max(base.g, 0.001)) * wood_grain;
-                float footprint = length(fwidth(local_position));
-                if (wood > 0.0) {
-                    // 茶色の面だけに、UV で渡された材の長手へ流れる木目を入れる。
-                    vec3 axis = vec3(UV.x, sqrt(max(1.0 - dot(UV, UV), 0.0)), UV.y);
-                    float along = dot(local_position, axis);
-                    vec3 across = local_position - axis * along;
-                    float warp = noise(local_position * 1.7).x;
-
-                    // 広い年輪の帯の縁に細い筋を走らせ、近くではさらに細かな繊維を見せる。
-                    float rings = noise(across * 8.0 + axis * along * 0.55 + warp * 1.3).x * 5.0;
-                    float line = abs(fract(rings) - 0.5) * 2.0;
-                    float line_fade = 1.0 - smoothstep(0.5, 1.4, footprint * 42.0);
-                    vec4 fiber = noise(across * 46.0 + axis * along * 2.2 + warp * 2.0);
-                    float fiber_fade = 1.0 - smoothstep(0.35, 1.1, footprint * 46.0);
-                    float streak = noise(across * 17.0 + axis * along * 0.8 + 7.0).x - 0.5;
-                    paint = paint * mix(1.0, 0.55, wood) + wood * (streak * 0.55
-                        - (1.0 - smoothstep(0.0, 0.34, line)) * 0.30 * line_fade + (fiber.x - 0.5) * 0.24 * fiber_fade);
-                    bump += (fiber.yzw - axis * dot(fiber.yzw, axis)) * 0.07 * wood * fiber_fade;
-                    polish = mix(polish, vec2(0.85, 15.0), wood);
-                }
-
                 base *= 1.0 + paint;
-
-                float high = max(base.r, max(base.g, base.b));
-                float stone = (1.0 - smoothstep(0.48, 0.64, 1.0 - min(base.r, min(base.g, base.b)) / max(high, 0.001))) * (1.0 - step(0.5, polish.x));
-                polish = mix(polish, vec2(0.55, 22.0), stone);
-                polish = mix(polish, vec2(0.4, 7.0), leafy * (1.0 - stone));
-                if (moss_amount * stone > 0.0) {
-                    // 石の上面へ、ふちのぼけた苔を盛る。白い水玉など、明るすぎる面は避ける。
-                    float top = smoothstep(0.35, 0.8, (INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).y);
-                    vec4 clump = noise(local_position * 7.5 + 5.0);
-                    float patch_shape = noise(local_position * 1.55 + 61.0).x * 0.62 + clump.x * 0.26 + fine.x * 0.12;
-                    float moss = smoothstep(0.60, 0.72, patch_shape) * top * stone * (1.0 - smoothstep(0.62, 0.75, high)) * moss_amount;
-                    base = mix(base, vec3(0.165, 0.205, 0.042) * (0.72 + clump.x * 0.55 + (fine.x - 0.5) * 0.4), moss * 0.88);
-                    bump += (clump.yzw * 0.10 + fine.yzw * 0.10 * fine_fade) * moss;
-                    polish.x *= 1.0 - moss;
-                }
 
                 vec3 tilt = mat3(VIEW_MATRIX) * normalize(mat3(MODEL_MATRIX) * (bump + vec3(1e-5))) * length(bump);
                 NORMAL = normalize(NORMAL - (tilt - NORMAL * dot(tilt, NORMAL)));
@@ -274,10 +214,6 @@ internal static class LowPolyShader
                     shade = 0.3;
                 }
                 DIFFUSE_LIGHT += ramp * mix(shade, 1.0, ATTENUATION) * LIGHT_COLOR / PI * light_strength * dim;
-
-                // 粗い照り。面の傾きで強さが変わり、木・石・葉の手触りの差になる。
-                float gloss = pow(max(dot(NORMAL, normalize(LIGHT + VIEW)), 0.0), polish.y) * polish.x * sheen;
-                SPECULAR_LIGHT += gloss * smoothstep(0.0, 0.3, facing) * ATTENUATION * LIGHT_COLOR / PI * 0.16 * dim;
             }
         }
         """;
@@ -314,20 +250,11 @@ internal static class LowPolyShader
 
     /// <param name="paintScale">塗りムラの細かさ。遠くに置く大きな物ほど下げて、ちらつかない大きな筆致にする。</param>
     /// <param name="dimExempt">暗転で暗くしないか。キャラクターと飛び道具は true、背景は false。</param>
-    /// <param name="woodGrain">茶色の面へ付ける木目の強さ（0〜1）。木の足場などの背景だけに使う。</param>
-    /// <param name="colorDepth">塗りの深さ。1 で頂点カラーのまま、上げるほど濃い発色になる。</param>
-    /// <param name="moss">上を向いた石の面へまだらに乗せる苔の量（0〜1）。</param>
-    /// <param name="sheen">木・石・葉の粗く柔らかい照りの強さ（0〜1）。</param>
-    public static ShaderMaterial CreateMaterial(
-        float paintScale = 1f, bool dimExempt = false, float woodGrain = 0f, float colorDepth = 1f, float moss = 0f, float sheen = 0f)
+    public static ShaderMaterial CreateMaterial(float paintScale = 1f, bool dimExempt = false)
     {
         var material = new ShaderMaterial { Shader = _shader ??= new Shader { Code = Code } };
         material.SetShaderParameter(PaintScale, paintScale);
         material.SetShaderParameter(DimExempt, dimExempt ? 1f : 0f);
-        material.SetShaderParameter(WoodGrain, woodGrain);
-        material.SetShaderParameter(ColorDepth, colorDepth);
-        material.SetShaderParameter(MossAmount, moss);
-        material.SetShaderParameter(Sheen, sheen);
         material.NextPass = new ShaderMaterial { Shader = _outlineShader ??= new Shader { Code = OutlineCode } };
         return material;
     }

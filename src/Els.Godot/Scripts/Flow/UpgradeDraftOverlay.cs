@@ -5,7 +5,7 @@ using Godot;
 
 namespace Els.Game.Flow;
 
-/// <summary>チャプターを突破したときに開く、3択の強化カードの画面。選んだ結果は <see cref="CardChosen"/> で伝えるだけで、ランの状態は変えない。</summary>
+/// <summary>戦闘に勝つたびに開く、3択の強化カードの画面。選んだ結果は <see cref="CardChosen"/> で伝えるだけで、ランの状態は変えない。</summary>
 public partial class UpgradeDraftOverlay : CanvasLayer
 {
     /// <summary>戦闘のHUDより手前、オプションやロビーより奥に出す。</summary>
@@ -68,7 +68,7 @@ public partial class UpgradeDraftOverlay : CanvasLayer
         _age = 0f;
         Visible = true;
         _title.Text = $"STAGE {run.StageLabel}  突破！";
-        _guide.Text = run.Chapter >= RunRules.ChapterCount ? "強化カードを1枚選んで最奥のエリアボスへ" : "強化カードを1枚選んで次のチャプターへ";
+        _guide.Text = $"強化カードを1枚選んで{GetDestination(run)}へ";
         _reroll.Text = $"引き直す（残 {run.RerollsLeft} 回）";
         _reroll.Disabled = run.RerollsLeft <= 0;
         MenuUi.Clear(_cardRow);
@@ -82,6 +82,15 @@ public partial class UpgradeDraftOverlay : CanvasLayer
     }
 
     public void Close() => Visible = false;
+
+    /// <summary>カードを選んだ後の行き先。</summary>
+    private static string GetDestination(in RunState run) => run.Stage switch
+    {
+        < RunRules.StagesPerChapter - 1 => "進路選択",
+        RunRules.StagesPerChapter - 1 => "大型ボス戦",
+        _ when run.Chapter >= RunRules.ChapterCount => "最奥のエリアボス",
+        _ => "次のチャプター",
+    };
 
     public override void _Process(double delta)
     {

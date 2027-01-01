@@ -50,9 +50,9 @@ public partial class HitSparks3D : Node3D
     }
 
     /// <param name="hitstopTicks">当たりの重さ。大きいほど大きく光り、暗転スキルの重さでは連なって弾ける。</param>
-    public void Spawn(Stage3D stage, float s, float y, int hitstopTicks)
+    public void Spawn(Stage3D stage, float s, float y, byte depthLane, int hitstopTicks)
     {
-        var frame = stage.SampleFrame(s);
+        var frame = stage.SampleFrame(s, depthLane);
         var center = new Transform3D(
             new Basis(frame.Tangent, Vector3.Up, frame.Lateral), frame.Position + (Vector3.Up * y) + (frame.Lateral * 0.35f));
         var excess = Mathf.Max(hitstopTicks - HeavyHitstopTicks, 0);

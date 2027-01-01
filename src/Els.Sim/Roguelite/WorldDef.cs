@@ -16,13 +16,13 @@ public sealed record WorldDef
     public required WorldId Id { get; init; }
     public required string DisplayName { get; init; }
 
-    /// <summary>X-1 / X-2 の通常戦・精鋭戦・特殊ノードの配置（短〜中距離）。</summary>
+    /// <summary>X-1〜X-4 の通常戦・精鋭戦・特殊ノードの配置（短〜中距離）。</summary>
     public required StageLayout[] BattleLayouts { get; init; }
 
-    /// <summary>X-3 の通常戦・精鋭戦・特殊ノードの配置（X-2 より長いマップ）。</summary>
+    /// <summary>X-5〜X-7 の通常戦・精鋭戦・特殊ノードの配置（X-1〜X-4 より長いマップ）。</summary>
     public required StageLayout[] LongBattleLayouts { get; init; }
 
-    /// <summary>X-4 大型ボスの配置。</summary>
+    /// <summary>X-8 大型ボスの配置。</summary>
     public required StageLayout BossLayout { get; init; }
     public required float BossSpawnS { get; init; }
 
@@ -35,22 +35,28 @@ public sealed record WorldDef
     public required FighterSpec AreaBoss { get; init; }
 
     /// <summary>1チャプター進むごとに増える、最大HPの倍率。</summary>
-    public float MinionHpPerChapter { get; init; } = 0.1f;
-    public float BossHpPerChapter { get; init; } = 0.12f;
+    public float MinionHpPerChapter { get; init; } = 0.25f;
+    public float BossHpPerChapter { get; init; } = 0.3f;
+
+    /// <summary>1チャプター進むごとに増える、敵とボスのダウン中の被ダメージ軽減（<see cref="FighterSpec.DownDamageReduction"/>）。</summary>
+    public float DownDamageReductionPerChapter { get; init; } = 0.1f;
 
     /// <summary>雑魚が精鋭の動き（攻撃の間隔が短い）になるチャプター。</summary>
-    public int EliteAiFromChapter { get; init; } = 5;
+    public int EliteAiFromChapter { get; init; } = 2;
+
+    /// <summary>長いマップになる最初のステージ（X-5）。</summary>
+    private const int LongBattleFromStage = 5;
 
     internal StageLayout GetLayout(int chapter, int stage, bool isAreaBoss) =>
         isAreaBoss ? AreaBossLayout
         : stage >= RunRules.StagesPerChapter ? BossLayout
-        : stage == RunRules.EliteStage ? LongBattleLayouts[(chapter - 1) % LongBattleLayouts.Length]
+        : stage >= LongBattleFromStage ? LongBattleLayouts[(chapter + stage - LongBattleFromStage - 1) % LongBattleLayouts.Length]
         : BattleLayouts[(chapter + stage - 2) % BattleLayouts.Length];
 
     /// <summary>そのノードに最初から出ている雑魚の数。精鋭戦も通常マップで湧く雑魚と同じ数が出る。</summary>
     internal int GetMinionCount(int chapter, int stage, NodeKind node) => node switch
     {
-        NodeKind.Battle or NodeKind.EliteBoss => Math.Min(2 + ((chapter - 1) / 2) + (stage - 1), GetLayout(chapter, stage, false).Minions.Length),
+        NodeKind.Battle or NodeKind.EliteBoss => Math.Min(2 + (chapter - 1) + ((stage - 1) / 3), GetLayout(chapter, stage, false).Minions.Length),
         _ => 0,
     };
 
@@ -71,14 +77,17 @@ public sealed record WorldDef
         return MathF.Max(layout.PlayerS + 6f, layout.MaxS - 3.2f);
     }
 
-    internal FighterSpec GetMinionSpec(int chapter) => ScaleHp(Minion, chapter, MinionHpPerChapter);
+    internal FighterSpec GetMinionSpec(int chapter) => Scale(Minion, chapter, MinionHpPerChapter);
 
     internal FighterSpec GetBossSpec(int chapter, int stage, bool isAreaBoss) =>
         isAreaBoss ? AreaBoss
-        : ScaleHp(stage == RunRules.StagesPerChapter ? LargeBoss : EliteBoss, chapter, BossHpPerChapter);
+        : Scale(stage == RunRules.StagesPerChapter ? LargeBoss : EliteBoss, chapter, BossHpPerChapter);
 
-    private static FighterSpec ScaleHp(FighterSpec spec, int chapter, float perChapter) =>
-        spec with { MaxHp = (int)MathF.Round(spec.MaxHp * (1f + ((chapter - 1) * perChapter))) };
+    private FighterSpec Scale(FighterSpec spec, int chapter, float hpPerChapter) => spec with
+    {
+        MaxHp = (int)MathF.Round(spec.MaxHp * (1f + ((chapter - 1) * hpPerChapter))),
+        DownDamageReduction = spec.DownDamageReduction + ((chapter - 1) * DownDamageReductionPerChapter),
+    };
 }
 
 /// <summary>全ワールドの一覧。ワールドを増やすときは、<see cref="WorldId"/> とここに足す。</summary>
@@ -91,14 +100,14 @@ public static class WorldCatalog
         {
             Id = WorldId.AncientRuins,
             DisplayName = "森の古代遺跡",
-            // X-1 / X-2 用（全長 21m）
+            // X-1〜X-4 用（全長 21m）
             BattleLayouts =
             [
                 new(1f, 22f, 5f, [(12.5f, 0f), (16.5f, 0f), (10f, 2.3f)]),
                 new(20f, 41f, 22f, [(29.5f, 0f), (34.5f, 0f), (26.5f, 2.3f)]),
                 new(12f, 33f, 14f, [(21.5f, 0f), (26.5f, 0f), (24f, 2.3f)]),
             ],
-            // X-3 用（全長 32m：X-2 より長い道中＋最奥に精鋭ボス配置スペース）
+            // X-5〜X-7 用（全長 32m：X-1〜X-4 より長い道中＋最奥に精鋭ボス配置スペース）
             LongBattleLayouts =
             [
                 new(4f, 36f, 7f, [(15f, 0f), (22f, 0f), (28f, 2.3f)]),
@@ -114,7 +123,7 @@ public static class WorldCatalog
             Minion = FighterSpec.EnemyDefault with { VanishesOnDefeat = true, RespawnFrames = DungeonRules.VanishTicks },
             EliteBoss = FighterSpec.BossDefault,
             LargeBoss = FighterSpec.LargeBossDefault,
-            AreaBoss = FighterSpec.AreaBossDefault,
+            AreaBoss = FighterSpec.AreaBossDefault with { DownDamageReduction = 0.5f },
         },
     ];
 

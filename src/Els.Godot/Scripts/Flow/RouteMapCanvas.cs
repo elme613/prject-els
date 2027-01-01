@@ -50,15 +50,9 @@ internal sealed partial class RouteMapCanvas : Control
 
     private static readonly Color Ground = new("2b2117");
     private static readonly Color Ink = new("c9a876");
-    private static readonly Color Bronze = new("a9824c");
     private static readonly Color Trail = new("ffc94d");
 
     private static readonly Vector2 MapSize = new(GetColumnX(ColumnCount - 1) + LastColumnMargin, MapHeight);
-
-    private static readonly Rect2 CardRect = new(-9f, -13f, 18f, 26f);
-    private static readonly StyleBoxFlat CardBack = MenuUi.CreateStyle(new Color("2a1c10"), Bronze, 1, 3);
-    private static readonly StyleBoxFlat CardFront = MenuUi.CreateStyle(new Color("46331b"), MenuUi.Gold.Darkened(0.12f), 2, 3);
-    private static readonly StyleBoxFlat CardPassed = MenuUi.CreateStyle(new Color("6d4d1c"), Trail, 2, 3);
 
     private readonly List<RouteMapNode>[] _columns = new List<RouteMapNode>[ColumnCount];
     private readonly Vector2[] _path = new Vector2[PathSegments + 1];
@@ -198,7 +192,7 @@ internal sealed partial class RouteMapCanvas : Control
             var x = GetChapterEndX(chapter);
             if (x >= left && x <= right)
             {
-                DrawCardIcon(new Vector2(x, MiddleRowY), chapter * RunRules.StagesPerChapter <= _currentColumn);
+                DrawChapterMark(new Vector2(x, MiddleRowY), chapter * RunRules.StagesPerChapter <= _currentColumn);
             }
         }
     }
@@ -298,18 +292,14 @@ internal sealed partial class RouteMapCanvas : Control
         }
     }
 
-    /// <summary>チャプター突破で強化カードを選ぶことを示す、重なった2枚のカード。</summary>
-    private void DrawCardIcon(Vector2 center, bool isPassed)
+    /// <summary>道がチャプターの境目を越える所の、小さな菱形の標。越えた後は金色になる。</summary>
+    private void DrawChapterMark(Vector2 center, bool isPassed)
     {
-        var gold = isPassed ? Trail : MenuUi.Gold.Darkened(0.12f);
-        DrawCircle(center, 24f, Ground);
-        DrawArc(center, 24f, 0f, Mathf.Tau, 48, gold with { A = 0.45f }, 1.5f, antialiased: true);
-        DrawSetTransform(center + new Vector2(-4f, 0f), -0.24f);
-        DrawStyleBox(CardBack, CardRect);
-        DrawSetTransform(center + new Vector2(4f, 0f), 0.12f);
-        DrawStyleBox(isPassed ? CardPassed : CardFront, CardRect);
-        DrawColoredPolygon([new(0f, -7f), new(4.5f, 0f), new(0f, 7f), new(-4.5f, 0f)], gold);
-        DrawSetTransform(Vector2.Zero);
+        DrawColoredPolygon(CreateDiamond(center, 10f), Ground);
+        DrawColoredPolygon(CreateDiamond(center, 6f), isPassed ? Trail : Ink with { A = 0.7f });
+
+        static Vector2[] CreateDiamond(Vector2 center, float size) =>
+            [center + (Vector2.Up * size), center + (Vector2.Right * size), center + (Vector2.Down * size), center + (Vector2.Left * size)];
     }
 
     /// <summary>古い探検地図の地。等高線・チャプターの区切り・方位を薄く描く。</summary>

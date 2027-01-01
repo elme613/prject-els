@@ -52,8 +52,16 @@ public partial class FighterView3D : Node3D
     private const float SwingSideOffset = 0.05f;
     private const float OverheadSideOffset = 0.24f;
 
-    /// <summary>技が終わってから大剣を背中へ戻すまでの秒数。</summary>
-    private const float SheatheDelay = 0.22f;
+    /// <summary>技が終わってから、武器を提げた持ち方へ戻し始めるまでの秒数と、戻す速さ。</summary>
+    private const float ReadyDelay = 0.22f;
+    private const float LowerSharpness = 16f;
+
+    /// <summary>提げているときの大剣・弓の倍率。</summary>
+    private const float HeldSwordScale = 1f;
+    private const float HeldBowScale = 1.1f;
+
+    /// <summary>手に持った武器の先を、床から離しておく高さ(m)。</summary>
+    private const float GroundClearance = 0.07f;
 
     /// <summary>2段目へ溜め直すとき、振り切った刃を振りかぶりの位置まで運ぶティック数。</summary>
     private const float RecoverTicks = 8f;
@@ -63,8 +71,11 @@ public partial class FighterView3D : Node3D
     private const float ChargeTremble = 0.025f;
 
     /// <summary>着地で腰が沈む深さ(m)と、沈んで戻る速さ。急降下着地ほど深く、ゆっくり立ち上がる。</summary>
-    private const float LandingCrouch = 0.15f;
-    private const float FastLandingCrouch = 0.27f;
+    private const float LandingCrouch = 0.21f;
+    private const float FastLandingCrouch = 0.32f;
+
+    /// <summary>走りの沈み込みと着地が重なっても、腰をこれより下げない深さ(m)。膝が折りたためる限界。</summary>
+    private const float MaxHipDrop = 0.36f;
     private const float CrouchRate = 15f;
     private const float FastCrouchRate = 10f;
 
@@ -73,21 +84,6 @@ public partial class FighterView3D : Node3D
     private static readonly Color SuperArmorColor = new("ff2a18");
     private static readonly Color InvincibleColor = new("fff0c4");
     private static readonly Color MeditationColor = new("7fdcff");
-
-    /// <summary>背負っているときの姿勢。大きな帽子に当たらないよう、刃の面を真横へ向けて柄を後ろへ倒す。左右どちらを向いても同じシルエットで見える。</summary>
-    private static readonly Transform3D SheathedSword = new(
-        Basis.FromEuler(new Vector3(0f, Mathf.Pi * 0.5f, Mathf.DegToRad(24f))).Scaled(Vector3.One * 1.1f), new Vector3(0f, 0.72f, 0.48f));
-
-    /// <summary>倒れている間は、背中の下に平たく敷く。</summary>
-    private static readonly Transform3D LyingSword = new(Basis.FromScale(Vector3.One * 1.1f), new Vector3(0f, 0.61f, 0.13f));
-
-    /// <summary>杖は飾りを上に、弓は弦を背中側にして背負う。倒れている間はどちらも平たく敷く。</summary>
-    private static readonly Transform3D SheathedStaff = new(
-        Basis.FromEuler(new Vector3(Mathf.DegToRad(24f), 0f, 0f)) * new Basis(Vector3.Back, Mathf.Pi), new Vector3(0f, 0.7f, 0.3f));
-    private static readonly Transform3D LyingStaff = new(new Basis(Vector3.Back, Mathf.Pi), new Vector3(0f, 0.61f, 0.13f));
-    private static readonly Transform3D SheathedBow = new(
-        Basis.FromEuler(new Vector3(Mathf.DegToRad(16f), 0f, 0f)) * new Basis(Vector3.Up, Mathf.Pi), new Vector3(0f, 0.74f, 0.36f));
-    private static readonly Transform3D LyingBow = new(new Basis(Vector3.Up, Mathf.Pi * 0.5f), new Vector3(0f, 0.68f, 0.14f));
 
     /// <summary>弓を構える腕の付け根の高さと、弓を持つ手・弦を引き切った手までの距離。</summary>
     private const float AimCenterY = 0.77f;
@@ -156,6 +152,9 @@ public partial class FighterView3D : Node3D
     private float _runWeight;
     private float _dashWeight;
 
+    /// <summary>立ち止まっている度合い（0〜1）。大きいほど、呼吸をはっきり見せる。</summary>
+    private float _calm = 1f;
+
     /// <summary>走り以外の姿勢。状態ごとの姿勢へ滑らかに近づける。</summary>
     private BodyPose _body = BodyPose.Idle;
 
@@ -179,8 +178,19 @@ public partial class FighterView3D : Node3D
     /// <summary>アーマゲドンブレード発動時の剣の倍率（判定の届く距離1.5 × 技の倍率2.6）。</summary>
     private const float GiantSwordScale = 3.9f;
 
-    /// <summary>大剣を手に持っている残り秒数。0 なら背負っている。</summary>
+    /// <summary>技の構えを続ける残り秒数。0 なら片手に提げている。</summary>
     private float _drawnRemaining;
+
+    /// <summary>提げた武器の向き（体の前傾を除いた座標）と倍率。技の終わりの向きから、滑らかに持ち替える。</summary>
+    private Quaternion _heldRotation = Quaternion.Identity;
+    private float _heldScale = 1f;
+
+    /// <summary>技の終わりの手の位置から、普段の手の位置までのずれ。時間とともに消える。</summary>
+    private Vector3 _leftHandOffset;
+    private Vector3 _rightHandOffset;
+
+    private FighterLocomotionState _locomotion;
+    private bool _grounded = true;
 
     /// <summary>まだ振り始めていない（構えている）か。</summary>
     private bool _windingUp;
@@ -287,8 +297,9 @@ public partial class FighterView3D : Node3D
         _action = default;
         _acting = false;
 
-        // 一時停止中のオプション画面で持ち替えても、すぐ背負った姿で見えるようにする。
-        Sheathe();
+        // 一時停止中のオプション画面で持ち替えても、すぐ手に持った姿で見えるようにする。
+        SnapHeldWeapon();
+        UpdateRig(0f);
     }
 
     private void AddBow()
@@ -315,6 +326,12 @@ public partial class FighterView3D : Node3D
     public void ApplyAppearance(ChibiAppearance appearance)
     {
         _rig.ApplyAppearance(appearance);
+        if (_drawnRemaining <= 0f)
+        {
+            // 手袋の大きさで、握る位置が変わる。
+            PlaceHeldWeapon();
+        }
+
         if (_weaponSkin == appearance.WeaponSkin)
         {
             return;
@@ -362,6 +379,7 @@ public partial class FighterView3D : Node3D
         _runCycle = 0f;
         _runWeight = 0f;
         _dashWeight = 0f;
+        _calm = 1f;
         _body = BodyPose.Idle;
         _crouch = 0f;
         _crouchSpeed = 0f;
@@ -370,6 +388,9 @@ public partial class FighterView3D : Node3D
         _bladeGlow = 0f;
         _action = default;
         _acting = false;
+        _locomotion = state.Locomotion;
+        _grounded = state.Grounded;
+        SnapHeldWeapon();
         Charge = 0f;
         _chargeView.Clear();
         _aimGuide.Clear();
@@ -399,28 +420,28 @@ public partial class FighterView3D : Node3D
 
         if ((events & FighterEvents.ReverseJumped) != 0)
         {
-            _impact = 0.18f;
+            _impact = 0.25f;
             _flipRemaining = FlipDuration;
         }
         else if ((events & FighterEvents.Jumped) != 0)
         {
-            _impact = 0.15f;
+            _impact = 0.22f;
         }
         else if ((events & FighterEvents.FastFallLanded) != 0)
         {
             // 急降下中の縦伸びが残っていると潰れが打ち消されるので、伸びごと潰れた形へ切り替える。
             _stretch = 0.96f;
-            _impact = -0.14f;
+            _impact = -0.22f;
             StartCrouch(FastLandingCrouch, FastCrouchRate);
         }
         else if ((events & FighterEvents.Landed) != 0)
         {
-            _impact = -0.1f;
+            _impact = -0.16f;
             StartCrouch(LandingCrouch, CrouchRate);
         }
         else if ((events & FighterEvents.DashStarted) != 0)
         {
-            _impact = 0.06f;
+            _impact = 0.11f;
         }
     }
 
@@ -444,7 +465,7 @@ public partial class FighterView3D : Node3D
         UpdateAimGuide(previous, current, alpha, spec, delta);
 
         // 常に +s 向きを基準に置き、振り向きはカメラ側を通るヨー回転で表す。
-        Transform = stage.SampleTransform(s, y, 1);
+        Transform = stage.SampleTransform(s, y, 1, current.DepthLane);
         var scaleY = Mathf.Max(_stretch + _impact, 0.3f);
         var scaleXZ = 1f / Mathf.Sqrt(scaleY);
         var upright = new Basis(Vector3.Up, _yaw + _action.Spin) * new Basis(Vector3.Right, _lean);
@@ -474,7 +495,7 @@ public partial class FighterView3D : Node3D
 
         UpdateRig(delta);
         _rig.UpdateExpression(current.ActiveMove != MoveId.None, current.IsReacting, delta);
-        _shadow.Update(stage, s, y);
+        _shadow.Update(stage, s, y, current.DepthLane);
         _boxes.Update(current, spec);
     }
 
@@ -515,14 +536,7 @@ public partial class FighterView3D : Node3D
     /// <summary>溜めの光と、溜めてから振り切るまでの刃の光を出す。</summary>
     private void UpdateCharge(in FighterState state, FighterSpec spec, float delta)
     {
-        // 本気モードの変身中も、暗転スキルの発生前と同じ溜めの光を集める。
-        var seriousCharge = state.SeriousTransformTimer > 0
-            ? 1f - ((float)state.SeriousTransformTimer / FighterState.SeriousTransformTicks)
-            : 0f;
-        _chargeView.Render(
-            seriousCharge > 0f ? new Color("ff8a2a") : _swing.Color,
-            Mathf.Max(Charge, seriousCharge),
-            delta);
+        _chargeView.Render(_swing.Color, Charge, delta);
 
         var charged = state.ActiveMove != MoveId.None
             && spec.Moves[state.ActiveMove] is { SkillFreezeTicks: > 0 } move
@@ -546,22 +560,24 @@ public partial class FighterView3D : Node3D
 
     private void UpdatePose(in FighterState state, FighterSpec spec, float delta)
     {
+        _locomotion = state.Locomotion;
+        _grounded = state.Grounded;
         var diving = state.ActiveMove != MoveId.None && spec.Moves[state.ActiveMove].IsDivingAt(state.MoveTick);
         var (leanDegrees, stretch) = state.Locomotion switch
         {
-            FighterLocomotionState.Walk => (-5f, 1f),
-            FighterLocomotionState.Dash => (-22f, 0.98f),
-            FighterLocomotionState.Jump => (-3f, 1.06f),
-            FighterLocomotionState.DashJump => (-18f, 1.06f),
-            FighterLocomotionState.AirDash => (-26f, 1.02f),
+            FighterLocomotionState.Walk => (-10f, 1f),
+            FighterLocomotionState.Dash => (-25f, 1f),
+            FighterLocomotionState.Jump => (-6f, 1.12f),
+            FighterLocomotionState.DashJump => (-28f, 1.12f),
+            FighterLocomotionState.AirDash => (-38f, 1.08f),
             FighterLocomotionState.Fall => (state.DashMomentum ? -10f : 0f, 1.03f),
-            FighterLocomotionState.FastFall => (state.DashMomentum ? -8f : 0f, 1.14f),
+            FighterLocomotionState.FastFall => (state.DashMomentum ? -8f : 0f, 1.2f),
             FighterLocomotionState.Landing => (-4f, 0.97f),
             FighterLocomotionState.Attack when diving => (0f, 1.12f), // 傾きは UpdateSwing が決める。
-            FighterLocomotionState.Hitstun => (22f, 0.96f),
-            FighterLocomotionState.Launch => (55f, 1f),
+            FighterLocomotionState.Hitstun => (34f, 0.92f),
+            FighterLocomotionState.Launch => (65f, 1f),
             FighterLocomotionState.Down => (88f, 1f),
-            FighterLocomotionState.Wakeup => (-12f, 0.96f),
+            FighterLocomotionState.Wakeup => (-20f, 0.96f),
             FighterLocomotionState.Roll => (40f, 0.92f),
             _ => (0f, 1f),
         };
@@ -572,6 +588,8 @@ public partial class FighterView3D : Node3D
         _heat = Mathf.Lerp(_heat, state.IsFastFalling || diving ? 1f : 0f, pose);
         _impact = Mathf.Lerp(_impact, 0f, Damp(SquashRecoverySharpness, delta));
         _yaw = FixedYaw ?? Mathf.Lerp(_yaw, GetFacingYaw(state.Facing, TowardCameraDegrees), Damp(TurnSharpness, delta));
+
+        _calm = Mathf.Lerp(_calm, state.Locomotion == FighterLocomotionState.Idle ? 1f : 0f, Damp(8f, delta));
 
         _flipRemaining = Mathf.Max(_flipRemaining - delta, 0f);
 
@@ -610,7 +628,7 @@ public partial class FighterView3D : Node3D
     {
         if (current.ActiveMove == MoveId.None)
         {
-            // 構えの途中で技が打ち切られたら（台への着地・段差からの落下など）、後ろへ引いた刃を残さずすぐ背負う。
+            // 構えの途中で技が打ち切られたら（台への着地・段差からの落下など）、後ろへ引いた刃を残さずすぐ提げ直す。
             _drawnRemaining = _windingUp ? 0f : Mathf.Max(_drawnRemaining - delta, 0f);
             _slash.Visible = false;
             _afterSlash.Visible = false;
@@ -656,7 +674,7 @@ public partial class FighterView3D : Node3D
             _body = BodyPose.Lerp(_body, body, Damp(ActionSharpness, delta));
         }
 
-        _drawnRemaining = _action.Hold == WeaponHold.Sheathed ? 0f : SheatheDelay;
+        _drawnRemaining = _action.Hold == WeaponHold.Carried ? 0f : ReadyDelay;
         _windingUp = progress < 0f;
         _lean = _swing.GetLean(progress);
 
@@ -696,29 +714,127 @@ public partial class FighterView3D : Node3D
         _body = BodyPose.Tuck;
     }
 
-    /// <summary>手足・頭の姿勢を決めてリグへ渡す。武器は、振っている間は手元に、それ以外は背中に置く。</summary>
+    /// <summary>手足・頭の姿勢を決めてリグへ渡す。武器は、技の間は振りに手を合わせ、それ以外は手に武器を合わせる。</summary>
     private void UpdateRig(float delta)
     {
-        var pose = GetLocomotionPose();
+        var resting = GetLocomotionPose();
         if (_acting)
         {
-            pose = pose with { TorsoTwist = _action.Twist };
+            resting = resting with { TorsoTwist = _action.Twist };
         }
 
-        if (_drawnRemaining > 0f && Weapon == WeaponKind.Bow)
+        if (_drawnRemaining > 0f)
         {
-            pose = AimBow(pose);
-        }
-        else if (_drawnRemaining > 0f)
-        {
-            pose = Weapon == WeaponKind.Staff ? SwingStaff(pose) : SwingSword(pose);
+            _rig.ApplyPose(
+                Weapon switch
+                {
+                    WeaponKind.Bow => AimBow(resting),
+                    WeaponKind.Staff => SwingStaff(resting),
+                    _ => SwingSword(resting),
+                },
+                delta);
+
+            // 提げ直すときに飛ばないよう、今の手と武器の向きを覚えておく。
+            _leftHandOffset = _rig.GetRestingHand(-1) - resting.LeftHand;
+            _rightHandOffset = _rig.GetRestingHand(1) - resting.RightHand;
+            _heldRotation = (new Basis(Vector3.Right, _lean) * HeldWeapon.Basis.Orthonormalized()).GetRotationQuaternion();
+            _heldScale = Weapon == WeaponKind.Greatsword ? _swordScale : HeldWeapon.Scale.X;
+            return;
         }
 
-        _rig.ApplyPose(pose, delta);
-        if (_drawnRemaining <= 0f)
+        var lower = Damp(LowerSharpness, delta);
+        _leftHandOffset = _leftHandOffset.Lerp(Vector3.Zero, lower);
+        _rightHandOffset = _rightHandOffset.Lerp(Vector3.Zero, lower);
+        _heldRotation = _heldRotation.Slerp(GetHeldRotation(), lower);
+        _heldScale = Mathf.Lerp(_heldScale, GetHeldScale(), lower);
+        _rig.ApplyPose(
+            resting with { LeftHand = resting.LeftHand + _leftHandOffset, RightHand = resting.RightHand + _rightHandOffset }, delta);
+        PlaceHeldWeapon();
+    }
+
+    private Node3D HeldWeapon => Weapon switch
+    {
+        WeaponKind.Bow => _bow,
+        WeaponKind.Staff => _staff,
+        _ => _sword,
+    };
+
+    private float GetHeldScale() => Weapon switch
+    {
+        WeaponKind.Bow => HeldBowScale,
+        WeaponKind.Staff => 1f,
+        _ => _giantSword ? GiantSwordScale : HeldSwordScale,
+    };
+
+    /// <summary>提げた武器の向き。走っている間は、腕の振りと腰の弾みに合わせて揺らす。</summary>
+    private Quaternion GetHeldRotation()
+    {
+        var held = FixedYaw is null ? HeldWeaponPose.Get(Weapon, _locomotion) : HeldWeaponPose.GetShowcase(Weapon);
+        var swing = Mathf.Cos(_runCycle * Mathf.Tau) * HeldWeaponPose.GetSide(Weapon);
+        var bounce = Mathf.Sin(_runCycle * 2f * Mathf.Tau);
+        var sway = _runWeight * ((swing * Mathf.Lerp(7f, 13f, _dashWeight)) + (bounce * Mathf.Lerp(3f, 5f, _dashWeight)));
+        return (held with { Degrees = held.Degrees + sway }).ToBasis(Weapon).GetRotationQuaternion();
+    }
+
+    /// <summary>補間せずに、武器を提げた持ち方へ切り替える。</summary>
+    private void SnapHeldWeapon()
+    {
+        _heldRotation = GetHeldRotation();
+        _heldScale = GetHeldScale();
+        _leftHandOffset = Vector3.Zero;
+        _rightHandOffset = Vector3.Zero;
+    }
+
+    /// <summary>提げた武器の握りを、手のひらの中心に合わせる。</summary>
+    private void PlaceHeldWeapon()
+    {
+        var palm = _rig.GetPalm(HeldWeaponPose.GetSide(Weapon));
+        var basis = new Basis(Vector3.Right, -_lean) * new Basis(_heldRotation);
+
+        // 握りから -Y の端・+Y の端までの長さ。
+        var (gripY, tip, butt) = Weapon switch
         {
-            Sheathe();
+            WeaponKind.Bow => (0f, 0.53f, 0.53f),
+            WeaponKind.Staff => (WeaponMeshes.StaffGripY, 0.78f, 0.32f),
+            _ => (ChibiBodyMeshes.SwordGripY, ChibiBodyMeshes.SwordGripY - ChibiBodyMeshes.SwordTipY, 0f),
+        };
+        if (_grounded || _flipRemaining <= 0f)
+        {
+            basis = LiftOffGround(basis, palm, tip * _heldScale, butt * _heldScale);
         }
+
+        HeldWeapon.Transform = new Transform3D(basis.Scaled(Vector3.One * _heldScale), palm - (basis.Y * (gripY * _heldScale)));
+        if (Weapon == WeaponKind.Bow)
+        {
+            SetBowPull(0f);
+        }
+        else if (Weapon == WeaponKind.Greatsword)
+        {
+            SetSwordScale(_heldScale);
+        }
+    }
+
+    /// <summary>武器の端が床へめり込むときだけ、握りを支点に、床へ触れない角度まで起こす。</summary>
+    private Basis LiftOffGround(Basis basis, Vector3 palm, float tip, float butt)
+    {
+        var toWorld = _pose.Transform.Basis.Orthonormalized();
+        // 大剣は、刃の面が立っているほど下の刃先が低くなる。
+        var halfWidth = Weapon == WeaponKind.Greatsword ? 0.12f * _heldScale * Mathf.Abs((toWorld * basis.X).Y) : 0f;
+        var height = Mathf.Max((_pose.Transform * palm).Y - GroundClearance - halfWidth, 0f);
+        var axis = toWorld * -basis.Y;
+        var lowest = axis.Y < 0f ? -height / tip : height / Mathf.Max(butt, 0.01f);
+        if (Mathf.Abs(axis.Y) <= Mathf.Abs(lowest))
+        {
+            return basis;
+        }
+
+        // 真下を向いているときも前後へ急に跳ねないよう、体の外側へ逃がす。
+        var side = HeldWeaponPose.GetSide(Weapon) * Mathf.Sign(-axis.Y);
+        var outward = (toWorld * (Vector3.Right * side)) with { Y = 0f };
+        var flat = ((axis with { Y = 0f }) + (outward * 0.3f * (Mathf.Abs(axis.Y) - Mathf.Abs(lowest)))).Normalized();
+        var lifted = (flat * Mathf.Sqrt(1f - (lowest * lowest))) + (Vector3.Up * lowest);
+        var turn = new Basis(new Quaternion(axis.Normalized(), lifted.Normalized()));
+        return toWorld.Transposed() * turn * toWorld * basis;
     }
 
     /// <summary>大剣を両手で振る姿勢。</summary>
@@ -737,7 +853,7 @@ public partial class FighterView3D : Node3D
             RightHand = hand + (blade * 0.05f),
             LeftHand = hand - (blade * 0.06f),
             Gripping = true,
-            TorsoTwist = Mathf.Clamp(-hand.Z, -0.25f, 0.25f) * 1.2f,
+            TorsoTwist = Mathf.Clamp(-hand.Z, -0.25f, 0.25f) * 1.5f,
         };
     }
 
@@ -754,7 +870,7 @@ public partial class FighterView3D : Node3D
             RightHand = hand,
             LeftHand = _swing.ShowsArc ? new Vector3(-0.2f, 0.78f, -0.12f) : new Vector3(-0.13f, 0.84f, -0.24f),
             Gripping = true,
-            TorsoTwist = Mathf.Clamp(-hand.Z, -0.25f, 0.25f) * 1.6f,
+            TorsoTwist = Mathf.Clamp(-hand.Z, -0.25f, 0.25f) * 2f,
         };
     }
 
@@ -792,25 +908,6 @@ public partial class FighterView3D : Node3D
         }
     }
 
-    /// <summary>武器を背負う。</summary>
-    private void Sheathe()
-    {
-        switch (Weapon)
-        {
-            case WeaponKind.Bow:
-                SetBowPull(0f);
-                _bow.Transform = _rig.TorsoMotion * SheathedBow.InterpolateWith(LyingBow, _body.Lying);
-                break;
-            case WeaponKind.Staff:
-                _staff.Transform = _rig.TorsoMotion * SheathedStaff.InterpolateWith(LyingStaff, _body.Lying);
-                break;
-            default:
-                SetSwordScale(_giantSword ? GiantSwordScale : 1f);
-                _sword.Transform = _rig.TorsoMotion * SheathedSword.InterpolateWith(LyingSword, _body.Lying);
-                break;
-        }
-    }
-
     /// <summary>大剣全体の倍率に対して、柄だけを握れる太さに抑える。余った長さは刃が受け持ち、切っ先の位置は変えない。</summary>
     private void SetSwordScale(float scale)
     {
@@ -832,13 +929,15 @@ public partial class FighterView3D : Node3D
         // 着地と溜めでは、腰を真下へ落として膝で受け止め、上体を前へかがめて両手を広げる。
         var crouch = (_crouch + (ChargeCrouch * Charge)) * _body.Plant;
         var hip = body.Hip + new Vector3(0f, -crouch, crouch * 0.25f);
+        hip.Y = Mathf.Max(hip.Y, -MaxHipDrop);
         var arms = crouch * new Vector3(0.35f, 0.25f, -0.2f);
         var spread = crouch * 0.18f;
 
         return new ChibiPose(
             Hip: hip,
-            TorsoPitch: body.TorsoPitch - (crouch * 1.5f),
-            TorsoTwist: _runWeight * Mathf.Cos(_runCycle * Mathf.Tau) * Mathf.Lerp(0.14f, 0.3f, _dashWeight),
+            // 走りの前傾に重なるときは、頭が床へ着かないようかがみを弱める。
+            TorsoPitch: body.TorsoPitch - (crouch * Mathf.Lerp(1.5f, 0.5f, _runWeight)),
+            TorsoTwist: _runWeight * Mathf.Cos(_runCycle * Mathf.Tau) * Mathf.Lerp(0.26f, 0.48f, _dashWeight),
             LeftHand: body.LeftHand + hip + (arms with { X = -arms.X }),
             RightHand: body.RightHand + hip + arms,
             Gripping: false,
@@ -849,8 +948,9 @@ public partial class FighterView3D : Node3D
             ToeOut: body.ToeOut,
 
             // 体が前傾しても顔は進行方向を向かせ、さらに首を振ってカメラへ顔を見せる。
-            HeadPitch: -_lean * 0.75f,
-            HeadYaw: FixedYaw is null ? Mathf.AngleDifference(_yaw, -Mathf.Pi * 0.5f) * HeadTurnRatio : 0f);
+            HeadPitch: -_lean * (_lean < 0f ? 0.82f : 0.75f),
+            HeadYaw: FixedYaw is null ? Mathf.AngleDifference(_yaw, -Mathf.Pi * 0.5f) * HeadTurnRatio : 0f,
+            Breath: _calm);
     }
 
     /// <summary>
@@ -873,12 +973,18 @@ public partial class FighterView3D : Node3D
         var (leftFoot, leftPitch) = GetRunFoot(-1, _runCycle);
         var (rightFoot, rightPitch) = GetRunFoot(1, Mathf.PosMod(_runCycle + 0.5f, 1f));
 
-        // 腕は反対側の足と揃えて振る。両足が浮く瞬間に腰が最も高くなる。
+        // 腕は反対側の足と揃えて振る。腰は接地で深く沈み、蹴り出しで高く弾む。
+        // 最も高くなるのは、両足が床を離れている間の真ん中。そこから次の足へ、軽く落ちて着く。
         var swing = Mathf.Cos(_runCycle * Mathf.Tau);
-        var bounce = Mathf.Cos((_runCycle - 0.43f) * 2f * Mathf.Tau);
+        var bounce = Mathf.Cos((_runCycle - Mathf.Lerp(0.43f, 0.395f, dash)) * 2f * Mathf.Tau);
         return new BodyPose
         {
-            Hip = new Vector3(0f, Mathf.Lerp(-0.022f, -0.045f, dash) + (bounce * Mathf.Lerp(0.01f, 0.03f, dash)), 0f),
+            // 左右は、体重の乗っている足の側へ寄せる。
+            Hip = new Vector3(
+                -Mathf.Sin(_runCycle * Mathf.Tau) * Mathf.Lerp(0.014f, 0.01f, dash),
+                Mathf.Lerp(-0.045f, -0.055f, dash) + (bounce * Mathf.Lerp(0.038f, 0.075f, dash)),
+                0f),
+            TorsoPitch = Mathf.Lerp(-0.05f, -0.1f, dash),
             LeftHand = GetRunHand(-1, -swing),
             RightHand = GetRunHand(1, swing),
             LeftFoot = leftFoot,
@@ -893,9 +999,9 @@ public partial class FighterView3D : Node3D
     private (Vector3 Foot, float Pitch) GetRunFoot(int side, float cycle)
     {
         var dash = _dashWeight;
-        var front = Mathf.Lerp(-0.15f, -0.26f, dash);
-        var back = Mathf.Lerp(0.16f, 0.27f, dash);
-        var stance = Mathf.Lerp(0.52f, 0.38f, dash);
+        var front = Mathf.Lerp(-0.25f, -0.36f, dash);
+        var back = Mathf.Lerp(0.26f, 0.38f, dash);
+        var stance = Mathf.Lerp(0.5f, 0.29f, dash);
         var x = side * Mathf.Lerp(0.138f, 0.132f, dash);
         if (cycle < stance)
         {
@@ -904,22 +1010,33 @@ public partial class FighterView3D : Node3D
         }
 
         var u = (cycle - stance) / (1f - stance);
-        var height = Mathf.Lerp(0.07f, 0.165f, dash) * Mathf.Sin(Mathf.Pi * Mathf.Pow(u, 0.72f));
+        var height = Mathf.Lerp(0.16f, 0.28f, dash) * Mathf.Sin(Mathf.Pi * Mathf.Pow(u, 0.72f));
         var z = Mathf.Lerp(back, front, Mathf.SmoothStep(0f, 1f, u)) + (Mathf.Sin(u * Mathf.Pi) * (1f - u) * 0.08f * dash);
-        var kick = Mathf.Lerp(-0.6f, -1.15f, dash);
+        var kick = Mathf.Lerp(-0.95f, -1.55f, dash);
         var pitch = u < 0.25f
             ? Mathf.Lerp(Mathf.Lerp(-0.45f, -0.7f, dash), kick, u / 0.25f)
             : Mathf.Lerp(kick, 0.2f, Mathf.SmoothStep(0.25f, 1f, u));
         return (new Vector3(x, height, z), pitch);
     }
 
-    /// <summary>肘を曲げたまま振る手。前では胸の高さへ引き上げ、後ろでは肘を引く。</summary>
+    /// <summary>肘を曲げたまま振る手。前では拳を胸から顔の前へ振り上げ、後ろでは肘を背中側へ高く引く。腕が伸びきらない距離に収める。</summary>
     /// <param name="swing">1 で最も前、-1 で最も後ろ。</param>
     private Vector3 GetRunHand(int side, float swing)
     {
         var t = (swing + 1f) * 0.5f;
-        var back = new Vector3(0.18f, 0.675f, 0.06f).Lerp(new Vector3(0.18f, 0.725f, 0.13f), _dashWeight);
-        var front = new Vector3(0.15f, 0.735f, -0.17f).Lerp(new Vector3(0.13f, 0.815f, -0.2f), _dashWeight);
+        var (back, front) = side == HeldWeaponPose.GetSide(Weapon)
+            // 武器を持つ手は、武器が体や脚に当たらないよう外側で振る。
+            ? (new Vector3(0.21f, 0.73f, 0.12f).Lerp(new Vector3(0.22f, 0.8f, 0.15f), _dashWeight),
+                new Vector3(0.2f, 0.79f, -0.18f).Lerp(new Vector3(0.2f, 0.87f, -0.2f), _dashWeight))
+            // 空いた手は思い切り振る。
+            : (new Vector3(0.18f, 0.74f, 0.17f).Lerp(new Vector3(0.18f, 0.85f, 0.21f), _dashWeight),
+                new Vector3(0.13f, 0.84f, -0.23f).Lerp(new Vector3(0.1f, 0.96f, -0.24f), _dashWeight));
+        if (Weapon == WeaponKind.Staff && side > 0)
+        {
+            // 杖は前へ掲げるので、手を後ろまで引くと星の飾りが顔に重なる。
+            back = new Vector3(0.21f, 0.71f, -0.02f);
+        }
+
         var hand = back.Lerp(front, t) + new Vector3(Mathf.Sin(t * Mathf.Pi) * 0.02f, Mathf.Sin(t * Mathf.Pi) * -0.02f, 0f);
         return hand with { X = hand.X * side };
     }

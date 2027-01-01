@@ -23,7 +23,7 @@ public enum RunSubPhase : byte
     /// <summary>ステージを突破した直後の演出。操作は効かず、<see cref="RunRules.WipeoutTicks"/> で自動的に次へ進む。</summary>
     WipeoutTransition,
 
-    /// <summary>X-2 か X-3 の行き先を選ぶのを待っている。</summary>
+    /// <summary>X-2〜X-7 の行き先を選ぶのを待っている。</summary>
     RouteSelect,
 
     /// <summary>休憩・イベント・ショップの中。<see cref="RunSim.CompleteSpecialNode"/> を待っている。</summary>
@@ -39,6 +39,9 @@ public record struct RunState
     /// <summary><see cref="GetVisitedLane"/> が返す、まだ通っていないフロアの値。</summary>
     public const int UnvisitedLane = WorldMapGraph.MaxLanes;
 
+    /// <summary>スキル枠1つを強化できる上限。</summary>
+    public const int MaxSkillUpgradeLevel = 3;
+
     /// <summary>カード抽選の種。同じ種と同じ操作なら、同じカードが並ぶ。</summary>
     public uint Seed;
 
@@ -53,7 +56,7 @@ public record struct RunState
     public int Chapter;
     public int Stage;
 
-    /// <summary>8-4 の後のエリアボスにいるか。このとき <see cref="Chapter"/> と <see cref="Stage"/> は 8-4 のまま。</summary>
+    /// <summary>3-8 の後のエリアボスにいるか。このとき <see cref="Chapter"/> と <see cref="Stage"/> は 3-8 のまま。</summary>
     public bool IsAreaBoss;
 
     /// <summary>今のステージの種類。</summary>
@@ -74,11 +77,10 @@ public record struct RunState
     public byte RouteLane2;
 
     /// <summary>
-    /// 各フロアで通ったレーン。フロア1から順に2ビットずつ、1〜32 を Lo、33 を Hi に詰める。
+    /// 各フロアで通ったレーン。フロア1から順に2ビットずつ詰める。
     /// 値はレーン+1 で、0 は未到達。読み書きは <see cref="GetVisitedLane"/> と <see cref="SetVisitedLane"/> で行う。
     /// </summary>
-    public ulong VisitedLanesLo;
-    public uint VisitedLanesHi;
+    public ulong VisitedLanes;
 
     /// <summary>イベントで得た、報酬に足すシャード。</summary>
     public int BonusShards;
@@ -118,6 +120,24 @@ public record struct RunState
     public UpgradeId Draft1;
     public UpgradeId Draft2;
 
+    /// <summary>2つ目の職業。0 なら未転職、それ以外は <see cref="WeaponKind"/>+1。</summary>
+    public byte SecondaryClass;
+
+    /// <summary>スキル枠ごとの強化レベル（0〜<see cref="MaxSkillUpgradeLevel"/>）。</summary>
+    public byte SkillLevel0;
+    public byte SkillLevel1;
+    public byte SkillLevel2;
+    public byte SkillLevel3;
+
+    /// <summary>今の休憩マップで、回復・転職・スキル強化のいずれかを使ったか。次の休憩マップに入ると戻る。</summary>
+    public bool RestActionUsed;
+
+    /// <summary>2つ目の職業の武器。未転職なら null。</summary>
+    public readonly WeaponKind? SecondaryWeapon => SecondaryClass == 0 ? null : (WeaponKind)(SecondaryClass - 1);
+
+    /// <summary>休憩マップのアクションを、今選べるか。</summary>
+    public readonly bool CanUseRestAction => IsInSpecialNode && Node == NodeKind.Rest && !RestActionUsed;
+
     /// <summary>強化カードの選択を待っているか。</summary>
     public readonly bool IsAwaitingDraft => SubPhase == RunSubPhase.Draft;
 
@@ -133,11 +153,21 @@ public record struct RunState
     /// <summary>通し番号（1〜<see cref="RunRules.FloorCount"/>）。</summary>
     public readonly int Floor => RunRules.ToFloor(Chapter, Stage, IsAreaBoss);
 
-    /// <summary>「1-1」〜「8-4」、または「AREA BOSS」。</summary>
+    /// <summary>「1-1」〜「3-8」、または「AREA BOSS」。</summary>
     public readonly string StageLabel => RunRules.GetStageLabel(Chapter, Stage, IsAreaBoss);
 
     /// <summary>クリアか敗北で決着したか。</summary>
     public readonly bool IsFinished => Phase is RunPhase.StageClear or RunPhase.GameOver;
+
+    /// <summary>スキル枠（0〜3）の強化レベル。</summary>
+    public readonly int GetSkillLevel(int slot) => slot switch
+    {
+        0 => SkillLevel0,
+        1 => SkillLevel1,
+        2 => SkillLevel2,
+        3 => SkillLevel3,
+        _ => throw new ArgumentOutOfRangeException(nameof(slot), slot, null),
+    };
 
     /// <summary>並んでいるカード（0〜2）。範囲外なら <see cref="UpgradeId.None"/>。</summary>
     public readonly UpgradeId GetDraftCard(int slot) => slot switch
@@ -172,8 +202,7 @@ public record struct RunState
             return UnvisitedLane;
         }
 
-        var index = floor - 1;
-        var bits = index < 32 ? (int)(VisitedLanesLo >> (index * 2)) & 3 : (int)(VisitedLanesHi >> ((index - 32) * 2)) & 3;
+        var bits = (int)(VisitedLanes >> ((floor - 1) * 2)) & 3;
         return bits == 0 ? UnvisitedLane : bits - 1;
     }
 
@@ -185,18 +214,9 @@ public record struct RunState
         ArgumentOutOfRangeException.ThrowIfGreaterThan(floor, RunRules.FloorCount);
         ArgumentOutOfRangeException.ThrowIfNegative(lane);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(lane, UnvisitedLane);
-        var index = floor - 1;
-        var bits = lane == UnvisitedLane ? 0u : (uint)lane + 1u;
-        if (index < 32)
-        {
-            var shift = index * 2;
-            VisitedLanesLo = (VisitedLanesLo & ~(3ul << shift)) | ((ulong)bits << shift);
-        }
-        else
-        {
-            var shift = (index - 32) * 2;
-            VisitedLanesHi = (VisitedLanesHi & ~(3u << shift)) | (bits << shift);
-        }
+        var bits = lane == UnvisitedLane ? 0ul : (ulong)lane + 1ul;
+        var shift = (floor - 1) * 2;
+        VisitedLanes = (VisitedLanes & ~(3ul << shift)) | (bits << shift);
     }
 }
 
