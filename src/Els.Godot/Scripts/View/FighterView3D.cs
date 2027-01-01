@@ -264,6 +264,7 @@ public partial class FighterView3D : Node3D
         _nameTag.Position = Vector3.Up * (NameTagHeight + (row * NameTagRowHeight));
         _nameTag.Visible = text is not null;
         _nameTag.Text = text ?? string.Empty;
+        ViewParts.FitFocus(_nameTag);
         _nameTag.Modulate = color;
     }
 

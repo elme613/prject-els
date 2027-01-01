@@ -19,6 +19,7 @@ public partial class Showcase3D : Node3D
     private Stage3D _stage = null!;
     private FighterView3D _fighter = null!;
     private Camera3D _camera = null!;
+    private CameraAttributesPractical _lens = null!;
     private FighterState _state;
     private FighterSpec _spec = FighterSpec.Default;
     private float _yaw = FrontYaw;
@@ -27,22 +28,21 @@ public partial class Showcase3D : Node3D
     public override void _Ready()
     {
         // 戦闘の暗転の明るさを持ち込まない。タイトルと拠点は常に通常の明るさ。
-        if (!RenderingServer.GlobalShaderParameterGetList().Contains("freeze_dim"))
-        {
-            RenderingServer.GlobalShaderParameterAdd("freeze_dim", RenderingServer.GlobalShaderParameterType.Float, 1f);
-        }
-
         RenderingServer.GlobalShaderParameterSet("freeze_dim", 1f);
         AddChild(new WorldEnvironment { Name = "WorldEnvironment", Environment = ResourceLoader.Load<Godot.Environment>("res://Scenes/ForestEnvironment.tres") });
         AddChild(new DirectionalLight3D
         {
-            Name = "Sun", RotationDegrees = new Vector3(-42f, 28f, 0f), ShadowEnabled = true, DirectionalShadowMaxDistance = 40f,
+            // 戦闘ステージ（PrototypeStage.tscn の Sun）と同じ光にする。影の範囲だけ、寄ったカメラに合わせて狭める。
+            Name = "Sun", RotationDegrees = new Vector3(-44f, 40f, 0f),
+            LightColor = new Color(1f, 0.925f, 0.78f), LightEnergy = 1.2f, LightAngularDistance = 0.6f,
+            ShadowEnabled = true, ShadowBlur = 1.3f, DirectionalShadowBlendSplits = true, DirectionalShadowMaxDistance = 34f,
         });
         _stage = new Stage3D { Name = "Stage3D" };
         AddChild(_stage);
         _fighter = new FighterView3D { Name = "Fighter", FixedYaw = _yaw };
         _stage.AddChild(_fighter);
-        _camera = new Camera3D { Name = "Camera", Fov = 30f, Far = 200f, Current = true };
+        _lens = (CameraAttributesPractical)ResourceLoader.Load<CameraAttributesPractical>("res://Scenes/ForestCamera.tres").Duplicate();
+        _camera = new Camera3D { Name = "Camera", Fov = 30f, Far = 200f, Current = true, Attributes = _lens };
         AddChild(_camera);
         _state = FighterState.CreateGrounded(_stage.Map, CharacterS, _spec);
         _fighter.Snap(_state);
@@ -63,6 +63,10 @@ public partial class Showcase3D : Node3D
     public void SetView(float screenX, float distance, float focusHeight)
     {
         var frame = _stage.SampleFrame(CharacterS);
+
+        // 寄った分だけピントも手前へ移し、キャラのすぐ奥の遺跡から先をぼかす。
+        _lens.DofBlurFarDistance = distance + 3.2f;
+        _lens.DofBlurFarTransition = 9f;
 
         // 横にずらした分だけ注視点も動かし、向きは真正面のまま保つ。
         var size = GetViewport().GetVisibleRect().Size;

@@ -5,7 +5,7 @@ using Godot;
 namespace Els.Game.Flow;
 
 /// <summary>
-/// X-1 と X-2 を突破したときに開く、チャプター全体の分岐を見渡して次の行き先を選ぶマップ。
+/// X-1 と X-2 を突破したときに開く、ワールド全体の分岐を見渡して次の行き先を選ぶマップ。
 /// 選んだ結果は <see cref="RouteChosen"/> で伝えるだけで、ランの状態は変えない。
 /// </summary>
 public partial class RouteSelectOverlay : CanvasLayer
@@ -17,6 +17,15 @@ public partial class RouteSelectOverlay : CanvasLayer
     private const float InputDelay = 0.35f;
     private const float FadeSeconds = 0.2f;
 
+    /// <summary>開いたときに、現在地の左へ空ける幅。直前に通ったノードまで収まる。</summary>
+    private const float CurrentLead = 262f;
+
+    /// <summary>これより長く動かしたら、クリックではなく地図を掴んだとみなす。</summary>
+    private const float DragThreshold = 6f;
+    private const float WheelStep = 150f;
+    private const float ScrollSharpness = 11f;
+
+    /// <summary>地図の見えている範囲。</summary>
     private static readonly Vector2 MapSize = new(872f, 552f);
     private static readonly Vector2 SideSize = new(312f, 552f);
     private static readonly Color Bronze = new("a9824c");
@@ -33,9 +42,24 @@ public partial class RouteSelectOverlay : CanvasLayer
     private Label _hp = null!;
     private Label _shards = null!;
     private RouteMapCanvas _map = null!;
+    private ScrollContainer _scroll = null!;
     private PanelContainer _detail = null!;
     private RunState _run;
     private float _age;
+
+    /// <summary>地図のスクロール位置と、その行き先。位置は <see cref="_targetX"/> へ滑らかに寄せる。</summary>
+    private float _scrollX;
+    private float _targetX;
+    private int _appliedX;
+
+    /// <summary>開いた直後で、行き先へ一気に合わせるのを待っているか。配置が済むまでは動かせない。</summary>
+    private bool _isSnapping;
+
+    /// <summary>左ボタンを押した所と、そのときのスクロール位置。押していなければ null。</summary>
+    private (float MouseX, float ScrollX)? _grab;
+
+    /// <summary>掴んで動かしたか。離したときのクリックを無視するため、次に押すまで残す。</summary>
+    private bool _isDragging;
 
     /// <summary>行き先が選ばれた。引数は位置（0〜2）。</summary>
     public event Action<int>? RouteChosen;
@@ -49,20 +73,39 @@ public partial class RouteSelectOverlay : CanvasLayer
         Visible = false;
         var (_, outer) = MenuUi.AddCenteredOverlay(this, 0.62f);
         _panel = new PanelContainer { Name = "Panel", MouseFilter = Control.MouseFilterEnum.Ignore };
-        var style = MenuUi.CreateStyle(new Color(0.095f, 0.075f, 0.055f, 0.97f), Bronze, 3, 14, 16f);
+        var style = MenuUi.CreateStyle(new Color(0.095f, 0.075f, 0.055f, 0.97f), Bronze, 3, 14, 12f);
         style.ShadowColor = new Color(0f, 0f, 0f, 0.55f);
         style.ShadowSize = 20;
         _panel.AddThemeStyleboxOverride("panel", style);
         outer.AddChild(_panel);
         var rows = new VBoxContainer();
-        rows.AddThemeConstantOverride("separation", 10);
+        rows.AddThemeConstantOverride("separation", 8);
         _panel.AddChild(rows);
 
         AddHeader(rows);
         var body = MenuUi.AddRow(rows, 14);
-        _map = new RouteMapCanvas { Name = "Map", CustomMinimumSize = MapSize, Size = MapSize };
-        body.AddChild(_map);
-        _map.NodePressed += Choose;
+        var main = new VBoxContainer { Name = "Main" };
+        main.AddThemeConstantOverride("separation", 6);
+        body.AddChild(main);
+        _scroll = new ScrollContainer
+        {
+            Name = "Scroll",
+            CustomMinimumSize = MapSize,
+            HorizontalScrollMode = ScrollContainer.ScrollMode.Auto,
+            VerticalScrollMode = ScrollContainer.ScrollMode.Disabled,
+        };
+        main.AddChild(_scroll);
+        StyleScrollBar(_scroll.GetHScrollBar());
+        _map = new RouteMapCanvas { Name = "Map" };
+        _scroll.AddChild(_map);
+        AddNavigation(main);
+        _map.NodePressed += slot =>
+        {
+            if (!_isDragging)
+            {
+                Choose(slot);
+            }
+        };
         _map.HoverChanged += ShowDetail;
         var side = new VBoxContainer { Name = "Side", CustomMinimumSize = SideSize };
         side.AddThemeConstantOverride("separation", 10);
@@ -72,10 +115,9 @@ public partial class RouteSelectOverlay : CanvasLayer
         AddLegend(side);
     }
 
-    /// <summary>今のチャプターのマップを開く。</summary>
-    /// <param name="chosenStage2Slot">同じチャプターの X-2 で選んだ位置。まだ選んでいないか、分からなければ null。</param>
+    /// <summary>現在地を中心に、ワールドのマップを開く。</summary>
     /// <param name="shards">持ち帰り済みの遺跡シャード。このランのイベントで得た分は含まない。</param>
-    public void Open(in RunState run, int? chosenStage2Slot, int hp, int maxHp, int shards)
+    public void Open(in RunState run, int hp, int maxHp, int shards)
     {
         _run = run;
         _age = 0f;
@@ -85,7 +127,12 @@ public partial class RouteSelectOverlay : CanvasLayer
         _hp.Text = $"HP  {hp} / {maxHp}";
         _hp.AddThemeColorOverride("font_color", hp * 10 <= maxHp * 3 ? MenuUi.Warning : MenuUi.Good);
         _shards.Text = run.BonusShards > 0 ? $"シャード  ◆ {shards}（＋このラン {run.BonusShards}）" : $"シャード  ◆ {shards}";
-        _map.Build(run, chosenStage2Slot);
+        _map.Build(run);
+        _grab = null;
+        _isDragging = false;
+        ScrollTo(_map.CurrentColumnX - CurrentLead);
+        _isSnapping = true;
+        UpdateScroll(0f);
         ShowDetail();
         Animate();
     }
@@ -98,12 +145,25 @@ public partial class RouteSelectOverlay : CanvasLayer
         {
             _age += (float)delta;
             Animate();
+            UpdateScroll((float)delta);
         }
     }
 
     public override void _Input(InputEvent @event)
     {
-        if (!Visible || @event is not InputEventKey { Pressed: true, Echo: false } key || IsBlocked?.Invoke() == true)
+        if (!Visible || IsBlocked?.Invoke() == true)
+        {
+            _grab = null;
+            return;
+        }
+
+        if (@event is InputEventMouse mouse)
+        {
+            HandleMouse(mouse);
+            return;
+        }
+
+        if (@event is not InputEventKey { Pressed: true, Echo: false } key)
         {
             return;
         }
@@ -119,6 +179,119 @@ public partial class RouteSelectOverlay : CanvasLayer
         {
             GetViewport().SetInputAsHandled();
             Choose(slot);
+        }
+    }
+
+    // --- 地図のスクロール ---
+    /// <summary>ホイールと左ドラッグで地図を動かす。ノードのクリックを妨げないよう、左ボタンの入力は消費しない。</summary>
+    private void HandleMouse(InputEventMouse mouse)
+    {
+        var area = _scroll.GetGlobalRect();
+        switch (mouse)
+        {
+            case InputEventMouseButton { ButtonIndex: MouseButton.Left } button:
+                _grab = null;
+                if (button.Pressed)
+                {
+                    _isDragging = false;
+                    area.Size -= new Vector2(0f, _scroll.GetHScrollBar().Size.Y);
+                    if (area.HasPoint(button.Position))
+                    {
+                        _grab = (button.Position.X, _scrollX);
+                    }
+                }
+
+                break;
+
+            case InputEventMouseButton { Pressed: true } wheel when area.HasPoint(wheel.Position):
+                var direction = wheel.ButtonIndex switch
+                {
+                    MouseButton.WheelUp or MouseButton.WheelLeft => -1f,
+                    MouseButton.WheelDown or MouseButton.WheelRight => 1f,
+                    _ => 0f,
+                };
+                if (direction != 0f)
+                {
+                    ScrollTo(_targetX + (direction * WheelStep * (wheel.Factor > 0f ? wheel.Factor : 1f)));
+                    GetViewport().SetInputAsHandled();
+                }
+
+                break;
+
+            case InputEventMouseMotion motion when _grab is { } grab:
+                if ((motion.ButtonMask & MouseButtonMask.Left) == 0)
+                {
+                    _grab = null;
+                    break;
+                }
+
+                var moved = motion.Position.X - grab.MouseX;
+                if (_isDragging || Mathf.Abs(moved) >= DragThreshold)
+                {
+                    _isDragging = true;
+                    ScrollTo(grab.ScrollX - moved);
+                    _scrollX = _targetX;
+                }
+
+                break;
+        }
+    }
+
+    private void ScrollTo(float x)
+    {
+        _targetX = Mathf.Clamp(x, 0f, _map.CustomMinimumSize.X - MapSize.X);
+        _isSnapping = false;
+    }
+
+    private void UpdateScroll(float delta)
+    {
+        if (_isSnapping)
+        {
+            _scrollX = _targetX;
+        }
+        else if (_scroll.ScrollHorizontal != _appliedX)
+        {
+            // スクロールバーを直接動かされたら、そこから続ける。
+            _scrollX = _targetX = _scroll.ScrollHorizontal;
+        }
+
+        _scrollX = Mathf.Abs(_targetX - _scrollX) < 0.5f ? _targetX : Mathf.Lerp(_scrollX, _targetX, 1f - Mathf.Exp(-ScrollSharpness * delta));
+        var x = Mathf.RoundToInt(_scrollX);
+        _scroll.ScrollHorizontal = x;
+        _appliedX = _scroll.ScrollHorizontal;
+        _isSnapping &= _appliedX != x;
+    }
+
+    private static void StyleScrollBar(ScrollBar bar)
+    {
+        bar.CustomMinimumSize = new Vector2(0f, 8f);
+        bar.AddThemeStyleboxOverride("scroll", MenuUi.CreateStyle(new Color("1f1810"), Bronze with { A = 0.3f }, 1, 4, 3f));
+        foreach (var (name, color) in (ReadOnlySpan<(string, Color)>)[("grabber", Bronze), ("grabber_highlight", Bronze.Lightened(0.25f)), ("grabber_pressed", MenuUi.Gold)])
+        {
+            bar.AddThemeStyleboxOverride(name, MenuUi.CreateStyle(color, color, 0, 4, 3f));
+        }
+    }
+
+    /// <summary>地図の下の、決まった場所へ一気に移るボタン。</summary>
+    private void AddNavigation(Control parent)
+    {
+        var row = MenuUi.AddRow(parent, 8);
+        AddNavigationButton(row, "◀ 1-1", Bronze, () => ScrollTo(0f));
+        AddNavigationButton(row, "現在地へ", MenuUi.Sky.Darkened(0.25f), () => ScrollTo(_map.CurrentColumnX - CurrentLead));
+        AddNavigationButton(row, "エリアボス ▶", MenuUi.Warning.Darkened(0.25f), () => ScrollTo(_map.AreaBossX - (MapSize.X * 0.5f)));
+        var hint = MenuUi.AddLabel(row, "ドラッグ / ホイールで全ルートを見渡せます", 14, Faded);
+        hint.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        hint.HorizontalAlignment = HorizontalAlignment.Right;
+    }
+
+    private static void AddNavigationButton(Control parent, string text, Color accent, Action pressed)
+    {
+        var button = MenuUi.AddButton(parent, text, 14, new Vector2(112f, 28f), accent, pressed);
+        foreach (var name in (ReadOnlySpan<string>)["normal", "hover", "pressed", "disabled"])
+        {
+            // 枠はこのボタン専用なので、直接詰めてよい。
+            var style = button.GetThemeStylebox(name);
+            style.ContentMarginTop = style.ContentMarginBottom = 2f;
         }
     }
 
@@ -178,6 +351,9 @@ public partial class RouteSelectOverlay : CanvasLayer
         var names = new VBoxContainer { SizeFlagsVertical = Control.SizeFlags.ShrinkCenter };
         names.AddThemeConstantOverride("separation", 0);
         head.AddChild(names);
+        var floor = node.Column + 1;
+        var place = RunRules.GetFloorLabel(floor);
+        MenuUi.AddLabel(names, floor == RunRules.FloorCount ? place : $"STAGE {place}", 15, MenuUi.Gold);
         MenuUi.AddLabel(names, look.Tag, 14, look.Color);
         MenuUi.AddLabel(names, look.Name, 23);
         if (look.IsDummy)
@@ -194,7 +370,7 @@ public partial class RouteSelectOverlay : CanvasLayer
         {
             RouteNodeState.Selectable => $"クリック / [ {node.Slot + 1} ] キーで決定",
             RouteNodeState.Cleared => "踏破済み",
-            RouteNodeState.Skipped => "選ばなかった道",
+            RouteNodeState.Skipped => floor > _run.Floor ? "今の道からは進めません" : "選ばなかった道",
             _ => "この先の行き先（まだ選べません）",
         }, 15, node.State == RouteNodeState.Selectable ? MenuUi.Gold : Faded);
         guide.HorizontalAlignment = HorizontalAlignment.Center;

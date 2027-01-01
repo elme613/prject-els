@@ -123,6 +123,8 @@ public partial class BattleRunner : Node3D
     private DirectionalLight3D _sun = null!;
     private Godot.Environment _environment = null!;
     private float _sunEnergy = 1f;
+    private CameraAttributesPractical? _lens;
+    private float _dofAmount;
     private Color _fogColor;
     private Shockwaves3D _shockwaves = null!;
     private GroundBurst3D _groundBursts = null!;
@@ -214,17 +216,19 @@ public partial class BattleRunner : Node3D
         Stage.AddChild(_sparks);
         _particles = new EffectParticles3D { Name = "EffectParticles" };
         Stage.AddChild(_particles);
-        if (!RenderingServer.GlobalShaderParameterGetList().Contains("freeze_dim"))
-        {
-            RenderingServer.GlobalShaderParameterAdd("freeze_dim", RenderingServer.GlobalShaderParameterType.Float, 1f);
-        }
-
         _sun = GetNode<DirectionalLight3D>("Sun");
         _sunEnergy = _sun.LightEnergy;
         var worldEnvironment = GetNode<WorldEnvironment>("WorldEnvironment");
         _environment = (Godot.Environment)worldEnvironment.Environment.Duplicate();
         worldEnvironment.Environment = _environment;
         _fogColor = _environment.FogLightColor;
+        if (CameraRig.Camera?.Attributes is CameraAttributesPractical lens)
+        {
+            _lens = (CameraAttributesPractical)lens.Duplicate();
+            _dofAmount = _lens.DofBlurAmount;
+            CameraRig.Camera.Attributes = _lens;
+        }
+
         _shockwaves = new Shockwaves3D { Name = "Shockwaves" };
         Stage.AddChild(_shockwaves);
         _groundBursts = new GroundBurst3D { Name = "GroundBursts" };
@@ -641,6 +645,13 @@ public partial class BattleRunner : Node3D
         _sun.LightEnergy = _sunEnergy * _freezeDim;
         _environment.BackgroundEnergyMultiplier = _freezeDim;
         _environment.FogLightColor = _fogColor * _freezeDim;
+
+        // 暗い背景の手前に出すスキル名やエフェクトが滲まないよう、暗転中はボケも引く。
+        if (_lens is not null)
+        {
+            _lens.DofBlurAmount = _dofAmount * _freezeDim;
+            _lens.DofBlurFarEnabled = _freezeDim > 0.25f;
+        }
     }
 
     private void RenderEnemies(float alpha, float dt)

@@ -629,7 +629,7 @@ public class Phase5RogueliteTests
                 RunSim.ChooseDraft(rules, state, (int)(state.Run.Seed % 3));
             }
 
-            RunSim.ChooseRoute(rules, state, (int)(state.Run.Seed % 2));
+            RunSim.ChooseRoute(rules, state, Math.Min((int)(state.Run.Seed % 2), state.Run.RouteCount - 1));
             RunSim.CompleteSpecialNode(rules, state);
 
             RunSim.Step(rules, state, Bot(state), events);
@@ -702,6 +702,8 @@ public class Phase5RogueliteTests
                 var t when t.IsEnum => Enum.ToObject(t, 1),
                 var t when t == typeof(int) => 1,
                 var t when t == typeof(uint) => 1u,
+                var t when t == typeof(ulong) => 1ul,
+                var t when t == typeof(byte) => (byte)1,
                 var t when t == typeof(float) => 1f,
                 var t when t == typeof(bool) => true,
                 var t when t == typeof(UpgradeStackCounts) => Cards(UpgradeId.DeepMeditation),

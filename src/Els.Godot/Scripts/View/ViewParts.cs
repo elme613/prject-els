@@ -99,6 +99,38 @@ internal static class ViewParts
         AlbedoColor = new Color(1.35f, 1.35f, 1.35f, 1f),
     };
 
+    /// <summary>
+    /// 何も塗らず奥行きだけを書く面。半透明の表示は奥行きを残さないので、そのままでは背景と一緒に被写界深度でぼける。
+    /// これを同じ位置に重ねて、ゲージや文字にピントを合わせる。
+    /// </summary>
+    public static StandardMaterial3D CreateFocusMaterial(bool billboard = false) => new()
+    {
+        ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+        Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+        DepthDrawMode = BaseMaterial3D.DepthDrawModeEnum.Always,
+        AlbedoColor = new Color(0f, 0f, 0f, 0f),
+        BillboardMode = billboard ? BaseMaterial3D.BillboardModeEnum.Enabled : BaseMaterial3D.BillboardModeEnum.Disabled,
+        CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+        RenderPriority = -1,
+    };
+
+    /// <summary>頭上の文字の大きさに合わせて、<see cref="CreateFocusMaterial"/> の面を敷く。文字を変えるたびに呼び直す。</summary>
+    public static void FitFocus(Label3D label)
+    {
+        const string name = "Focus";
+        var size = (label.Font ?? ThemeDB.FallbackFont).GetStringSize(label.Text, fontSize: label.FontSize) * label.PixelSize;
+        if (label.GetNodeOrNull<MeshInstance3D>(name) is not { } focus)
+        {
+            focus = AddMesh(label, name, new QuadMesh(), CreateFocusMaterial(label.Billboard == BaseMaterial3D.BillboardModeEnum.Enabled), Vector3.Zero);
+            focus.CastShadow = GeometryInstance3D.ShadowCastingSetting.Off;
+        }
+
+        // 下揃えの文字は、原点から上へ伸びる。
+        var quad = (QuadMesh)focus.Mesh;
+        quad.Size = size;
+        quad.CenterOffset = label.VerticalAlignment == VerticalAlignment.Bottom ? new Vector3(0f, size.Y * 0.5f, 0f) : Vector3.Zero;
+    }
+
     public static MeshInstance3D AddMesh(Node3D parent, string name, Mesh mesh, Material material, Vector3 position)
     {
         var instance = new MeshInstance3D

@@ -50,9 +50,6 @@ public partial class BattleRunner
     private int _wipeoutSlowSubTick;
     private bool _wipeoutDimActive;
 
-    /// <summary>今のチャプターの X-2 で選んだ行き先の位置。まだ選んでいなければ null。</summary>
-    private int? _chosenStage2Slot;
-
     /// <summary>画面に映しているフロア。特殊ノードへは背景を変えずに進むので、ランのフロアより遅れることがある。</summary>
     private int _shownFloor;
     private MetaProgress _metaBefore;
@@ -135,7 +132,6 @@ public partial class BattleRunner
         _wipeoutSlowFactor = 1;
         _wipeoutSlowSubTick = 0;
         _wipeoutDimActive = false;
-        _chosenStage2Slot = null;
         ResetGlitch();
         ShowBoss(NodeKind.EliteBoss);
         Stage.ResetToDefaultStage();
@@ -161,11 +157,6 @@ public partial class BattleRunner
         _wipeoutSlowSubTick = 0;
         _wipeoutDimActive = false;
         _shownFloor = run.Run.Floor;
-        if (run.Run.Stage == 1)
-        {
-            _chosenStage2Slot = null;
-        }
-
         ResetGlitch();
         ShowBoss(run.Run.Node);
         var floorMap = _runRules.GetActiveMap(run.Run);
@@ -287,7 +278,7 @@ public partial class BattleRunner
         }
         else if (run.Run.IsAwaitingRoute)
         {
-            _route.Open(run.Run, _chosenStage2Slot, run.Fighters[RunRules.Player].Hp, _specs[RunRules.Player].MaxHp, Save!.Meta.Shards);
+            _route.Open(run.Run, run.Fighters[RunRules.Player].Hp, _specs[RunRules.Player].MaxHp, Save!.Meta.Shards);
         }
         else if (run.Run.IsInSpecialNode)
         {
@@ -312,21 +303,7 @@ public partial class BattleRunner
             ChangeFloor(run, Advance);
         }
 
-        bool Advance()
-        {
-            var fromStage = run.Run.Stage;
-            if (!RunSim.ChooseRoute(_runRules, run, slot))
-            {
-                return false;
-            }
-
-            if (fromStage == 1)
-            {
-                _chosenStage2Slot = slot;
-            }
-
-            return true;
-        }
+        bool Advance() => RunSim.ChooseRoute(_runRules, run, slot);
     }
 
     /// <summary>特殊ノードを終える。X-2 なら続けて X-3 の行き先を選ぶマップを開き、X-3 なら幕を挟んで X-4 へ進む。</summary>

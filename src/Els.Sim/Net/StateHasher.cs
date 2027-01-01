@@ -207,10 +207,17 @@ internal struct StateHasher
         Add(run.Stage);
         Add(run.IsAreaBoss);
         Add((uint)run.Node);
+        Add((uint)run.NodeLane);
         Add(run.RouteCount);
         Add((uint)run.Route0);
         Add((uint)run.Route1);
         Add((uint)run.Route2);
+        Add((uint)run.RouteLane0);
+        Add((uint)run.RouteLane1);
+        Add((uint)run.RouteLane2);
+        Add((uint)run.VisitedLanesLo);
+        Add((uint)(run.VisitedLanesLo >> 32));
+        Add(run.VisitedLanesHi);
         Add(run.BonusShards);
         Add(run.PhaseTicks);
         Add(run.ElapsedTicks);

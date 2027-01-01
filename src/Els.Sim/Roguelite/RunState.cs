@@ -23,7 +23,7 @@ public enum RunSubPhase : byte
     /// <summary>ステージを突破した直後の演出。操作は効かず、<see cref="RunRules.WipeoutTicks"/> で自動的に次へ進む。</summary>
     WipeoutTransition,
 
-    /// <summary>X-2 の行き先を選ぶのを待っている。</summary>
+    /// <summary>X-2 か X-3 の行き先を選ぶのを待っている。</summary>
     RouteSelect,
 
     /// <summary>休憩・イベント・ショップの中。<see cref="RunSim.CompleteSpecialNode"/> を待っている。</summary>
@@ -36,6 +36,9 @@ public enum RunSubPhase : byte
 /// <summary>ランの進行状態。値型なので、<see cref="FighterState"/> の列などと一緒にコピーすれば巻き戻せる。</summary>
 public record struct RunState
 {
+    /// <summary><see cref="GetVisitedLane"/> が返す、まだ通っていないフロアの値。</summary>
+    public const int UnvisitedLane = WorldMapGraph.MaxLanes;
+
     /// <summary>カード抽選の種。同じ種と同じ操作なら、同じカードが並ぶ。</summary>
     public uint Seed;
 
@@ -56,11 +59,26 @@ public record struct RunState
     /// <summary>今のステージの種類。</summary>
     public NodeKind Node;
 
+    /// <summary>今のステージの、<see cref="WorldMapGraph"/> でのレーン。ノードが1つのステージでは 0。</summary>
+    public byte NodeLane;
+
     /// <summary>並んでいる行き先の数と中身。<see cref="RunSubPhase.RouteSelect"/> の間だけ有効。</summary>
     public int RouteCount;
     public NodeKind Route0;
     public NodeKind Route1;
     public NodeKind Route2;
+
+    /// <summary>並んでいる行き先それぞれの、次のステージでのレーン。</summary>
+    public byte RouteLane0;
+    public byte RouteLane1;
+    public byte RouteLane2;
+
+    /// <summary>
+    /// 各フロアで通ったレーン。フロア1から順に2ビットずつ、1〜32 を Lo、33 を Hi に詰める。
+    /// 値はレーン+1 で、0 は未到達。読み書きは <see cref="GetVisitedLane"/> と <see cref="SetVisitedLane"/> で行う。
+    /// </summary>
+    public ulong VisitedLanesLo;
+    public uint VisitedLanesHi;
 
     /// <summary>イベントで得た、報酬に足すシャード。</summary>
     public int BonusShards;
@@ -137,6 +155,49 @@ public record struct RunState
         1 => Route1,
         _ => Route2,
     };
+
+    /// <summary>並んでいる行き先（0〜2）のレーン。その位置になければ 0。</summary>
+    public readonly int GetRouteLane(int slot) => slot < 0 || slot >= RouteCount ? 0 : slot switch
+    {
+        0 => RouteLane0,
+        1 => RouteLane1,
+        _ => RouteLane2,
+    };
+
+    /// <summary>指定したフロア（1〜<see cref="RunRules.FloorCount"/>）で通ったレーン。未到達か範囲外なら <see cref="UnvisitedLane"/>。</summary>
+    public readonly int GetVisitedLane(int floor)
+    {
+        if (floor is < 1 or > RunRules.FloorCount)
+        {
+            return UnvisitedLane;
+        }
+
+        var index = floor - 1;
+        var bits = index < 32 ? (int)(VisitedLanesLo >> (index * 2)) & 3 : (int)(VisitedLanesHi >> ((index - 32) * 2)) & 3;
+        return bits == 0 ? UnvisitedLane : bits - 1;
+    }
+
+    /// <summary>指定したフロア（1〜<see cref="RunRules.FloorCount"/>）で通ったレーンを記録する。</summary>
+    /// <param name="lane">0〜2。<see cref="UnvisitedLane"/> なら未到達へ戻す。</param>
+    public void SetVisitedLane(int floor, int lane)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(floor, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(floor, RunRules.FloorCount);
+        ArgumentOutOfRangeException.ThrowIfNegative(lane);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(lane, UnvisitedLane);
+        var index = floor - 1;
+        var bits = lane == UnvisitedLane ? 0u : (uint)lane + 1u;
+        if (index < 32)
+        {
+            var shift = index * 2;
+            VisitedLanesLo = (VisitedLanesLo & ~(3ul << shift)) | ((ulong)bits << shift);
+        }
+        else
+        {
+            var shift = (index - 32) * 2;
+            VisitedLanesHi = (VisitedLanesHi & ~(3u << shift)) | (bits << shift);
+        }
+    }
 }
 
 /// <summary>ある時点のランの全状態。<see cref="CopyFrom"/> で保存も復元もできる。</summary>

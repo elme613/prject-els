@@ -49,6 +49,15 @@ internal sealed class LowPolyMeshBuilder(int seed)
     /// <summary>以降に追加する面を、顔と同じ、色ムラも角もない肌にするか。</summary>
     public bool SmoothSkin { get; set; }
 
+    /// <summary>以降に追加する頂点の色を、メッシュ内の位置に応じて変える関数。木の葉の高さグラデーションなどに使う。</summary>
+    public Func<Vector3, Color, Color>? Tint { get; set; }
+
+    /// <summary>以降に追加する面の、木目が流れる向き（メッシュ内の座標）。0 なら縦。UV に詰めて <see cref="LowPolyShader"/> へ渡す。</summary>
+    public Vector3 GrainAxis { get; set; }
+
+    /// <summary>以降に追加する四角面へ、四隅が 0〜1 の UV を振るか。面の縁を光らせるシェーダーに使う。</summary>
+    public bool FaceUv { get; set; }
+
     /// <summary>できあがったメッシュ全体に最後に掛ける拡大率。体格に合わせて服ごと伸ばすときに使う。</summary>
     public Vector3 OutputScale { get; init; } = Vector3.One;
 
@@ -84,15 +93,16 @@ internal sealed class LowPolyMeshBuilder(int seed)
     public void Quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Color color, bool flipDiagonal = false)
     {
         var face = Jitter(color, 0.8f);
+        var (uvB, uvC, uvD) = FaceUv ? (Vector2.Right, Vector2.One, Vector2.Down) : default;
         if (flipDiagonal)
         {
-            Emit(a, b, d, Jitter(face, 0.35f));
-            Emit(b, c, d, Jitter(face, 0.35f));
+            Emit(a, b, d, Jitter(face, 0.35f), default, uvB, uvD);
+            Emit(b, c, d, Jitter(face, 0.35f), uvB, uvC, uvD);
         }
         else
         {
-            Emit(a, b, c, Jitter(face, 0.35f));
-            Emit(a, c, d, Jitter(face, 0.35f));
+            Emit(a, b, c, Jitter(face, 0.35f), default, uvB, uvC);
+            Emit(a, c, d, Jitter(face, 0.35f), default, uvC, uvD);
         }
     }
 
@@ -413,10 +423,20 @@ internal sealed class LowPolyMeshBuilder(int seed)
         }
 
         normal = normal.Normalized();
+        if (!GrainAxis.IsZeroApprox())
+        {
+            // 木目の向きは表裏を問わないので、上向きにそろえれば x と z だけで表せる。
+            var axis = GrainAxis.Normalized();
+            uvA = uvB = uvC = new Vector2(axis.X, axis.Z) * (axis.Y < 0f ? -1f : 1f);
+        }
+
         _vertices.AddRange([a, b, c]);
         _normals.AddRange([normal, normal, normal]);
-        _colors.AddRange([color, color, color]);
+        _colors.AddRange(Tint is null ? [color, color, color] : [Tinted(a), Tinted(b), Tinted(c)]);
         _uvs.AddRange([uvA, uvB, uvC]);
+
+        // 面の種類の印（アルファ）は変えない。
+        Color Tinted(Vector3 point) => Tint(point, color) with { A = color.A };
     }
 
     private Vector3 Displace(Vector3 point)

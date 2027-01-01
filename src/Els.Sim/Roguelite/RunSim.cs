@@ -109,7 +109,7 @@ public static class RunSim
         return true;
     }
 
-    /// <summary>並んでいる行き先を1つ選び、X-2 へ進む。</summary>
+    /// <summary>並んでいる行き先を1つ選び、次のステージ（X-2 か X-3）のそのレーンへ進む。</summary>
     /// <param name="slot">行き先の位置（0〜2）。</param>
     /// <returns>行き先を選ぶ場面でないか、その位置に行き先がなければ false で、何も変えない。</returns>
     public static bool ChooseRoute(RunRules rules, RunSnapshot state, int slot)
@@ -120,7 +120,7 @@ public static class RunSim
             return false;
         }
 
-        EnterStage(rules, state, run.Chapter, run.Stage + 1, node: node);
+        EnterStage(rules, state, run.Chapter, run.Stage + 1, node: node, lane: run.GetRouteLane(slot));
         return true;
     }
 
@@ -157,7 +157,8 @@ public static class RunSim
     }
 
     /// <summary>
-    /// デバッグ用。取得カードや戦績はそのままに、指定したステージへ移る。倒れていれば全回復し、X-2 は雑魚戦になる。
+    /// デバッグ用。取得カードや戦績はそのままに、指定したステージのレーン 0 へ移る。倒れていれば全回復し、
+    /// 地図の内容によらず X-2 は雑魚戦、X-3 は精鋭戦になる。移った先より後ろの踏破履歴は消す。
     /// </summary>
     /// <param name="isAreaBoss">エリアボスへ移るか。true なら他の2つは無視する。</param>
     /// <returns>存在しないステージなら false で、何も変えない。</returns>
@@ -182,6 +183,11 @@ public static class RunSim
         run.Rank = default;
         run.Draft0 = run.Draft1 = run.Draft2 = UpgradeId.None;
         EnterStage(rules, state, chapter, stage, isAreaBoss);
+        for (var floor = run.Floor + 1; floor <= RunRules.FloorCount; floor++)
+        {
+            run.SetVisitedLane(floor, RunState.UnvisitedLane);
+        }
+
         return true;
     }
 
@@ -199,31 +205,6 @@ public static class RunSim
         run.RerollsUsed++;
         RollDraft(rules, ref run);
         return true;
-    }
-
-    /// <summary>
-    /// 種・チャプター・ステージから、次のステージに並ぶ重複のない2〜3件の行き先を決める（精鋭戦も含む）。
-    /// 実際の抽選もこれを使うので、先読みした結果と必ず一致する。
-    /// </summary>
-    /// <param name="fromStage">突破したステージ。1 なら X-2、2 なら X-3 の行き先になる。</param>
-    /// <param name="destination">行き先の出力先。長さは <see cref="RunRules.MaxRoutes"/> 以上。返した件数より後ろは変えない。</param>
-    /// <returns>行き先の数（2〜3）。</returns>
-    public static int PreviewRoutes(uint seed, int chapter, int fromStage, Span<NodeKind> destination)
-    {
-        ReadOnlySpan<NodeKind> kinds = [NodeKind.Battle, NodeKind.EliteBoss, NodeKind.Rest, NodeKind.Event, NodeKind.Shop];
-        Span<NodeKind> pool = stackalloc NodeKind[kinds.Length];
-        kinds.CopyTo(pool);
-        var random = UpgradeCatalog.Mix(seed ^ UpgradeCatalog.Mix(0x526F7574u + ((uint)chapter * 16u) + (uint)fromStage));
-        for (var i = 0; i < RunRules.MaxRoutes; i++)
-        {
-            var pick = i + (int)(random % (uint)(pool.Length - i));
-            (pool[i], pool[pick]) = (pool[pick], pool[i]);
-            random = UpgradeCatalog.Mix(random + 0x9E3779B9);
-        }
-
-        var count = RunRules.MaxRoutes - (int)(random % 2);
-        pool[..count].CopyTo(destination);
-        return count;
     }
 
     /// <summary>報酬の計算に使う戦績をまとめる。</summary>
@@ -371,19 +352,47 @@ public static class RunSim
         UpgradeCatalog.RollDraft(seed, rules.Weapon, run.Cards, out run.Draft0, out run.Draft1, out run.Draft2);
     }
 
+    /// <summary>今のレーンから枝が伸びている、次のステージのノードだけを行き先に並べる。</summary>
     private static void RollRoutes(ref RunState run)
     {
-        Span<NodeKind> routes = stackalloc NodeKind[RunRules.MaxRoutes];
-        run.RouteCount = PreviewRoutes(run.Seed, run.Chapter, run.Stage, routes);
-        run.Route0 = routes[0];
-        run.Route1 = routes[1];
-        run.Route2 = run.RouteCount > 2 ? routes[2] : default;
+        ClearRoutes(ref run);
+        Span<NodeKind> nodes = stackalloc NodeKind[WorldMapGraph.MaxLanes];
+        var count = WorldMapGraph.GetStageNodes(run.Seed, run.Chapter, run.Stage + 1, isAreaBoss: false, nodes);
+        var mask = WorldMapGraph.GetOutgoingMask(run.Seed, run.Chapter, run.Stage, run.NodeLane);
+        for (var lane = 0; lane < count; lane++)
+        {
+            if ((mask & (1 << lane)) == 0)
+            {
+                continue;
+            }
+
+            switch (run.RouteCount++)
+            {
+                case 0:
+                    (run.Route0, run.RouteLane0) = (nodes[lane], (byte)lane);
+                    break;
+                case 1:
+                    (run.Route1, run.RouteLane1) = (nodes[lane], (byte)lane);
+                    break;
+                default:
+                    (run.Route2, run.RouteLane2) = (nodes[lane], (byte)lane);
+                    break;
+            }
+        }
+    }
+
+    private static void ClearRoutes(ref RunState run)
+    {
+        run.RouteCount = 0;
+        run.Route0 = run.Route1 = run.Route2 = default;
+        run.RouteLane0 = run.RouteLane1 = run.RouteLane2 = 0;
     }
 
     /// <summary>プレイヤーをステージの入口へ移し、そのステージの敵を出す。</summary>
     /// <param name="node">null なら、ステージの番号で決まる種類。</param>
+    /// <param name="lane">ノードのレーン。1つしかないステージでは 0。</param>
     private static void EnterStage(
-        RunRules rules, RunSnapshot state, int chapter, int stage, bool isAreaBoss = false, NodeKind? node = null)
+        RunRules rules, RunSnapshot state, int chapter, int stage, bool isAreaBoss = false, NodeKind? node = null, int lane = 0)
     {
         ref var run = ref state.Run;
         (run.Chapter, run.Stage, run.IsAreaBoss) = (chapter, stage, isAreaBoss);
@@ -391,7 +400,9 @@ public static class RunSim
             : stage == RunRules.EliteStage ? NodeKind.EliteBoss
             : stage == RunRules.StagesPerChapter ? NodeKind.LargeBoss
             : NodeKind.Battle);
-        (run.RouteCount, run.Route0, run.Route1, run.Route2) = (0, default, default, default);
+        run.NodeLane = (byte)lane;
+        run.SetVisitedLane(run.Floor, lane);
+        ClearRoutes(ref run);
         run.IsBossEnraged = false;
         if (run.Node.IsSpecial())
         {

@@ -21,7 +21,7 @@ internal enum RouteNodeState
     Skipped,
 }
 
-/// <summary>チャプター1つ分の分岐を、左から右へ進むノードと点線の道で描いた地図。</summary>
+/// <summary>1-1 からエリアボスまでの全ステージを、左から右へ進むノードと点線の道で描いた横長の地図。</summary>
 internal sealed partial class RouteMapCanvas : Control
 {
     private const float NodeRadius = 43f;
@@ -33,22 +33,49 @@ internal sealed partial class RouteMapCanvas : Control
     private const float PathMargin = 7f;
     private const int PathSegments = 32;
 
+    private const int ColumnCount = RunRules.FloorCount;
+    private const float FirstColumnX = 96f;
+    private const float LastColumnMargin = 104f;
+    private const float ColumnGap = 152f;
+
+    /// <summary>チャプターの境目に足す余白。</summary>
+    private const float ChapterGap = 42f;
+    private const float MapHeight = 552f;
+
+    /// <summary>真ん中の行の高さ。上の見出しの分だけ下げてある。</summary>
+    private const float MiddleRowY = (MapHeight * 0.5f) + 24f;
+
+    /// <summary>表示範囲の外でも描いておく幅。スクロールした直後に端が欠けないようにする。</summary>
+    private const float DrawMargin = 220f;
+
     private static readonly Color Ground = new("2b2117");
     private static readonly Color Ink = new("c9a876");
+    private static readonly Color Bronze = new("a9824c");
     private static readonly Color Trail = new("ffc94d");
 
-    private readonly List<RouteMapNode>[] _columns = [[], [], [], [], []];
-    private readonly Vector2[] _path = new Vector2[PathSegments + 1];
-    private int _columnCount;
+    private static readonly Vector2 MapSize = new(GetColumnX(ColumnCount - 1) + LastColumnMargin, MapHeight);
 
-    /// <summary>X-2 のどこを通ったか分からないか。このときは、X-2 の全ノードから次の道を引く。</summary>
-    private bool _isOriginUnknown;
+    private static readonly Rect2 CardRect = new(-9f, -13f, 18f, 26f);
+    private static readonly StyleBoxFlat CardBack = MenuUi.CreateStyle(new Color("2a1c10"), Bronze, 1, 3);
+    private static readonly StyleBoxFlat CardFront = MenuUi.CreateStyle(new Color("46331b"), MenuUi.Gold.Darkened(0.12f), 2, 3);
+    private static readonly StyleBoxFlat CardPassed = MenuUi.CreateStyle(new Color("6d4d1c"), Trail, 2, 3);
+
+    private readonly List<RouteMapNode>[] _columns = new List<RouteMapNode>[ColumnCount];
+    private readonly Vector2[] _path = new Vector2[PathSegments + 1];
+    private uint _seed;
+    private int _currentColumn;
     private float _time;
 
     public RouteMapCanvas()
     {
         MouseFilter = MouseFilterEnum.Ignore;
         ClipContents = true;
+        CustomMinimumSize = MapSize;
+        Size = MapSize;
+        for (var i = 0; i < ColumnCount; i++)
+        {
+            _columns[i] = [];
+        }
     }
 
     /// <summary>選べるノードが押された。引数は行き先の位置。</summary>
@@ -63,9 +90,14 @@ internal sealed partial class RouteMapCanvas : Control
     /// <summary>選べるノードのうち、先頭のもの。</summary>
     public RouteMapNode? FirstSelectable { get; private set; }
 
+    /// <summary>現在地の列のX座標。</summary>
+    public float CurrentColumnX => GetColumnX(_currentColumn);
+
+    /// <summary>エリアボスの列のX座標。</summary>
+    public float AreaBossX => GetColumnX(ColumnCount - 1);
+
     /// <summary>ランの今の状態から、地図を作り直す。</summary>
-    /// <param name="chosenStage2Slot">X-2 で選んだ位置。デバッグジャンプなどで分からなければ null。</param>
-    public void Build(in RunState run, int? chosenStage2Slot)
+    public void Build(in RunState run)
     {
         MenuUi.Clear(this);
         Hovered = null;
@@ -76,41 +108,48 @@ internal sealed partial class RouteMapCanvas : Control
             column.Clear();
         }
 
-        var selectingStage2 = run.Stage == 1;
-        _isOriginUnknown = !selectingStage2 && chosenStage2Slot is null;
-        _columnCount = run.Chapter >= RunRules.ChapterCount ? 5 : 4;
-        AddNode(0, 0, 1, NodeKind.Battle, RouteNodeState.Cleared, isCurrent: selectingStage2);
-
-        Span<NodeKind> routes = stackalloc NodeKind[RunRules.MaxRoutes];
-        for (var column = 1; column <= 2; column++)
+        _seed = run.Seed;
+        _currentColumn = run.Floor - 1;
+        Span<NodeKind> kinds = stackalloc NodeKind[WorldMapGraph.MaxLanes];
+        for (var column = 0; column < ColumnCount; column++)
         {
-            var count = RunSim.PreviewRoutes(run.Seed, run.Chapter, column, routes);
-            for (var slot = 0; slot < count; slot++)
+            var floor = column + 1;
+            var (chapter, stage, isAreaBoss) = RunRules.FromFloor(floor);
+            var count = WorldMapGraph.GetStageNodes(run.Seed, chapter, stage, isAreaBoss, kinds);
+            for (var lane = 0; lane < count; lane++)
             {
-                var isChosen = column == 1 && slot == chosenStage2Slot;
-                var state = column == run.Stage ? RouteNodeState.Selectable
-                    : column > run.Stage ? RouteNodeState.Future
-                    : isChosen ? RouteNodeState.Cleared
+                var isCurrent = floor == run.Floor && lane == run.NodeLane;
+                var slot = floor == run.Floor + 1 ? FindRouteSlot(run, lane) : -1;
+                var state = slot >= 0 ? RouteNodeState.Selectable
+                    : floor > run.Floor + 1 ? RouteNodeState.Future
+                    : isCurrent || (floor < run.Floor && lane == run.GetVisitedLane(floor)) ? RouteNodeState.Cleared
                     : RouteNodeState.Skipped;
-                AddNode(column, slot, count, routes[slot], state, isCurrent: !selectingStage2 && isChosen);
+
+                // デバッグジャンプでは地図と違う種類のノードにいることがあるので、今いる所は実際の種類を出す。
+                AddNode(column, lane, count, isCurrent ? run.Node : kinds[lane], state, isCurrent, slot);
             }
-        }
 
-        AddNode(3, 0, 1, NodeKind.LargeBoss, RouteNodeState.Future);
-        if (_columnCount > 4)
-        {
-            AddNode(4, 0, 1, NodeKind.AreaBoss, RouteNodeState.Future);
-        }
-
-        for (var i = 0; i < _columnCount; i++)
-        {
-            var title = MenuUi.AddLabel(this, i == 4 ? "最終決戦" : $"{run.Chapter}-{i + 1}", 18, i == run.Stage ? MenuUi.Gold : Ink);
+            var title = MenuUi.AddLabel(this, isAreaBoss ? "最終決戦" : RunRules.GetFloorLabel(floor), 17, floor == run.Floor + 1 ? MenuUi.Gold : Ink);
             title.HorizontalAlignment = HorizontalAlignment.Center;
-            title.Size = new Vector2(120f, 26f);
-            title.Position = new Vector2(GetColumnX(i) - 60f, 12f);
+            title.Size = new Vector2(120f, 24f);
+            title.Position = new Vector2(GetColumnX(column) - 60f, 35f);
         }
 
         QueueRedraw();
+    }
+
+    /// <summary>指定したレーンへ進む行き先の位置。今のノードから枝が伸びていなければ -1。</summary>
+    private static int FindRouteSlot(in RunState run, int lane)
+    {
+        for (var slot = 0; slot < run.RouteCount; slot++)
+        {
+            if (run.GetRouteLane(slot) == lane)
+            {
+                return slot;
+            }
+        }
+
+        return -1;
     }
 
     public override void _Process(double delta)
@@ -124,27 +163,49 @@ internal sealed partial class RouteMapCanvas : Control
 
     public override void _Draw()
     {
-        DrawGround();
+        // 横に長いので、見えている範囲だけを描く。
+        var left = -Position.X - DrawMargin;
+        var right = -Position.X + (GetParentControl()?.Size.X ?? Size.X) + DrawMargin;
+        DrawGround(left, right);
 
         // 強調する道が手前に来るよう、控えめな道から順に描く。
         for (var pass = 0; pass < 3; pass++)
         {
-            for (var column = 0; column < _columnCount - 1; column++)
+            for (var column = 0; column < ColumnCount - 1; column++)
             {
+                if (GetColumnX(column + 1) < left || GetColumnX(column) > right)
+                {
+                    continue;
+                }
+
+                var (chapter, stage, _) = RunRules.FromFloor(column + 1);
                 foreach (var from in _columns[column])
                 {
+                    var mask = WorldMapGraph.GetOutgoingMask(_seed, chapter, stage, from.Lane);
                     foreach (var to in _columns[column + 1])
                     {
-                        DrawPath(from, to, pass);
+                        if ((mask & (1 << to.Lane)) != 0)
+                        {
+                            DrawPath(from, to, pass);
+                        }
                     }
                 }
+            }
+        }
+
+        for (var chapter = 1; chapter <= RunRules.ChapterCount; chapter++)
+        {
+            var x = GetChapterEndX(chapter);
+            if (x >= left && x <= right)
+            {
+                DrawCardIcon(new Vector2(x, MiddleRowY), chapter * RunRules.StagesPerChapter <= _currentColumn);
             }
         }
     }
 
     private void DrawPath(RouteMapNode from, RouteMapNode to, int pass)
     {
-        if (to.State == RouteNodeState.Cleared)
+        if (from.State == RouteNodeState.Cleared && to.State == RouteNodeState.Cleared)
         {
             if (pass == 1)
             {
@@ -158,7 +219,7 @@ internal sealed partial class RouteMapCanvas : Control
             return;
         }
 
-        if (to.State == RouteNodeState.Selectable && (from.State == RouteNodeState.Cleared || _isOriginUnknown))
+        if (from.IsCurrent && to.State == RouteNodeState.Selectable)
         {
             var isHovered = to == Hovered;
             if (pass == (isHovered ? 2 : 1))
@@ -177,16 +238,24 @@ internal sealed partial class RouteMapCanvas : Control
             return;
         }
 
-        if (pass != 0 || from.State == RouteNodeState.Skipped)
+        var isLinked = Hovered is not null && (from == Hovered || to == Hovered) && from.State != RouteNodeState.Skipped && to.State == RouteNodeState.Future;
+        if (pass != (isLinked ? 2 : 0))
         {
             return;
         }
 
-        // 通らなかった道は消え入りそうに、これから通れる道は控えめに見せる。
         TracePath(from, to);
-        var follows = Hovered is not null && (from == Hovered || to == Hovered) && to.State == RouteNodeState.Future;
-        var alpha = to.State == RouteNodeState.Skipped ? 0.16f : follows ? 0.85f : 0.4f;
-        DrawDashes(Ink with { A = alpha }, follows ? 3f : 2.2f, 8f, 9f, 0f);
+        if (isLinked && from.State == RouteNodeState.Selectable)
+        {
+            // 選ぼうとしているノードの、さらに次に行ける所。
+            DrawPolyline(_path, MenuUi.Gold with { A = 0.2f }, 12f, antialiased: true);
+            DrawDashes(MenuUi.Gold.Lightened(0.35f), 4.5f, 10f, 8f, _time * 32f);
+            return;
+        }
+
+        // 通らなかった道や届かない道は消え入りそうに、これから通れる道は控えめに見せる。
+        var isDead = from.State == RouteNodeState.Skipped || to.State != RouteNodeState.Future;
+        DrawDashes(Ink with { A = isDead ? 0.16f : isLinked ? 0.9f : 0.4f }, isLinked ? 3.2f : 2.2f, 8f, 9f, 0f);
     }
 
     /// <summary>2つのノードの縁から縁までを結ぶ、なだらかな曲線を <see cref="_path"/> に書き込む。</summary>
@@ -229,27 +298,59 @@ internal sealed partial class RouteMapCanvas : Control
         }
     }
 
-    /// <summary>古い探検地図の地。等高線・方位・遺跡の印を薄く描く。</summary>
-    private void DrawGround()
+    /// <summary>チャプター突破で強化カードを選ぶことを示す、重なった2枚のカード。</summary>
+    private void DrawCardIcon(Vector2 center, bool isPassed)
+    {
+        var gold = isPassed ? Trail : MenuUi.Gold.Darkened(0.12f);
+        DrawCircle(center, 24f, Ground);
+        DrawArc(center, 24f, 0f, Mathf.Tau, 48, gold with { A = 0.45f }, 1.5f, antialiased: true);
+        DrawSetTransform(center + new Vector2(-4f, 0f), -0.24f);
+        DrawStyleBox(CardBack, CardRect);
+        DrawSetTransform(center + new Vector2(4f, 0f), 0.12f);
+        DrawStyleBox(isPassed ? CardPassed : CardFront, CardRect);
+        DrawColoredPolygon([new(0f, -7f), new(4.5f, 0f), new(0f, 7f), new(-4.5f, 0f)], gold);
+        DrawSetTransform(Vector2.Zero);
+    }
+
+    /// <summary>古い探検地図の地。等高線・チャプターの区切り・方位を薄く描く。</summary>
+    private void DrawGround(float left, float right)
     {
         var area = new Rect2(Vector2.Zero, Size);
         DrawRect(area, Ground);
-        foreach (var (x, y, radius) in (ReadOnlySpan<(float, float, float)>)[(0.16f, 0.9f, 150f), (0.55f, 0.04f, 130f), (0.93f, 0.82f, 170f)])
+
+        // 等高線の山を、上・下・中ほどへ不揃いに散らす。
+        const float HillGap = 310f;
+        for (var i = 0; i * HillGap < Size.X + HillGap; i++)
         {
+            var hill = new Vector2((i * HillGap) + 130f + (50f * Mathf.Sin(i * 2.3f)), Size.Y * (i % 3 == 0 ? 0.9f : i % 3 == 1 ? 0.06f : 0.72f));
+            if (hill.X < left || hill.X > right)
+            {
+                continue;
+            }
+
+            var radius = 145f + (25f * Mathf.Sin(i * 1.7f));
             for (var ring = 1; ring <= 4; ring++)
             {
-                DrawContour(new Vector2(Size.X * x, Size.Y * y), radius * ring / 4f, ring + (x * 9f));
+                DrawContour(hill, radius * ring / 4f, ring + (i * 1.9f));
             }
         }
 
-        for (var i = 0; i < _columnCount; i++)
+        for (var i = 0; i < ColumnCount; i++)
         {
             var x = GetColumnX(i);
-            DrawDashedLine(new Vector2(x, 44f), new Vector2(x, Size.Y - 18f), Ink with { A = 0.08f }, 1.5f, 5f);
+            if (x >= left && x <= right)
+            {
+                DrawDashedLine(new Vector2(x, 64f), new Vector2(x, Size.Y - 18f), Ink with { A = 0.08f }, 1.5f, 5f);
+            }
+        }
+
+        for (var chapter = 1; chapter <= RunRules.ChapterCount + 1; chapter++)
+        {
+            DrawChapterHeader(chapter);
         }
 
         // 左上の方位記号。
-        var compass = new Vector2(38f, 84f);
+        var compass = new Vector2(40f, 92f);
         var faint = Ink with { A = 0.38f };
         DrawArc(compass, 17f, 0f, Mathf.Tau, 32, faint, 1.2f, antialiased: true);
         for (var i = 0; i < 4; i++)
@@ -262,6 +363,26 @@ internal sealed partial class RouteMapCanvas : Control
         // 地図の縁の二重線。
         DrawRect(area.Grow(-5f), Ink with { A = 0.45f }, filled: false, width: 1.5f);
         DrawRect(area.Grow(-10f), Ink with { A = 0.18f }, filled: false, width: 1f);
+    }
+
+    /// <summary>チャプターの始まりの縦線と、上端の帯。最後の次はエリアボス。</summary>
+    private void DrawChapterHeader(int chapter)
+    {
+        var isFinal = chapter > RunRules.ChapterCount;
+        var color = isFinal ? MenuUi.Warning : (_currentColumn / RunRules.StagesPerChapter) + 1 == chapter ? MenuUi.Gold : Ink;
+        var start = chapter == 1 ? 14f : GetChapterEndX(chapter - 1);
+        var end = isFinal ? Size.X - 14f : GetChapterEndX(chapter);
+        if (chapter > 1)
+        {
+            DrawLine(new Vector2(start, 12f), new Vector2(start, Size.Y - 12f), Ink with { A = 0.3f }, 1.5f);
+        }
+
+        // 右端を燕尾に切った帯と、チャプターの終わりまで続く細い線。
+        DrawLine(new Vector2(start, 23f), new Vector2(end - 8f, 23f), color with { A = 0.3f }, 1.2f);
+        DrawColoredPolygon([new(start, 13f), new(start + 92f, 13f), new(start + 84f, 23f), new(start + 92f, 33f), new(start, 33f)], color.Darkened(0.62f));
+        DrawRect(new Rect2(start, 13f, 4f, 20f), color);
+        var font = GetThemeDefaultFont();
+        DrawString(font, new Vector2(start + 6f, 23f + ((font.GetAscent(15) - font.GetDescent(15)) * 0.5f)), isFinal ? "FINAL" : $"CH.{chapter}", HorizontalAlignment.Center, 78f, 15, color.Lightened(0.25f));
     }
 
     private void DrawContour(Vector2 center, float radius, float seed)
@@ -277,13 +398,18 @@ internal sealed partial class RouteMapCanvas : Control
         DrawPolyline(points, Ink with { A = 0.1f }, 1.4f, antialiased: true);
     }
 
-    private float GetColumnX(int column)
+    private static float GetColumnX(int column) =>
+        FirstColumnX + (column * ColumnGap) + (column / RunRules.StagesPerChapter * ChapterGap);
+
+    /// <summary>チャプターの最後の列と次の列の間の、道の真ん中のX座標。</summary>
+    private static float GetChapterEndX(int chapter)
     {
-        var (first, last) = _columnCount > 4 ? (72f, 96f) : (92f, 104f);
-        return Mathf.Lerp(first, Size.X - last, column / (float)(_columnCount - 1));
+        var next = chapter * RunRules.StagesPerChapter;
+        var nextRadius = next == ColumnCount - 1 ? AreaBossRadius : NodeRadius;
+        return (GetColumnX(next - 1) + LargeBossRadius + GetColumnX(next) - nextRadius) * 0.5f;
     }
 
-    private void AddNode(int column, int row, int rowCount, NodeKind kind, RouteNodeState state, bool isCurrent = false)
+    private void AddNode(int column, int row, int rowCount, NodeKind kind, RouteNodeState state, bool isCurrent = false, int slot = -1)
     {
         var radius = kind switch
         {
@@ -291,9 +417,9 @@ internal sealed partial class RouteMapCanvas : Control
             NodeKind.AreaBoss => AreaBossRadius,
             _ => NodeRadius,
         };
-        var center = new Vector2(GetColumnX(column), (Size.Y * 0.5f) + 8f + ((row - ((rowCount - 1) * 0.5f)) * RowGap));
-        var node = new RouteMapNode(kind, state, row, column, center, radius, isCurrent) { Name = $"Node{column + 1}_{row + 1}" };
-        node.Pressed += () => NodePressed?.Invoke(row);
+        var center = new Vector2(GetColumnX(column), MiddleRowY + ((row - ((rowCount - 1) * 0.5f)) * RowGap));
+        var node = new RouteMapNode(kind, state, row, slot, column, center, radius, isCurrent, GetAppearDelay(column)) { Name = $"Node{column + 1}_{row + 1}" };
+        node.Pressed += () => NodePressed?.Invoke(slot);
         node.MouseEntered += () => SetHovered(node);
         node.MouseExited += () =>
         {
@@ -311,6 +437,9 @@ internal sealed partial class RouteMapCanvas : Control
         AddChild(node);
     }
 
+    /// <summary>現在地から近い列ほど先に現れる。遠い列も待たせすぎないよう頭打ちにする。</summary>
+    private float GetAppearDelay(int column) => Mathf.Min(Mathf.Abs(column - _currentColumn) * 0.05f, 0.25f);
+
     private void SetHovered(RouteMapNode? node)
     {
         Hovered = node;
@@ -321,15 +450,17 @@ internal sealed partial class RouteMapCanvas : Control
 /// <summary>地図の上の1つのノード。円形の紋章に、進み具合を示す輪・印・キー番号を重ねる。</summary>
 internal sealed partial class RouteMapNode : Button
 {
-    private readonly bool _isCurrent;
-    private readonly int _column;
+    /// <summary>現れ終えて、動きのないノードの処理を止めるまでの秒数。</summary>
+    private const float SettleSeconds = 1f;
+
+    private readonly float _delay;
     private float _age;
 
-    public RouteMapNode(NodeKind kind, RouteNodeState state, int slot, int column, Vector2 center, float radius, bool isCurrent)
+    public RouteMapNode(NodeKind kind, RouteNodeState state, int lane, int slot, int column, Vector2 center, float radius, bool isCurrent, float delay)
     {
         var look = NodeLook.Get(kind);
-        (Kind, State, Slot, Center, Radius, Tint) = (kind, state, slot, center, radius, look.Color);
-        (_isCurrent, _column) = (isCurrent, column);
+        (Kind, State, Lane, Slot, Center, Radius, Tint) = (kind, state, lane, slot, center, radius, look.Color);
+        (Column, IsCurrent, _delay) = (column, isCurrent, delay);
         Flat = true;
         FocusMode = FocusModeEnum.None;
         Size = Vector2.One * radius * 2f;
@@ -361,7 +492,15 @@ internal sealed partial class RouteMapNode : Button
 
     public RouteNodeState State { get; }
 
-    /// <summary>同じ列の中での位置。選べるノードなら、行き先の位置と同じ。</summary>
+    /// <summary>地図の列（0 が 1-1）。</summary>
+    public int Column { get; }
+
+    public bool IsCurrent { get; }
+
+    /// <summary>同じ列の中での位置。</summary>
+    public int Lane { get; }
+
+    /// <summary>行き先の位置（0〜2）。選べないノードなら -1。</summary>
     public int Slot { get; }
 
     /// <summary>地図の上での中心。</summary>
@@ -382,13 +521,18 @@ internal sealed partial class RouteMapNode : Button
         {
             _age += (float)delta;
             Animate((float)delta);
+            if (_age > SettleSeconds && State != RouteNodeState.Selectable && !IsCurrent)
+            {
+                Scale = Vector2.One;
+                SetProcess(false);
+            }
         }
     }
 
-    /// <summary>左の列から順に浮かび上がらせ、選べるノードは脈打たせる。</summary>
+    /// <summary>現在地に近い列から順に浮かび上がらせ、選べるノードは脈打たせる。</summary>
     private void Animate(float delta)
     {
-        var shown = Mathf.SmoothStep(0f, 1f, Mathf.Clamp((_age - (_column * 0.05f)) / 0.2f, 0f, 1f));
+        var shown = Mathf.SmoothStep(0f, 1f, Mathf.Clamp((_age - _delay) / 0.2f, 0f, 1f));
         var target = State != RouteNodeState.Selectable ? 1f : IsHovered() ? 1.17f : 1f + (0.025f * Mathf.Sin(_age * 4.2f));
         Scale = Vector2.One * (delta <= 0f ? 0.85f : Mathf.Lerp(Scale.X, target, 1f - Mathf.Exp(-16f * delta)));
         Modulate = State == RouteNodeState.Skipped ? new Color(0.55f, 0.55f, 0.6f, 0.38f * shown) : Colors.White with { A = shown };
@@ -416,7 +560,7 @@ internal sealed partial class RouteMapNode : Button
             DrawCheck(center + new Vector2(Radius * 0.72f, Radius * 0.72f));
         }
 
-        if (_isCurrent)
+        if (IsCurrent)
         {
             DrawCurrentMarker(new Vector2(center.X, center.Y - Radius - 8f + (2.5f * Mathf.Sin(_age * 3f))));
         }

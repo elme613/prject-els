@@ -64,9 +64,6 @@ public partial class LineCameraRig : Node3D
     private const int HeavyHitTicks = 10;
     private const int HeaviestHitTicks = 36;
 
-    /// <summary>地続き遷移時にカメラのワールド位置を保ったまま論理座標だけずらす。</summary>
-    public void ShiftS(float deltaS) => _s += deltaS;
-
     /// <summary>補間なしで追従対象の正面へ移動する。</summary>
     public void Snap(Stage3D stage, float s, float y)
     {

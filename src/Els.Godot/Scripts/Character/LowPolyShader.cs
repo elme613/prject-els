@@ -3,7 +3,8 @@ using Godot;
 namespace Els.Game.Character;
 
 /// <summary>
-/// 手塗りフィギュア風のシェーダー。頂点カラーに淡い塗りムラを重ね、影は黒ではなく青紫へ寄せる。
+/// ジオラマ模型風のシェーダー。頂点カラーに塗りムラと、粘土・石・木の細かな手触りを重ね、影は黒ではなく青紫〜深緑へ寄せる。
+/// 影の側の色は環境光（IRRADIANCE）として渡すので、SSAO の隙間影がそのまま乗る。
 /// 頂点カラーのアルファが0.3の面は、暗い所でも自分で光る（天使の輪や水晶）。
 /// 頂点カラーのアルファが0.7の面は首や手足の肌、1の面は顔。どちらも塗りムラを付けず、影も浅くしてつるんと見せる。
 /// 顔テクスチャを重ねるのは顔の面だけ。
@@ -20,22 +21,45 @@ internal static class LowPolyShader
     private static readonly StringName OutlineColor = "outline_color";
     private static readonly StringName OutlineWidth = "outline_width";
     private static readonly StringName DimExempt = "dim_exempt";
+    private static readonly StringName WoodGrain = "wood_grain";
+    private static readonly StringName ColorDepth = "color_depth";
+    private static readonly StringName MossAmount = "moss_amount";
+    private static readonly StringName Sheen = "sheen";
     private static readonly StringName GlitchAmount = "glitch_amount";
     private static readonly StringName GlitchTime = "glitch_time";
     private static readonly StringName GlitchOrigin = "glitch_origin";
 
     private const string Code = """
         shader_type spatial;
-        render_mode cull_disabled, ambient_light_disabled, specular_disabled;
+        render_mode cull_disabled, specular_disabled;
 
         // 暗転の明るさ（1で通常、0で真っ暗）。背景だけに効かせ、キャラクターは dim_exempt で除く。
         global uniform float freeze_dim;
         uniform float dim_exempt : hint_range(0.0, 1.0) = 0.0;
 
-        uniform vec3 shadow_tint : source_color = vec3(0.70, 0.64, 0.80);
-        uniform vec3 light_tint : source_color = vec3(1.0, 0.93, 0.79);
-        uniform float light_strength = 0.60;
+        // 影の側の色（リニア）。上を向いた面は空の淡い青、下を向いた面は日なたの地面から回る暖かい照り返し。
+        uniform vec3 sky_shade = vec3(0.325, 0.35, 0.42);
+        uniform vec3 ground_shade = vec3(0.30, 0.245, 0.175);
+
+        // 隙間影（SSAO）の中にも必ず残す、回り込んだ光の割合。
+        const float GAP_FILL = 0.3;
+
+        // 肌は沈ませず、赤みを残した暖かい影にする。
+        uniform vec3 skin_shade = vec3(0.50, 0.385, 0.385);
+        uniform float light_strength = 1.0;
         uniform float paint_scale = 1.0;
+
+        // 塗りの深さ。上げるほど中間の色が濃く沈み、背景の淡い色を模型らしい発色にする。
+        uniform float color_depth = 1.0;
+
+        // 茶色の面へ付ける木目の強さ。
+        uniform float wood_grain : hint_range(0.0, 1.0) = 0.0;
+
+        // 上を向いた石の面に、まだらに乗せる苔の量。
+        uniform float moss_amount : hint_range(0.0, 1.0) = 0.0;
+
+        // 塗装した木・磨かれた石・葉の、粗く柔らかい照り。0 で完全なつや消し。
+        uniform float sheen : hint_range(0.0, 1.0) = 0.0;
         uniform sampler2D face_texture : source_color, hint_default_transparent, filter_linear_mipmap_anisotropic, repeat_disable;
         uniform vec3 heat_color : source_color = vec3(1.0, 0.35, 0.24);
         uniform float heat_amount : hint_range(0.0, 1.0) = 0.0;
@@ -52,20 +76,42 @@ internal static class LowPolyShader
         // 面の種類。0 = 通常、0.3 = 光る面、0.7 = 体の肌、1 = 顔。
         varying float face_mask;
 
+        // 照りの強さ（x）と鋭さ（y）。素材ごとに fragment で決め、light で使う。
+        varying vec2 polish;
+
         float hash(vec3 p) {
             p = fract(p * 0.3183099 + 0.1);
             p *= 17.0;
             return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
         }
 
-        float noise(vec3 p) {
+        // x に値（0〜1）、yzw にその勾配。勾配は表面の細かな凹凸に使う。
+        vec4 noise(vec3 p) {
             vec3 i = floor(p);
             vec3 f = fract(p);
-            f = f * f * (3.0 - 2.0 * f);
-            return mix(
-                mix(mix(hash(i), hash(i + vec3(1, 0, 0)), f.x), mix(hash(i + vec3(0, 1, 0)), hash(i + vec3(1, 1, 0)), f.x), f.y),
-                mix(mix(hash(i + vec3(0, 0, 1)), hash(i + vec3(1, 0, 1)), f.x), mix(hash(i + vec3(0, 1, 1)), hash(i + vec3(1, 1, 1)), f.x), f.y),
-                f.z);
+            vec3 u = f * f * (3.0 - 2.0 * f);
+            vec3 du = 6.0 * f * (1.0 - f);
+            float a = hash(i);
+            float b = hash(i + vec3(1, 0, 0));
+            float c = hash(i + vec3(0, 1, 0));
+            float d = hash(i + vec3(1, 1, 0));
+            float e = hash(i + vec3(0, 0, 1));
+            float g = hash(i + vec3(1, 0, 1));
+            float h = hash(i + vec3(0, 1, 1));
+            float j = hash(i + vec3(1, 1, 1));
+            float k1 = b - a;
+            float k2 = c - a;
+            float k3 = e - a;
+            float k4 = a - b - c + d;
+            float k5 = a - c - e + h;
+            float k6 = a - b - e + g;
+            float k7 = -a + b + c - d + e - g - h + j;
+            return vec4(
+                a + k1 * u.x + k2 * u.y + k3 * u.z + k4 * u.x * u.y + k5 * u.y * u.z + k6 * u.z * u.x + k7 * u.x * u.y * u.z,
+                du * vec3(
+                    k1 + k4 * u.y + k6 * u.z + k7 * u.y * u.z,
+                    k2 + k5 * u.z + k4 * u.x + k7 * u.z * u.x,
+                    k3 + k6 * u.x + k5 * u.y + k7 * u.x * u.y));
         }
 
         void vertex() {
@@ -89,20 +135,72 @@ internal static class LowPolyShader
         }
 
         void fragment() {
-            vec3 base = pow(COLOR.rgb, vec3(2.2));
+            // MSAA では、面の縁の頂点カラーがわずかに負へ外挿される。pow が NaN になり、グローで白い玉に広がるのを防ぐ。
+            vec3 base = pow(max(COLOR.rgb, vec3(0.0)), vec3(2.2));
+            polish = vec2(0.0, 8.0);
 
             if (face_mask > 0.5) {
                 // 肌はつるんとした無地にし、顔の面だけ、絵の色をそのまま重ねる。
                 vec4 face = texture(face_texture, UV);
                 base = mix(base, face.rgb, face.a * step(0.85, face_mask));
             } else {
-                // 彩度をわずかに落とし、絵の具らしいレトロな発色にする。
-                base = mix(vec3(dot(base, vec3(0.3, 0.55, 0.15))), base, 0.86);
+                // 葉や苔は彩度ごと深くし、木・土・石は赤く焼けないよう明るさだけを沈める。
+                float leafy = smoothstep(-0.03, 0.04, base.g - base.r);
+                float value = max(dot(base, vec3(0.3, 0.55, 0.15)), 0.001);
+                base = mix(base * pow(value, color_depth - 1.0), pow(base, vec3(color_depth)), leafy);
 
-                // 絵の具の溜まりのような、面をまたぐ淡い塗りムラ。
-                float paint = noise(local_position * 26.0 * paint_scale + 40.0) * 0.6
-                    + noise(local_position * 61.0 * paint_scale + 90.0) * 0.4 - 0.5;
-                base *= 1.0 + paint * 0.28;
+                // 絵の具の溜まりのような面をまたぐ塗りムラと、模型の地肌の細かな粒。遠くではちらつく前に消す。
+                vec3 p = local_position * paint_scale;
+                float texel = length(fwidth(p));
+                vec4 broad = noise(p * 26.0 + 40.0);
+                vec4 fine = noise(p * 61.0 + 90.0);
+                vec4 grit = noise(p * 190.0 + 17.0);
+                float fine_fade = 1.0 - smoothstep(0.35, 1.1, texel * 61.0);
+                float grit_fade = 1.0 - smoothstep(0.3, 0.9, texel * 190.0);
+                float paint = (broad.x - 0.5) * 0.24 + (fine.x - 0.5) * 0.15 * fine_fade + (grit.x - 0.5) * 0.13 * grit_fade;
+                vec3 bump = broad.yzw * 0.05 + fine.yzw * 0.075 * fine_fade + grit.yzw * 0.06 * grit_fade;
+
+                float wood = smoothstep(0.10, 0.22, base.r - base.b) * smoothstep(1.3, 1.6, base.r / max(base.g, 0.001)) * wood_grain;
+                float footprint = length(fwidth(local_position));
+                if (wood > 0.0) {
+                    // 茶色の面だけに、UV で渡された材の長手へ流れる木目を入れる。
+                    vec3 axis = vec3(UV.x, sqrt(max(1.0 - dot(UV, UV), 0.0)), UV.y);
+                    float along = dot(local_position, axis);
+                    vec3 across = local_position - axis * along;
+                    float warp = noise(local_position * 1.7).x;
+
+                    // 広い年輪の帯の縁に細い筋を走らせ、近くではさらに細かな繊維を見せる。
+                    float rings = noise(across * 8.0 + axis * along * 0.55 + warp * 1.3).x * 5.0;
+                    float line = abs(fract(rings) - 0.5) * 2.0;
+                    float line_fade = 1.0 - smoothstep(0.5, 1.4, footprint * 42.0);
+                    vec4 fiber = noise(across * 46.0 + axis * along * 2.2 + warp * 2.0);
+                    float fiber_fade = 1.0 - smoothstep(0.35, 1.1, footprint * 46.0);
+                    float streak = noise(across * 17.0 + axis * along * 0.8 + 7.0).x - 0.5;
+                    paint = paint * mix(1.0, 0.55, wood) + wood * (streak * 0.55
+                        - (1.0 - smoothstep(0.0, 0.34, line)) * 0.30 * line_fade + (fiber.x - 0.5) * 0.24 * fiber_fade);
+                    bump += (fiber.yzw - axis * dot(fiber.yzw, axis)) * 0.07 * wood * fiber_fade;
+                    polish = mix(polish, vec2(0.85, 15.0), wood);
+                }
+
+                base *= 1.0 + paint;
+
+                float high = max(base.r, max(base.g, base.b));
+                float stone = (1.0 - smoothstep(0.48, 0.64, 1.0 - min(base.r, min(base.g, base.b)) / max(high, 0.001))) * (1.0 - step(0.5, polish.x));
+                polish = mix(polish, vec2(0.55, 22.0), stone);
+                polish = mix(polish, vec2(0.4, 7.0), leafy * (1.0 - stone));
+                if (moss_amount * stone > 0.0) {
+                    // 石の上面へ、ふちのぼけた苔を盛る。白い水玉など、明るすぎる面は避ける。
+                    float top = smoothstep(0.35, 0.8, (INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).y);
+                    vec4 clump = noise(local_position * 7.5 + 5.0);
+                    float patch_shape = noise(local_position * 1.55 + 61.0).x * 0.62 + clump.x * 0.26 + fine.x * 0.12;
+                    float moss = smoothstep(0.60, 0.72, patch_shape) * top * stone * (1.0 - smoothstep(0.62, 0.75, high)) * moss_amount;
+                    base = mix(base, vec3(0.165, 0.205, 0.042) * (0.72 + clump.x * 0.55 + (fine.x - 0.5) * 0.4), moss * 0.88);
+                    bump += (clump.yzw * 0.10 + fine.yzw * 0.10 * fine_fade) * moss;
+                    polish.x *= 1.0 - moss;
+                }
+
+                vec3 tilt = mat3(VIEW_MATRIX) * normalize(mat3(MODEL_MATRIX) * (bump + vec3(1e-5))) * length(bump);
+                NORMAL = normalize(NORMAL - (tilt - NORMAL * dot(tilt, NORMAL)));
             }
 
             // 被弾フラッシュは、急降下の発色より優先する。
@@ -111,14 +209,27 @@ internal static class LowPolyShader
             ALBEDO = mix(base, glow_color, glow * 0.48);
             ROUGHNESS = 1.0;
 
-            // 影の側の色。上を向いた面ほど空の光でわずかに明るい。
-            float sky = (INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).y * 0.5 + 0.5;
-            vec3 ambient = shadow_tint * mix(0.54, 0.74, sky);
+            SPECULAR = 0.0;
 
-            // 肌の影は、赤みを残した暖かい色にする。
-            ambient = mix(ambient, vec3(0.53, 0.43, 0.465), step(0.5, face_mask));
+            // 影の側の色。環境光として渡し、SSAO で隙間と接地面を沈ませる。肌は隙間影で汚れないよう自前の明るさで出す。
             float dim = mix(freeze_dim, 1.0, dim_exempt);
-            EMISSION = (ALBEDO * ambient + glow_color * glow * 0.2) * dim;
+            float skin = step(0.5, face_mask);
+            float up = (INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).y;
+            vec3 ambient = mix(ground_shade, sky_shade, smoothstep(-0.9, 0.9, up));
+
+            // キャラクターは、帽子や笠の影に入った顔まで読めるよう、影をわずかに浅くする。
+            ambient *= 1.0 + 0.22 * dim_exempt;
+
+            // 暗転中は太陽も落ちるので、その分だけキャラクターの環境光を補い、闇の中でも形と色を読ませる。
+            ambient = mix(ambient, vec3(0.62, 0.58, 0.68) * mix(0.75, 1.1, up * 0.5 + 0.5), (1.0 - freeze_dim) * dim_exempt);
+            float fill = GAP_FILL * (1.0 - dim_exempt);
+            IRRADIANCE = vec4(ambient * (1.0 - skin) * (1.0 - fill) * dim, 1.0);
+            EMISSION = (ALBEDO * (skin_shade * skin + ambient * (1.0 - skin) * fill) + glow_color * glow * 0.2) * dim;
+
+            // ほのかなリムライト。輪郭線の代わりに、キャラクターを背景から浮き立たせる。地面が一面に白むのを避け、上面では弱める。
+            float rim = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0) * (0.45 + 0.55 * clamp(up + 0.4, 0.0, 1.0));
+            rim *= mix(0.10 * (1.0 - smoothstep(0.5, 0.9, up)), 0.34, dim_exempt) * (1.0 - skin * 0.6);
+            EMISSION += (ALBEDO * 0.7 + 0.12) * vec3(1.0, 0.95, 0.84) * rim * dim;
 
             // 光る面。白く飛ばさず、色を保ったまま少しだけグローに掛ける。
             float glowing = step(0.15, face_mask) * step(face_mask, 0.5);
@@ -147,16 +258,27 @@ internal static class LowPolyShader
         }
 
         void light() {
-            float half_lambert = dot(NORMAL, LIGHT) * 0.5 + 0.5;
-            float ramp = smoothstep(0.38, 0.68, half_lambert) * 0.72 + half_lambert * 0.28;
-            float shade = 0.12;
-            if (face_mask > 0.5) {
-                // 頬の丸みと、帽子や前髪の落ち影をほんのり見せる。目元が沈まないよう、ほかの面より影を浅くする。
-                ramp = mix(0.26, 0.84, smoothstep(0.45, 0.88, half_lambert));
-                shade = 0.22;
+            float facing = dot(NORMAL, LIGHT);
+            float dim = mix(freeze_dim, 1.0, dim_exempt);
+            if (!LIGHT_IS_DIRECTIONAL) {
+                // 結晶や爆発の照り返し。届かない所には何も足さず、光源のすぐそばでも白く飛ばさない。
+                float reach = ATTENUATION / (1.0 + ATTENUATION * 1.2);
+                DIFFUSE_LIGHT += clamp(facing * 0.7 + 0.3, 0.0, 1.0) * reach * LIGHT_COLOR / PI * dim;
+            } else {
+                // 面ごとの傾きの差を残しつつ、明暗の境目をはっきりさせる。
+                float ramp = mix(smoothstep(-0.05, mix(0.55, 0.4, dim_exempt), facing), max(facing, 0.0), 0.5);
+                float shade = 0.0;
+                if (face_mask > 0.5) {
+                    // 頬の丸みと、帽子や前髪の落ち影をほんのり見せる。目元が沈まないよう、ほかの面より影を浅くする。
+                    ramp = mix(0.26, 0.74, smoothstep(0.45, 0.88, facing * 0.5 + 0.5));
+                    shade = 0.3;
+                }
+                DIFFUSE_LIGHT += ramp * mix(shade, 1.0, ATTENUATION) * LIGHT_COLOR / PI * light_strength * dim;
+
+                // 粗い照り。面の傾きで強さが変わり、木・石・葉の手触りの差になる。
+                float gloss = pow(max(dot(NORMAL, normalize(LIGHT + VIEW)), 0.0), polish.y) * polish.x * sheen;
+                SPECULAR_LIGHT += gloss * smoothstep(0.0, 0.3, facing) * ATTENUATION * LIGHT_COLOR / PI * 0.16 * dim;
             }
-            DIFFUSE_LIGHT += ramp * mix(shade, 1.0, ATTENUATION) * light_tint * LIGHT_COLOR / PI * light_strength
-                * mix(freeze_dim, 1.0, dim_exempt);
         }
         """;
 
@@ -192,11 +314,20 @@ internal static class LowPolyShader
 
     /// <param name="paintScale">塗りムラの細かさ。遠くに置く大きな物ほど下げて、ちらつかない大きな筆致にする。</param>
     /// <param name="dimExempt">暗転で暗くしないか。キャラクターと飛び道具は true、背景は false。</param>
-    public static ShaderMaterial CreateMaterial(float paintScale = 1f, bool dimExempt = false)
+    /// <param name="woodGrain">茶色の面へ付ける木目の強さ（0〜1）。木の足場などの背景だけに使う。</param>
+    /// <param name="colorDepth">塗りの深さ。1 で頂点カラーのまま、上げるほど濃い発色になる。</param>
+    /// <param name="moss">上を向いた石の面へまだらに乗せる苔の量（0〜1）。</param>
+    /// <param name="sheen">木・石・葉の粗く柔らかい照りの強さ（0〜1）。</param>
+    public static ShaderMaterial CreateMaterial(
+        float paintScale = 1f, bool dimExempt = false, float woodGrain = 0f, float colorDepth = 1f, float moss = 0f, float sheen = 0f)
     {
         var material = new ShaderMaterial { Shader = _shader ??= new Shader { Code = Code } };
         material.SetShaderParameter(PaintScale, paintScale);
         material.SetShaderParameter(DimExempt, dimExempt ? 1f : 0f);
+        material.SetShaderParameter(WoodGrain, woodGrain);
+        material.SetShaderParameter(ColorDepth, colorDepth);
+        material.SetShaderParameter(MossAmount, moss);
+        material.SetShaderParameter(Sheen, sheen);
         material.NextPass = new ShaderMaterial { Shader = _outlineShader ??= new Shader { Code = OutlineCode } };
         return material;
     }

@@ -150,6 +150,7 @@ public partial class EnemyView3D : Node3D
                 Position = Vector3.Up * (core.Y + 1f),
             };
             back.AddChild(_chance);
+            ViewParts.FitFocus(_chance);
         }
 
         _boxes = new CombatBoxView3D { Name = "CombatBoxes", Visible = false };
@@ -502,6 +503,7 @@ public partial class EnemyView3D : Node3D
         var size = new Vector2(BarWidth, BarHeight);
         var backMesh = new QuadMesh { Size = size + (Vector2.One * 0.05f) };
         var backMaterial = CreateBarMaterial(new Color("20242c"), 0);
+        backMaterial.NextPass = ViewParts.CreateFocusMaterial();
         var frame = ViewParts.AddMesh(root, "BarBack", backMesh, backMaterial, Vector3.Zero);
         var hpFrame = ViewParts.AddMesh(root, "HpBack", backMesh, backMaterial, Vector3.Up * HpBarOffsetY);
         _hpFill = ViewParts.AddMesh(root, "HpFill", new QuadMesh { Size = size }, CreateBarMaterial(HpColor, 1), Vector3.Zero);

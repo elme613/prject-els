@@ -40,9 +40,6 @@ public sealed class RunRules
     /// <summary>イベントで得るシャード。</summary>
     public const int EventShards = 15;
 
-    /// <summary>ルート分岐に並ぶ行き先の最大数。</summary>
-    public const int MaxRoutes = 3;
-
     private readonly FighterSpec _playerSpec;
 
     /// <summary>ステージごとの地形と、敵（雑魚・ボス）の性能。並びは通し番号の順。</summary>
@@ -140,14 +137,6 @@ public sealed class RunRules
         }
 
         return generated;
-    }
-
-    /// <summary>上ルート分岐からシームレスに接続したステージ用に、着陸デッキ＋下り坂を含めた足場でそのフロアのマップを上書きする。</summary>
-    public LineMap SetStagePlatforms(uint seed, int floor, IReadOnlyList<PlatformDef> platforms, MidSplitDef? midSplit = null)
-    {
-        var updated = _maps[floor - 1].WithPlatforms(platforms, midSplit);
-        _generatedMaps[(seed, floor)] = updated;
-        return updated;
     }
 
     /// <summary>クリアタイム・最大コンボ・被ダメージを各3点で採点し、合計で評価を決める。</summary>

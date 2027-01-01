@@ -185,11 +185,7 @@ public partial class BattleRunner
     {
         if (_run is { Run.IsFinished: false } run)
         {
-            ChangeFloor(run, () =>
-            {
-                _chosenStage2Slot = null;
-                return RunSim.DebugJumpToStage(_runRules, run, chapter, stage, isAreaBoss);
-            });
+            ChangeFloor(run, () => RunSim.DebugJumpToStage(_runRules, run, chapter, stage, isAreaBoss));
         }
     }
 
