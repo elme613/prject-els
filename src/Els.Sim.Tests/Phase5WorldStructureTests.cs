@@ -145,6 +145,28 @@ public class Phase5WorldStructureTests
         }
     }
 
+    [Fact]
+    public void PreviewRoutes_MatchesActualRolls_ForEveryChapter()
+    {
+        var preview = new NodeKind[RunRules.MaxRoutes];
+        for (var seed = 0u; seed < 20; seed++)
+        {
+            for (var chapter = 1; chapter <= RunRules.ChapterCount; chapter++)
+            {
+                for (var fromStage = 1; fromStage <= 2; fromStage++)
+                {
+                    // 先読みは、そのステージへ着く前でも種とチャプターだけで決まる。
+                    var count = RunSim.PreviewRoutes(seed, chapter, fromStage, preview);
+                    var r = new Run(seed).Jump(chapter, fromStage).Clear().Wipeout();
+                    Assert.True(r.Now.IsAwaitingRoute);
+                    Assert.Equal(
+                        preview.Take(count),
+                        Enumerable.Range(0, r.Now.RouteCount).Select(i => r.Now.GetRouteNode(i)!.Value));
+                }
+            }
+        }
+    }
+
     [Theory]
     [InlineData(NodeKind.Battle)]
     [InlineData(NodeKind.EliteBoss)]

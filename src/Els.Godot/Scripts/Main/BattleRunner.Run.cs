@@ -27,12 +27,13 @@ public partial class BattleRunner
     private SpecialNodeOverlay _node = null!;
     private RunResultOverlay _result = null!;
     private ScreenFader _floorFader = null!;
+    private GlitchTransition _glitchTransition = null!;
     private RunRules _runRules = null!;
 
     /// <summary>進行中のラン。練習場とオンラインでは null。<see cref="_current"/> と <see cref="_projectiles"/> は、この中の配列をそのまま指す。</summary>
     private RunSnapshot? _run;
 
-    /// <summary>次のフロアへ移る暗転の途中か。明るくなり始めるまで戦闘を進めない。</summary>
+    /// <summary>次のフロアへ移る幕が閉じている途中か。開き始めるまで戦闘を進めず、元のフロアを映しておく。</summary>
     private bool _isChangingFloor;
 
     /// <summary>このランの報酬を受け取ったか。2度受け取らないよう、決着の瞬間に1度だけ計算する。</summary>
@@ -48,7 +49,12 @@ public partial class BattleRunner
     private int _wipeoutSlowFactor = 1;
     private int _wipeoutSlowSubTick;
     private bool _wipeoutDimActive;
-    private LineMap? _routeSelectMap;
+
+    /// <summary>今のチャプターの X-2 で選んだ行き先の位置。まだ選んでいなければ null。</summary>
+    private int? _chosenStage2Slot;
+
+    /// <summary>画面に映しているフロア。特殊ノードへは背景を変えずに進むので、ランのフロアより遅れることがある。</summary>
+    private int _shownFloor;
     private MetaProgress _metaBefore;
     private RunReward _reward;
 
@@ -80,6 +86,8 @@ public partial class BattleRunner
         // カード選択と結果より手前、オプションより奥に置く。
         _floorFader = new ScreenFader { Name = "FloorFader", Layer = 40, Duration = 0.22f };
         AddChild(_floorFader);
+        _glitchTransition = new GlitchTransition { Name = "GlitchTransition", Layer = 40 };
+        AddChild(_glitchTransition);
         AddRunJumps();
     }
 
@@ -120,15 +128,14 @@ public partial class BattleRunner
     private void LeaveRun()
     {
         _run = null;
+        _glitchTransition.Cancel();
         _isChangingFloor = false;
         _isRewarded = false;
         _wipeoutTicks = 0;
         _wipeoutSlowFactor = 1;
         _wipeoutSlowSubTick = 0;
         _wipeoutDimActive = false;
-        _routeSelectMap = null;
-        _routeFork.Clear();
-        _specialStage.Clear();
+        _chosenStage2Slot = null;
         ResetGlitch();
         ShowBoss(NodeKind.EliteBoss);
         Stage.ResetToDefaultStage();
@@ -153,9 +160,12 @@ public partial class BattleRunner
         _wipeoutSlowFactor = 1;
         _wipeoutSlowSubTick = 0;
         _wipeoutDimActive = false;
-        _routeSelectMap = null;
-        _routeFork.Clear();
-        _specialStage.Clear();
+        _shownFloor = run.Run.Floor;
+        if (run.Run.Stage == 1)
+        {
+            _chosenStage2Slot = null;
+        }
+
         ResetGlitch();
         ShowBoss(run.Run.Node);
         var floorMap = _runRules.GetActiveMap(run.Run);
@@ -190,19 +200,12 @@ public partial class BattleRunner
 
         if (run.Run.IsPaused)
         {
-            if (run.Run.IsAwaitingRoute)
+            if (run.Run.Floor != _shownFloor)
             {
-                StepPhysicalRouteSelect(run);
-                return;
+                // 背景と違うフロアの地形では動かせないので、そのまま止めておく。
+                HoldFrame();
             }
-
-            if (run.Run.IsInSpecialNode)
-            {
-                StepPhysicalSpecialNode(run);
-                return;
-            }
-
-            if (AdvanceWipeoutSlowTick())
+            else if (AdvanceWipeoutSlowTick())
             {
                 StepDraftBackground(run);
             }
@@ -230,38 +233,31 @@ public partial class BattleRunner
         }
 
         HoldFrame();
-        var wasFinished = run.Run.IsFinished;
-        var (previousFloor, previousSubPhase) = (run.Run.Floor, run.Run.SubPhase);
-        ApplyDebugSettings(ref run.World);
-        RunSim.Step(_runRules, run, ReadInput(), _events, EnemyAiEnabled);
-        if (run.Run.Floor != previousFloor)
+        if (run.Run.SubPhase == RunSubPhase.WipeoutTransition
+            && run.Run.PhaseTicks >= RunRules.WipeoutTicks - 1
+            && run.Run.Stage == RunRules.StagesPerChapter - 1)
         {
-            // WIPEOUT 演出から、暗転を挟まずそのまま次のフロアへ移る。
-            ShowFloor(run);
-            WarpIn();
-            UpdateBgm();
+            // X-3 は次のティックで X-4 へ移るので、進める前に幕を閉じる。行き先やカードの選択へ入る他のステージは、幕を挟まない。
+            ChangeFloor(run, () =>
+            {
+                FinishWipeout(run);
+                return true;
+            });
             return;
         }
 
+        var wasFinished = run.Run.IsFinished;
+        var previousSubPhase = run.Run.SubPhase;
+        ApplyDebugSettings(ref run.World);
+        RunSim.Step(_runRules, run, ReadInput(), _events, EnemyAiEnabled);
         LoadRun(run);
         PlayEvents();
         _hazards.OnTick(run.Hazards);
         UpdateBgm();
         if (run.Run.IsPaused)
         {
-            if (run.Run.IsAwaitingRoute)
-            {
-                StartPhysicalRouteSelect(run);
-            }
-            else if (run.Run.IsInSpecialNode)
-            {
-                StartPhysicalSpecialNode(run);
-            }
-            else
-            {
-                OpenPausedOverlay(run);
-                SwitchWipeoutSlowFactor(WipeoutDraftSlowFactor);
-            }
+            OpenPausedOverlay(run);
+            SwitchWipeoutSlowFactor(WipeoutDraftSlowFactor);
         }
         else if (run.Run.SubPhase == RunSubPhase.WipeoutTransition && previousSubPhase == RunSubPhase.WipeoutTransition)
         {
@@ -291,306 +287,128 @@ public partial class BattleRunner
         }
         else if (run.Run.IsAwaitingRoute)
         {
-            StartPhysicalRouteSelect(run);
+            _route.Open(run.Run, _chosenStage2Slot, run.Fighters[RunRules.Player].Hp, _specs[RunRules.Player].MaxHp, Save!.Meta.Shards);
         }
         else if (run.Run.IsInSpecialNode)
         {
-            StartPhysicalSpecialNode(run);
+            _node.Open(run.Run, run.Fighters[RunRules.Player].Hp, _specs[RunRules.Player].MaxHp, Save!.Meta.Shards);
         }
     }
 
-    /// <summary>X-1 突破後、分岐の手前へワープして出現させ、右端の地上／足場の3D別れ道と看板からルートを選べる状態にする。</summary>
-    private void StartPhysicalRouteSelect(RunSnapshot run)
-    {
-        _wipeoutTicks = 0;
-        _wipeoutSlowFactor = 1;
-        _wipeoutSlowSubTick = 0;
-        _wipeoutDimActive = false;
-        ResetGlitch();
-        _route.Close();
-        _node.Close();
-        _specialStage.Clear();
-        _routeFork.Clear();
-        Stage.ClearRouteBranches();
-
-        var activeMap = _runRules.GetActiveMap(run.Run);
-        var nextStage = run.Run.Stage + 1;
-        var nextPreviewRun = run.Run with { Stage = nextStage };
-        var nextPreviewMap = _runRules.GetActiveMap(nextPreviewRun);
-        var nextPreviewPlayerS = _runRules.GetPlayerStartS(nextPreviewRun.Chapter, nextPreviewRun.Stage, nextPreviewRun.IsAreaBoss);
-
-        _routeSelectMap = RouteFork3D.BuildRouteMap(
-            activeMap, Stage.Map.MaxS, run.Run.RouteCount, out var visualPlatforms, out var forkStartS, out var triggerS, out var endS);
-        Stage.SetPlatforms(_routeSelectMap.Platforms, visualPlatforms);
-        _routeFork.Show(Stage, run.Run, nextPreviewMap, nextPreviewPlayerS, forkStartS, triggerS, endS);
-
-        // 消えたあと、分岐の直前へワープして出現させる。
-        var spawnS = MathF.Max(_routeSelectMap.MinS + 1.5f, forkStartS - 5.2f);
-        ref var player = ref run.Fighters[RunRules.Player];
-        player = FighterState.CreateGrounded(_routeSelectMap, spawnS, _specs[RunRules.Player], facing: 1) with
-        {
-            Tick = player.Tick,
-            Hp = player.Hp,
-            Mp = player.Mp,
-            SkillCd0 = player.SkillCd0,
-            SkillCd1 = player.SkillCd1,
-            SkillCd2 = player.SkillCd2,
-            SkillCd3 = player.SkillCd3,
-            MotivationStacks = player.MotivationStacks,
-            MotivationGauge = player.MotivationGauge,
-            SeriousModeTimer = player.SeriousModeTimer,
-            PrevButtons = ReadInput().Buttons,
-        };
-
-        LoadRun(run);
-        _dungeon.ActiveMaxS = _routeSelectMap.MaxS;
-        HoldFrame();
-        SnapView(_localPlayer);
-        WarpIn();
-    }
-
-    /// <summary>物理ルート選択中の1ティック。プレイヤーを操作して右端のゲート（地上 / 1段目 / 2段目）へ入ると地続きで次へ進む。</summary>
-    private void StepPhysicalRouteSelect(RunSnapshot run)
-    {
-        if (_routeSelectMap is null)
-        {
-            StartPhysicalRouteSelect(run);
-        }
-
-        HoldFrame();
-        ref var player = ref run.Fighters[RunRules.Player];
-        var savedHp = player.Hp;
-        var savedMp = player.Mp;
-        var savedCd0 = player.SkillCd0;
-        var savedCd1 = player.SkillCd1;
-        var savedCd2 = player.SkillCd2;
-        var savedCd3 = player.SkillCd3;
-
-        Span<InputFrame> inputs = stackalloc InputFrame[RunRules.FighterCount];
-        inputs.Clear();
-        inputs[RunRules.Player] = ReadInput();
-        CombatWorld.Step(run.Fighters, inputs, _specs, _routeSelectMap!, _events, ref run.World, run.Projectiles);
-
-        player.Hp = savedHp;
-        player.Mp = savedMp;
-        player.SkillCd0 = savedCd0;
-        player.SkillCd1 = savedCd1;
-        player.SkillCd2 = savedCd2;
-        player.SkillCd3 = savedCd3;
-
-        LoadRun(run);
-        _dungeon.ActiveMaxS = _routeSelectMap!.MaxS;
-        PlayEvents();
-
-        if (player.S >= _routeFork.TriggerS)
-        {
-            var slot = RouteFork3D.GetSlotForHeight(player.Y, _routeSelectMap.GroundY, run.Run.RouteCount);
-            if (run.Run.GetRouteNode(slot) is { } chosen)
-            {
-                BattleHud.Flash(NodeLook.Get(chosen).Color);
-            }
-
-            EnterSeamlessRoute(run, slot, _previous[_localPlayer].S, player);
-        }
-    }
-
-    /// <summary>分岐ゲートを通過した先へワープせずそのまま地続きで接続する（事前生成済みの地形・目印をそのまま活かす）。</summary>
-    private void EnterSeamlessRoute(RunSnapshot run, int slot, float previousS, FighterState crossingPlayer)
-    {
-        var triggerS = _routeFork.TriggerS;
-        var crossingS = crossingPlayer.S;
-        var stepDeltaS = crossingS - previousS;
-        var overshootS = MathF.Max(0f, crossingS - triggerS);
-        _routeSelectMap = null;
-
-        if (!RunSim.ChooseRoute(_runRules, run, slot))
-        {
-            _routeFork.Clear();
-            Stage.ClearRouteBranches();
-            return;
-        }
-
-        _route.Close();
-        _wipeoutTicks = 0;
-        _wipeoutSlowFactor = 1;
-        _wipeoutSlowSubTick = 0;
-        _wipeoutDimActive = false;
-        ResetGlitch();
-        ShowBoss(run.Run.Node);
-
-        // 選ばなかった分岐と選択看板だけを片付け、選んだ分岐の地面デッキ・足場・特殊ノード目印はそのまま残す。
-        _routeFork.CommitBranch(slot, out var prebuiltSpecial);
-
-        var nextMap = _runRules.GetActiveMap(run.Run);
-        ref var nextPlayer = ref run.Fighters[RunRules.Player];
-        var nextLogicalStartS = nextPlayer.S;
-        var entryHeight = slot * PlatformGenerator.Tier1Height;
-        var effectiveMidSplit = RouteFork3D.ResolveEffectiveMidSplit(nextMap, nextLogicalStartS, entryHeight);
-        if (slot > 0)
-        {
-            var entryPlatforms = RouteFork3D.BuildEntryRampPlatforms(nextMap, nextLogicalStartS, entryHeight);
-            nextMap = _runRules.SetStagePlatforms(run.Run.Seed, run.Run.Floor, entryPlatforms, effectiveMidSplit);
-        }
-
-        var nextPlayerS = nextMap.ClampS(nextLogicalStartS + overshootS);
-        var deltaS = nextLogicalStartS - triggerS;
-
-        // 事前生成した足場・下り坂・目印の基準（triggerS - nextLogicalStartS）と厳密に一致させ、メッシュは再構築しない。
-        Stage.ContinueAlongRouteBranch(
-            slot, triggerS, nextLogicalStartS, nextMap.Platforms, rebuildPlatformVisuals: false, midSplit: nextMap.MidSplit);
-
-        // ゲート通過時の高さ・速度・向きを引き継ぎ、ワープせず走り抜けた感触にする。
-        var onGround = nextMap.IsSupported(nextPlayerS, crossingPlayer.Y);
-        nextPlayer = nextPlayer with
-        {
-            S = nextPlayerS,
-            Y = crossingPlayer.Y,
-            VelS = crossingPlayer.VelS,
-            VelY = onGround ? 0f : crossingPlayer.VelY,
-            Facing = crossingPlayer.Facing,
-            Locomotion = onGround
-                ? (crossingPlayer.Locomotion is FighterLocomotionState.Walk or FighterLocomotionState.Dash
-                    ? crossingPlayer.Locomotion
-                    : FighterLocomotionState.Idle)
-                : FighterLocomotionState.Fall,
-            PrevButtons = ReadInput().Buttons,
-        };
-
-        ApplyRunSpecs(run);
-        BattleHud.Dungeon.RunFloor = run.Run.Floor;
-        BattleHud.ShowBuild(run.Run.Cards);
-        LoadRun(run);
-        UpdateBgm();
-
-        // プレイヤーの補間とカメラ座標を地続きにスライドし、敵だけを即座に新位置へ置く。
-        _previous[_localPlayer] = nextPlayer with { S = nextPlayerS - stepDeltaS };
-        CameraRig.ShiftS(deltaS);
-        for (var i = FirstEnemy; i < _current.Length; i++)
-        {
-            _previous[i] = _current[i];
-            SnapView(i);
-        }
-
-        if (run.Run.IsInSpecialNode)
-        {
-            if (prebuiltSpecial is not null)
-            {
-                _specialStage.AttachPrebuilt(run.Run, nextMap, prebuiltSpecial);
-            }
-            else
-            {
-                StartPhysicalSpecialNode(run);
-            }
-        }
-        else if (run.Run.IsPaused)
-        {
-            _wipeoutSlowFactor = WipeoutDraftSlowFactor;
-            _wipeoutDimActive = true;
-            OpenPausedOverlay(run);
-        }
-    }
-
+    /// <summary>マップで選んだ行き先へ進む。戦闘なら幕を挟み、特殊ノードなら画面だけを切り替える。</summary>
     private void ChooseRoute(int slot)
     {
-        if (_run is not { } run || !RunSim.ChooseRoute(_runRules, run, slot))
+        if (_run is not { } run || _isChangingFloor || !run.Run.IsAwaitingRoute || run.Run.GetRouteNode(slot) is not { } node)
         {
             return;
         }
 
-        _route.Close();
-        EnterChosenFloor(run);
-    }
-
-    /// <summary>休憩・イベント・ショップのダミー3Dステージ（目印と右端出口ゲート）を表示し、通常操作で歩ける状態にする。</summary>
-    private void StartPhysicalSpecialNode(RunSnapshot run)
-    {
-        _wipeoutTicks = 0;
-        _wipeoutSlowFactor = 1;
-        _wipeoutSlowSubTick = 0;
-        _wipeoutDimActive = false;
-        ResetGlitch();
-        _node.Close();
-
-        var activeMap = _runRules.GetActiveMap(run.Run);
-        _specialStage.Show(Stage, run.Run, activeMap);
-    }
-
-    /// <summary>ダミー特殊ノードステージ中の1ティック。自由に歩いて右端の出口ゲートへ入ると次へ進む。</summary>
-    private void StepPhysicalSpecialNode(RunSnapshot run)
-    {
-        if (!_specialStage.IsActive)
+        if (node.IsSpecial())
         {
-            StartPhysicalSpecialNode(run);
-        }
-
-        HoldFrame();
-        var activeMap = _runRules.GetActiveMap(run.Run);
-        ref var player = ref run.Fighters[RunRules.Player];
-        var savedHp = player.Hp;
-        var savedMp = player.Mp;
-        var savedCd0 = player.SkillCd0;
-        var savedCd1 = player.SkillCd1;
-        var savedCd2 = player.SkillCd2;
-        var savedCd3 = player.SkillCd3;
-
-        Span<InputFrame> inputs = stackalloc InputFrame[RunRules.FighterCount];
-        inputs.Clear();
-        inputs[RunRules.Player] = ReadInput();
-        CombatWorld.Step(run.Fighters, inputs, _specs, activeMap, _events, ref run.World, run.Projectiles);
-
-        player.Hp = savedHp;
-        player.Mp = savedMp;
-        player.SkillCd0 = savedCd0;
-        player.SkillCd1 = savedCd1;
-        player.SkillCd2 = savedCd2;
-        player.SkillCd3 = savedCd3;
-
-        LoadRun(run);
-        PlayEvents();
-
-        if (player.S >= _specialStage.ExitS)
-        {
-            BattleHud.Flash(NodeLook.Get(run.Run.Node).Color);
-            _specialStage.Clear();
-            CompleteSpecialNode();
-        }
-    }
-
-    private void CompleteSpecialNode()
-    {
-        if (_run is not { } run || !RunSim.CompleteSpecialNode(_runRules, run))
-        {
-            return;
-        }
-
-        _node.Close();
-        _specialStage.Clear();
-        if (run.Run.IsAwaitingRoute)
-        {
-            StartPhysicalRouteSelect(run);
+            SwitchOverlay(run, Advance);
         }
         else
         {
-            EnterChosenFloor(run);
+            ChangeFloor(run, Advance);
+        }
+
+        bool Advance()
+        {
+            var fromStage = run.Run.Stage;
+            if (!RunSim.ChooseRoute(_runRules, run, slot))
+            {
+                return false;
+            }
+
+            if (fromStage == 1)
+            {
+                _chosenStage2Slot = slot;
+            }
+
+            return true;
         }
     }
 
-    /// <summary>選んだ先のフロアを暗転なしで映し、戦闘やダミー特殊ノードならワープインさせる。</summary>
+    /// <summary>特殊ノードを終える。X-2 なら続けて X-3 の行き先を選ぶマップを開き、X-3 なら幕を挟んで X-4 へ進む。</summary>
+    private void CompleteSpecialNode()
+    {
+        if (_run is not { } run || _isChangingFloor || !run.Run.IsInSpecialNode)
+        {
+            return;
+        }
+
+        var color = NodeLook.Get(run.Run.Node).Color;
+        var advanced = run.Run.Stage < RunRules.StagesPerChapter - 1
+            ? SwitchOverlay(run, Advance)
+            : ChangeFloor(run, Advance);
+        if (advanced)
+        {
+            BattleHud.Flash(color);
+        }
+
+        bool Advance() => RunSim.CompleteSpecialNode(_runRules, run);
+    }
+
+    /// <summary>背景は止めたまま、幕を挟まずにランを進め、次の選択画面へ切り替える。</summary>
+    /// <param name="advance">ランを次の選択待ちへ進める処理。false を返せば、何も変えない。</param>
+    private bool SwitchOverlay(RunSnapshot run, Func<bool> advance)
+    {
+        ref var player = ref run.Fighters[RunRules.Player];
+        var standing = player;
+        if (!advance())
+        {
+            return false;
+        }
+
+        // 背景のカメラが動かないよう、次の戦闘で入口に立つまでは元の場所に居させる。回復した分だけは反映する。
+        player = standing with { Hp = player.Hp, Mp = player.Mp };
+        HoldFrame();
+        LoadRun(run);
+        UpdateBgm();
+        BattleHud.Dungeon.RunFloor = run.Run.Floor;
+        CloseRunOverlays();
+        OpenPausedOverlay(run);
+        return true;
+    }
+
+    /// <summary>今のフロアを映したままグリッチの幕を閉じ、閉じきった裏でランを進めて次のフロアへ差し替える。</summary>
+    /// <param name="advance">ランを次のフロアへ進める処理。false を返せば、差し替えずに幕を開く。</param>
+    /// <returns>前の切り替えが終わっていなければ、何もせずに false。</returns>
+    private bool ChangeFloor(RunSnapshot run, Func<bool> advance)
+    {
+        var started = _glitchTransition.Run(() =>
+        {
+            // 幕が閉じる間に、オンラインの試合などが始まっていれば何もしない。
+            if (_run != run)
+            {
+                return;
+            }
+
+            _isChangingFloor = false;
+            if (advance())
+            {
+                CloseRunOverlays();
+                EnterChosenFloor(run);
+            }
+        });
+        _isChangingFloor |= started;
+        return started;
+    }
+
+    /// <summary>WIPEOUT 演出の最後の1ティックを進め、次のフロアか選択待ちへ移す。</summary>
+    private void FinishWipeout(RunSnapshot run)
+    {
+        ApplyDebugSettings(ref run.World);
+        RunSim.Step(_runRules, run, InputFrame.Empty, _events, EnemyAiEnabled);
+    }
+
+    /// <summary>次のフロアを映し、戦闘ならワープインさせ、選択待ちならその画面を開く。幕の裏で呼ぶ。</summary>
     private void EnterChosenFloor(RunSnapshot run)
     {
         // 決定に使ったキーを押し続けていても、次の戦闘でジャンプなどが暴発しないようにする。
         run.Fighters[RunRules.Player].PrevButtons = ReadInput().Buttons;
         ShowFloor(run);
-        if (run.Run.IsAwaitingRoute)
-        {
-            StartPhysicalRouteSelect(run);
-        }
-        else if (run.Run.IsInSpecialNode)
-        {
-            StartPhysicalSpecialNode(run);
-            WarpIn();
-        }
-        else if (run.Run.IsPaused)
+        if (run.Run.IsPaused)
         {
             _wipeoutSlowFactor = WipeoutDraftSlowFactor;
             _wipeoutDimActive = true;
@@ -696,20 +514,12 @@ public partial class BattleRunner
             return;
         }
 
-        _isChangingFloor = _floorFader.Run(() =>
+        var started = ChangeFloor(run, () =>
         {
-            // 暗転の間に、オンラインの試合などが始まっていれば何もしない。
-            if (_run != run)
-            {
-                return;
-            }
-
             RunSim.ChooseDraft(_runRules, run, slot);
-            _draft.Close();
-            _isChangingFloor = false;
-            EnterChosenFloor(run);
+            return true;
         });
-        if (_isChangingFloor)
+        if (started)
         {
             _wipeoutDimActive = false;
         }

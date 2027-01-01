@@ -201,6 +201,31 @@ public static class RunSim
         return true;
     }
 
+    /// <summary>
+    /// 種・チャプター・ステージから、次のステージに並ぶ重複のない2〜3件の行き先を決める（精鋭戦も含む）。
+    /// 実際の抽選もこれを使うので、先読みした結果と必ず一致する。
+    /// </summary>
+    /// <param name="fromStage">突破したステージ。1 なら X-2、2 なら X-3 の行き先になる。</param>
+    /// <param name="destination">行き先の出力先。長さは <see cref="RunRules.MaxRoutes"/> 以上。返した件数より後ろは変えない。</param>
+    /// <returns>行き先の数（2〜3）。</returns>
+    public static int PreviewRoutes(uint seed, int chapter, int fromStage, Span<NodeKind> destination)
+    {
+        ReadOnlySpan<NodeKind> kinds = [NodeKind.Battle, NodeKind.EliteBoss, NodeKind.Rest, NodeKind.Event, NodeKind.Shop];
+        Span<NodeKind> pool = stackalloc NodeKind[kinds.Length];
+        kinds.CopyTo(pool);
+        var random = UpgradeCatalog.Mix(seed ^ UpgradeCatalog.Mix(0x526F7574u + ((uint)chapter * 16u) + (uint)fromStage));
+        for (var i = 0; i < RunRules.MaxRoutes; i++)
+        {
+            var pick = i + (int)(random % (uint)(pool.Length - i));
+            (pool[i], pool[pick]) = (pool[pick], pool[i]);
+            random = UpgradeCatalog.Mix(random + 0x9E3779B9);
+        }
+
+        var count = RunRules.MaxRoutes - (int)(random % 2);
+        pool[..count].CopyTo(destination);
+        return count;
+    }
+
     /// <summary>報酬の計算に使う戦績をまとめる。</summary>
     public static RunResult GetResult(RunRules rules, in RunState run) => new()
     {
@@ -346,24 +371,13 @@ public static class RunSim
         UpgradeCatalog.RollDraft(seed, rules.Weapon, run.Cards, out run.Draft0, out run.Draft1, out run.Draft2);
     }
 
-    /// <summary>種・チャプター・ステージから、重複のない2〜3件の行き先を決める（精鋭戦も含む）。</summary>
     private static void RollRoutes(ref RunState run)
     {
-        ReadOnlySpan<NodeKind> kinds = [NodeKind.Battle, NodeKind.EliteBoss, NodeKind.Rest, NodeKind.Event, NodeKind.Shop];
-        Span<NodeKind> pool = stackalloc NodeKind[kinds.Length];
-        kinds.CopyTo(pool);
-        var random = UpgradeCatalog.Mix(run.Seed ^ UpgradeCatalog.Mix(0x526F7574u + ((uint)run.Chapter * 16u) + (uint)run.Stage));
-        for (var i = 0; i < RunRules.MaxRoutes; i++)
-        {
-            var pick = i + (int)(random % (uint)(pool.Length - i));
-            (pool[i], pool[pick]) = (pool[pick], pool[i]);
-            random = UpgradeCatalog.Mix(random + 0x9E3779B9);
-        }
-
-        run.RouteCount = RunRules.MaxRoutes - (int)(random % 2);
-        run.Route0 = pool[0];
-        run.Route1 = pool[1];
-        run.Route2 = run.RouteCount > 2 ? pool[2] : default;
+        Span<NodeKind> routes = stackalloc NodeKind[RunRules.MaxRoutes];
+        run.RouteCount = PreviewRoutes(run.Seed, run.Chapter, run.Stage, routes);
+        run.Route0 = routes[0];
+        run.Route1 = routes[1];
+        run.Route2 = run.RouteCount > 2 ? routes[2] : default;
     }
 
     /// <summary>プレイヤーをステージの入口へ移し、そのステージの敵を出す。</summary>

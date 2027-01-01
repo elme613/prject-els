@@ -81,15 +81,19 @@ public partial class BattleRunner
             {
                 amount = Mathf.Clamp((run.Run.PhaseTicks - 1 + alpha - WarpOutTick) / (RunRules.WipeoutTicks - WarpOutTick), 0f, 1f);
             }
-            else if (run.Run.IsPaused && !run.Run.IsAwaitingRoute && !run.Run.IsInSpecialNode)
+            else if (run.Run.IsPaused)
             {
-                // カード選択など、行き先が決まるまで姿を消したまま待つ。
+                // カードや行き先の選択中と特殊ノードの中では、次の戦闘が始まるまで姿を消したまま待つ。
                 amount = 1f;
             }
             else if (_warpIn > 0f)
             {
-                // 暗転が明けきるまでは、物質化を始めない。
-                _warpIn = _floorFader.IsBusy ? 1f : Mathf.Max(_warpIn - (delta / WarpInSeconds), 0f);
+                // 暗転が明けるか、グリッチの幕が開き始めるまでは、物質化を進めない。
+                if (!_floorFader.IsBusy && !_glitchTransition.IsClosing)
+                {
+                    _warpIn = Mathf.Max(_warpIn - (delta / WarpInSeconds), 0f);
+                }
+
                 amount = _warpIn;
             }
         }
@@ -179,21 +183,30 @@ public partial class BattleRunner
 
     private void JumpToStage(int chapter, int stage, bool isAreaBoss = false)
     {
-        if (_run is not { Run.IsFinished: false } run || !RunSim.DebugJumpToStage(_runRules, run, chapter, stage, isAreaBoss))
+        if (_run is { Run.IsFinished: false } run)
         {
-            return;
+            ChangeFloor(run, () =>
+            {
+                _chosenStage2Slot = null;
+                return RunSim.DebugJumpToStage(_runRules, run, chapter, stage, isAreaBoss);
+            });
         }
-
-        CloseRunOverlays();
-        EnterChosenFloor(run);
     }
 
-    /// <summary>1-1 を突破した直後まで進め、X-2 の行き先を選ぶ画面を開く。</summary>
+    /// <summary>1-1 を突破した直後まで進め、X-2 の行き先を選ぶマップを開く。</summary>
     private void JumpToRoute()
     {
-        if (_run is not { Run.IsFinished: false } run || !RunSim.DebugJumpToStage(_runRules, run, 1, 1))
+        if (_run is { Run.IsFinished: false } run)
         {
-            return;
+            ChangeFloor(run, () => AdvanceToRoute(run));
+        }
+    }
+
+    private bool AdvanceToRoute(RunSnapshot run)
+    {
+        if (!RunSim.DebugJumpToStage(_runRules, run, 1, 1))
+        {
+            return false;
         }
 
         var map = _runRules.GetActiveMap(run.Run);
@@ -204,8 +217,7 @@ public partial class BattleRunner
 
         // WIPEOUT 演出の最後の1ティックだけを進め、行き先の抽選は本来の流れに任せる。
         (run.Run.Phase, run.Run.SubPhase, run.Run.PhaseTicks) = (RunPhase.Intermission, RunSubPhase.WipeoutTransition, RunRules.WipeoutTicks - 1);
-        RunSim.Step(_runRules, run, InputFrame.Empty, _events, enemyAiEnabled: false);
-        CloseRunOverlays();
-        EnterChosenFloor(run);
+        FinishWipeout(run);
+        return true;
     }
 }

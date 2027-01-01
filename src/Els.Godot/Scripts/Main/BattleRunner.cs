@@ -127,8 +127,6 @@ public partial class BattleRunner : Node3D
     private Shockwaves3D _shockwaves = null!;
     private GroundBurst3D _groundBursts = null!;
     private SkillTypography3D _skillTypography = null!;
-    private RouteFork3D _routeFork = null!;
-    private SpecialNodeStage3D _specialStage = null!;
     private Projectiles3D _projectileView = null!;
 
     [Export] public Stage3D Stage { get; set; } = null!;
@@ -233,10 +231,6 @@ public partial class BattleRunner : Node3D
         Stage.AddChild(_groundBursts);
         _skillTypography = new SkillTypography3D { Name = "SkillTypography" };
         Stage.AddChild(_skillTypography);
-        _routeFork = new RouteFork3D { Name = "RouteFork" };
-        Stage.AddChild(_routeFork);
-        _specialStage = new SpecialNodeStage3D { Name = "SpecialStage" };
-        Stage.AddChild(_specialStage);
         _projectileView = new Projectiles3D { Name = "Projectiles" };
         Stage.AddChild(_projectileView);
         AddStageHazards();
@@ -566,7 +560,8 @@ public partial class BattleRunner : Node3D
         var rawAlpha = (float)Engine.GetPhysicsInterpolationFraction();
         var dt = (float)delta;
         var slowFactor = _wipeoutSlowFactor;
-        var alpha = slowFactor > 1
+        var alpha = _isChangingFloor ? 1f
+            : slowFactor > 1
             ? Mathf.Clamp((_wipeoutSlowSubTick + rawAlpha) / slowFactor, 0f, 1f)
             : rawAlpha;
         var animDt = slowFactor > 1 ? dt / slowFactor : dt;
@@ -575,9 +570,7 @@ public partial class BattleRunner : Node3D
         ref readonly var preFocusCurr = ref _current[_focusPlayer];
         var focusS = Mathf.Lerp(preFocusPrev.S, preFocusCurr.S, alpha);
         var focusY = Mathf.Lerp(preFocusPrev.Y, preFocusCurr.Y, alpha);
-        _routeFork.Render(Stage, focusS, focusY, dt);
         Stage.UpdateMidSplitFocus(focusS, focusY, dt);
-        _specialStage.Render(dt);
         for (var i = 0; i < _playerCount; i++)
         {
             // 暗転中は、時間の止まった仲間の姿勢の補間も止める。
@@ -613,7 +606,7 @@ public partial class BattleRunner : Node3D
         var focusWorldPos = Stage.GlobalTransform * (Stage.SampleFrame(focusS).Position + (Vector3.Up * (focusY + CameraRig.FocusHeight)));
         _skillTypography.Render(CameraRig.Camera, focusWorldPos, dt);
         BattleHud.Render(local, _specs[_localPlayer], skillFocus, EnemyAiEnabled, dt);
-        // 暗転は技が終わって行動できるようになるまで保つ。WIPEOUT中はカードを選択するまで背景暗転を維持する。
+        // 暗転は技が終わって行動できるようになるまで保つ。WIPEOUT中はカードや行き先を選択するまで背景暗転を維持する。
         var skillDim = _run is { Run.Phase: RunPhase.Intermission } ? 0f
             : _world.IsSkillFreezing || focusMove is { SkillFreezeTicks: > 0 } ? 1f : 0f;
         var wipeoutDim = _wipeoutDimActive ? 0.70f : 0f;
@@ -1179,10 +1172,6 @@ public partial class BattleRunner : Node3D
         _wipeoutSlowSubTick = 0;
         _wipeoutDimActive = false;
         _skillTypography.Clear();
-        _routeFork.Clear();
-        _specialStage.Clear();
-        // 道中分岐（上ルート）はフロアの地形として残す。ここではルート選択用の分岐だけ片付ける。
-        Stage.ClearRouteBranches(clearMidSplit: false);
         BattleHud.Clear();
         UpdateBgm();
         for (var i = 0; i < _current.Length; i++)

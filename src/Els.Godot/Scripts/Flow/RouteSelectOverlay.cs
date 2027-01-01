@@ -1,23 +1,40 @@
 using System;
-using System.Collections.Generic;
 using Els.Sim;
 using Godot;
 
 namespace Els.Game.Flow;
 
-/// <summary>X-1 を突破したときに開く、X-2 の行き先を選ぶ画面。選んだ結果は <see cref="RouteChosen"/> で伝えるだけで、ランの状態は変えない。</summary>
+/// <summary>
+/// X-1 と X-2 を突破したときに開く、チャプター全体の分岐を見渡して次の行き先を選ぶマップ。
+/// 選んだ結果は <see cref="RouteChosen"/> で伝えるだけで、ランの状態は変えない。
+/// </summary>
 public partial class RouteSelectOverlay : CanvasLayer
 {
     /// <summary>戦闘のHUDより手前、オプションやロビーより奥に出す。</summary>
     private const int RouteLayer = 30;
-    private static readonly Vector2 CardSize = new(268f, 356f);
 
     /// <summary>連打中の誤操作を防ぐため、開いてから選べるようになるまでの秒数。</summary>
     private const float InputDelay = 0.35f;
+    private const float FadeSeconds = 0.2f;
 
-    private readonly List<Button> _cards = [];
+    private static readonly Vector2 MapSize = new(872f, 552f);
+    private static readonly Vector2 SideSize = new(312f, 552f);
+    private static readonly Color Bronze = new("a9824c");
+    private static readonly Color Parchment = new("f0e2c4");
+    private static readonly Color Faded = new("b9a684");
+
+    /// <summary>凡例に並べる順。</summary>
+    private static readonly NodeKind[] LegendKinds =
+        [NodeKind.Battle, NodeKind.EliteBoss, NodeKind.Rest, NodeKind.Event, NodeKind.Shop, NodeKind.LargeBoss, NodeKind.AreaBoss];
+
+    private PanelContainer _panel = null!;
+    private Label _world = null!;
     private Label _title = null!;
-    private HBoxContainer _cardRow = null!;
+    private Label _hp = null!;
+    private Label _shards = null!;
+    private RouteMapCanvas _map = null!;
+    private PanelContainer _detail = null!;
+    private RunState _run;
     private float _age;
 
     /// <summary>行き先が選ばれた。引数は位置（0〜2）。</summary>
@@ -30,35 +47,46 @@ public partial class RouteSelectOverlay : CanvasLayer
     {
         Layer = RouteLayer;
         Visible = false;
-        var (_, rows) = MenuUi.AddCenteredOverlay(this, 0.6f);
-        rows.AddThemeConstantOverride("separation", 16);
-        _title = MenuUi.AddLabel(rows, "", 34, MenuUi.Gold, 10);
-        _title.HorizontalAlignment = HorizontalAlignment.Center;
-        MenuUi.AddLabel(rows, "次の行き先を選んでください", 17, Colors.White, 6).HorizontalAlignment = HorizontalAlignment.Center;
-        _cardRow = MenuUi.AddRow(rows, 22);
-        _cardRow.Alignment = BoxContainer.AlignmentMode.Center;
-        _cardRow.CustomMinimumSize = new Vector2(0f, CardSize.Y + 12f);
-        MenuUi.AddLabel(rows, "クリック、または数字キーで決定", 14, MenuUi.Hint, 5).HorizontalAlignment = HorizontalAlignment.Center;
+        var (_, outer) = MenuUi.AddCenteredOverlay(this, 0.62f);
+        _panel = new PanelContainer { Name = "Panel", MouseFilter = Control.MouseFilterEnum.Ignore };
+        var style = MenuUi.CreateStyle(new Color(0.095f, 0.075f, 0.055f, 0.97f), Bronze, 3, 14, 16f);
+        style.ShadowColor = new Color(0f, 0f, 0f, 0.55f);
+        style.ShadowSize = 20;
+        _panel.AddThemeStyleboxOverride("panel", style);
+        outer.AddChild(_panel);
+        var rows = new VBoxContainer();
+        rows.AddThemeConstantOverride("separation", 10);
+        _panel.AddChild(rows);
+
+        AddHeader(rows);
+        var body = MenuUi.AddRow(rows, 14);
+        _map = new RouteMapCanvas { Name = "Map", CustomMinimumSize = MapSize, Size = MapSize };
+        body.AddChild(_map);
+        _map.NodePressed += Choose;
+        _map.HoverChanged += ShowDetail;
+        var side = new VBoxContainer { Name = "Side", CustomMinimumSize = SideSize };
+        side.AddThemeConstantOverride("separation", 10);
+        body.AddChild(side);
+        _detail = new PanelContainer { Name = "Detail", SizeFlagsVertical = Control.SizeFlags.ExpandFill };
+        side.AddChild(_detail);
+        AddLegend(side);
     }
 
-    /// <summary>並んでいる行き先を出す。</summary>
-    public void Open(in RunState run)
+    /// <summary>今のチャプターのマップを開く。</summary>
+    /// <param name="chosenStage2Slot">同じチャプターの X-2 で選んだ位置。まだ選んでいないか、分からなければ null。</param>
+    /// <param name="shards">持ち帰り済みの遺跡シャード。このランのイベントで得た分は含まない。</param>
+    public void Open(in RunState run, int? chosenStage2Slot, int hp, int maxHp, int shards)
     {
+        _run = run;
         _age = 0f;
         Visible = true;
-        _title.Text = $"STAGE {run.Chapter}-{run.Stage + 1}  ルート選択";
-        MenuUi.Clear(_cardRow);
-        _cards.Clear();
-        for (var i = 0; i < run.RouteCount; i++)
-        {
-            if (run.GetRouteNode(i) is { } node)
-            {
-                var card = CreateCard(i, node);
-                _cards.Add(card);
-                _cardRow.AddChild(card);
-            }
-        }
-
+        _world.Text = $"WORLD 1 : {WorldCatalog.Get(run.WorldId).DisplayName} — CHAPTER {run.Chapter} / {RunRules.ChapterCount}";
+        _title.Text = $"STAGE {run.Chapter}-{run.Stage + 1}  進路選択";
+        _hp.Text = $"HP  {hp} / {maxHp}";
+        _hp.AddThemeColorOverride("font_color", hp * 10 <= maxHp * 3 ? MenuUi.Warning : MenuUi.Good);
+        _shards.Text = run.BonusShards > 0 ? $"シャード  ◆ {shards}（＋このラン {run.BonusShards}）" : $"シャード  ◆ {shards}";
+        _map.Build(run, chosenStage2Slot);
+        ShowDetail();
         Animate();
     }
 
@@ -96,64 +124,100 @@ public partial class RouteSelectOverlay : CanvasLayer
 
     private void Choose(int slot)
     {
-        if (Visible && _age >= InputDelay && slot < _cards.Count && IsBlocked?.Invoke() != true)
+        if (Visible && _age >= InputDelay && _run.GetRouteNode(slot) is not null && IsBlocked?.Invoke() != true)
         {
             RouteChosen?.Invoke(slot);
         }
     }
 
-    /// <summary>左から順に浮かび上がらせる。</summary>
-    private void Animate()
+    private void Animate() => _panel.Modulate = Colors.White with { A = Mathf.SmoothStep(0f, 1f, Mathf.Min(_age / FadeSeconds, 1f)) };
+
+    private void AddHeader(Control parent)
     {
-        for (var i = 0; i < _cards.Count; i++)
-        {
-            var card = _cards[i];
-            var shown = Mathf.SmoothStep(0f, 1f, Mathf.Clamp((_age - (i * 0.07f)) / 0.22f, 0f, 1f));
-            card.PivotOffset = CardSize * 0.5f;
-            card.Scale = Vector2.One * Mathf.Lerp(card.Scale.X, Mathf.Lerp(0.86f, 1f, shown) * (card.IsHovered() ? 1.03f : 1f), 0.45f);
-            card.Modulate = Colors.White with { A = shown };
-        }
+        var head = MenuUi.AddRow(parent, 16);
+        var titles = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        titles.AddThemeConstantOverride("separation", 0);
+        head.AddChild(titles);
+        _world = MenuUi.AddLabel(titles, "", 15, Faded);
+        _title = MenuUi.AddLabel(titles, "", 28, MenuUi.Gold);
+        _hp = AddChip(head);
+        _shards = AddChip(head);
+        _shards.AddThemeColorOverride("font_color", new Color("9fe8ff"));
     }
 
-    private Button CreateCard(int slot, NodeKind node)
+    private static Label AddChip(Control parent)
     {
-        var look = NodeLook.Get(node);
-        var button = new Button { Name = $"Route{slot + 1}", CustomMinimumSize = CardSize, FocusMode = Control.FocusModeEnum.None, Scale = Vector2.One * 0.86f };
-        foreach (var (state, light) in (ReadOnlySpan<(string, float)>)[("normal", 0f), ("hover", 0.1f), ("pressed", 0.02f)])
+        var chip = new PanelContainer { SizeFlagsVertical = Control.SizeFlags.ShrinkCenter };
+        chip.AddThemeStyleboxOverride("panel", CreateBox(8f));
+        parent.AddChild(chip);
+        return MenuUi.AddLabel(chip, "", 18);
+    }
+
+    private static StyleBoxFlat CreateBox(float margin) =>
+        MenuUi.CreateStyle(new Color("1f1810"), Bronze with { A = 0.55f }, 1, 8, margin);
+
+    // --- 右側のパネル ---
+    /// <summary>マウスの乗ったノードか、なければ選べる先頭のノードを、右上に詳しく出す。</summary>
+    private void ShowDetail()
+    {
+        MenuUi.Clear(_detail);
+        if ((_map.Hovered ?? _map.FirstSelectable) is not { } node)
         {
-            var style = MenuUi.CreateStyle(look.Color.Darkened(0.8f).Lightened(light) with { A = 0.98f }, look.Color.Lightened(light * 3f), 3, 14);
-            style.ShadowColor = look.Color with { A = state == "hover" ? 0.55f : 0.25f };
-            style.ShadowSize = 12;
-            button.AddThemeStyleboxOverride(state, style);
+            return;
         }
 
-        button.Pressed += () => Choose(slot);
-        var margin = new MarginContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
-        foreach (var side in (ReadOnlySpan<string>)["margin_left", "margin_right", "margin_top", "margin_bottom"])
+        var look = NodeLook.Get(node.Kind);
+        var style = MenuUi.CreateStyle(look.Color.Darkened(0.84f), look.Color with { A = 0.8f }, 2, 10, 14f);
+        _detail.AddThemeStyleboxOverride("panel", style);
+        var rows = new VBoxContainer();
+        rows.AddThemeConstantOverride("separation", 7);
+        _detail.AddChild(rows);
+
+        var head = MenuUi.AddRow(rows, 12);
+        head.AddChild(new NodeEmblem { Node = node.Kind, Radius = 30f, CustomMinimumSize = new Vector2(60f, 60f), MouseFilter = Control.MouseFilterEnum.Ignore });
+        var names = new VBoxContainer { SizeFlagsVertical = Control.SizeFlags.ShrinkCenter };
+        names.AddThemeConstantOverride("separation", 0);
+        head.AddChild(names);
+        MenuUi.AddLabel(names, look.Tag, 14, look.Color);
+        MenuUi.AddLabel(names, look.Name, 23);
+        if (look.IsDummy)
         {
-            margin.AddThemeConstantOverride(side, 18);
+            MenuUi.AddLabel(rows, "【準備中・ダミー】", 14, MenuUi.Warning);
         }
 
-        button.AddChild(margin);
-        margin.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
-        var rows = new VBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
-        rows.AddThemeConstantOverride("separation", 8);
-        margin.AddChild(rows);
+        MenuUi.AddLabel(rows, look.Description, 15, Parchment);
+        rows.AddChild(new HSeparator());
+        MenuUi.AddLabel(rows, look.IsDummy ? "仮効果" : "効果", 13, Faded);
+        MenuUi.AddParagraph(rows, look.Effect, 16, look.Color.Lightened(0.4f));
 
-        var head = MenuUi.AddRow(rows);
-        head.MouseFilter = Control.MouseFilterEnum.Ignore;
-        MenuUi.AddLabel(head, look.Tag, 14, look.Color).SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
-        MenuUi.AddLabel(head, look.IsDummy ? "【準備中・ダミー】" : "通常戦", 13, look.IsDummy ? MenuUi.Warning : MenuUi.Hint);
+        var guide = MenuUi.AddLabel(rows, node.State switch
+        {
+            RouteNodeState.Selectable => $"クリック / [ {node.Slot + 1} ] キーで決定",
+            RouteNodeState.Cleared => "踏破済み",
+            RouteNodeState.Skipped => "選ばなかった道",
+            _ => "この先の行き先（まだ選べません）",
+        }, 15, node.State == RouteNodeState.Selectable ? MenuUi.Gold : Faded);
+        guide.HorizontalAlignment = HorizontalAlignment.Center;
+        guide.VerticalAlignment = VerticalAlignment.Bottom;
+        guide.SizeFlagsVertical = Control.SizeFlags.ExpandFill;
+    }
 
-        rows.AddChild(new NodeEmblem { Node = node, CustomMinimumSize = new Vector2(0f, 104f), MouseFilter = Control.MouseFilterEnum.Ignore });
-        MenuUi.AddLabel(rows, look.Name, 23, Colors.White, 6).HorizontalAlignment = HorizontalAlignment.Center;
-        var description = MenuUi.AddParagraph(rows, look.Description, 15, new Color("dfe7f2"));
-        description.HorizontalAlignment = HorizontalAlignment.Center;
-        description.VerticalAlignment = VerticalAlignment.Center;
-        description.SizeFlagsVertical = Control.SizeFlags.ExpandFill;
-        var effect = MenuUi.AddLabel(rows, look.IsDummy ? $"仮効果 : {look.Effect}" : look.Effect, 14, look.Color.Lightened(0.35f));
-        effect.HorizontalAlignment = HorizontalAlignment.Center;
-        MenuUi.AddLabel(rows, $"[ {slot + 1} ]", 16, MenuUi.Gold).HorizontalAlignment = HorizontalAlignment.Center;
-        return button;
+    private static void AddLegend(Control parent)
+    {
+        var panel = new PanelContainer { Name = "Legend" };
+        panel.AddThemeStyleboxOverride("panel", CreateBox(10f));
+        parent.AddChild(panel);
+        var rows = new VBoxContainer();
+        rows.AddThemeConstantOverride("separation", 3);
+        panel.AddChild(rows);
+        MenuUi.AddLabel(rows, "凡例", 15, MenuUi.Gold).HorizontalAlignment = HorizontalAlignment.Center;
+        foreach (var kind in LegendKinds)
+        {
+            var look = NodeLook.Get(kind);
+            var row = MenuUi.AddRow(rows, 8);
+            row.AddChild(new NodeEmblem { Node = kind, Radius = 13f, CustomMinimumSize = new Vector2(26f, 26f), MouseFilter = Control.MouseFilterEnum.Ignore });
+            MenuUi.AddLabel(row, look.ShortName, 14, Parchment).CustomMinimumSize = new Vector2(88f, 0f);
+            MenuUi.AddLabel(row, look.Meaning, 13, Faded);
+        }
     }
 }

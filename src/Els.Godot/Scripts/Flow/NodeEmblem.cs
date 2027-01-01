@@ -5,38 +5,52 @@ using Godot;
 namespace Els.Game.Flow;
 
 /// <summary>ルート分岐と特殊ノードの画面で揃える、行き先の種類ごとの名前・説明・色。</summary>
+/// <param name="ShortName">マップのノードに添える、短い名前。</param>
+/// <param name="Meaning">凡例に添える、ひとことの説明。</param>
 /// <param name="Effect">そのノードで起きること。</param>
 /// <param name="IsDummy">中身がまだ仮のものか。</param>
-internal readonly record struct NodeLook(string Name, string Tag, string Description, string Effect, Color Color, bool IsDummy)
+internal readonly record struct NodeLook(
+    string Name, string ShortName, string Tag, string Meaning, string Description, string Effect, Color Color, bool IsDummy)
 {
     public static NodeLook Get(NodeKind node) => node switch
     {
         NodeKind.EliteBoss => new(
-            "精鋭戦", "ELITE", "手強い精鋭ボスと群れが\n待ち構える難所", $"突破時 HP {RunRules.EliteClearHealPercent}% 回復", new Color("ffb35a"), false),
+            "精鋭戦", "精鋭", "ELITE", "手強い敵、突破で回復", "手強い精鋭ボスと群れが\n待ち構える難所", $"突破時 HP {RunRules.EliteClearHealPercent}% 回復", new Color("ffb35a"), false),
+        NodeKind.LargeBoss => new(
+            "大型ボス", "大型ボス", "LARGE BOSS", "チャプターの主", "チャプターの最奥を守る\n古代の巨大騎士", "突破時 強化カードを1枚獲得", new Color("ff5a5f"), false),
+        NodeKind.AreaBoss => new(
+            "エリアボス", "AREA BOSS", "AREA BOSS", "ワールド最後の敵", "遺跡の最深部で目覚めた\n超大型の巨像", "撃破でワールドクリア", new Color("ff4fa0"), false),
         NodeKind.Rest => new(
-            "休憩マップ", "REST", "焚き火を囲んで\nひと息つける野営地", $"HP {RunRules.RestHealPercent}% 回復", new Color("6fd58a"), true),
+            "休憩マップ", "休憩", "REST", "HPを回復", "焚き火を囲んで\nひと息つける野営地", $"HP {RunRules.RestHealPercent}% 回復", new Color("6fd58a"), true),
         NodeKind.Event => new(
-            "イベントマップ", "EVENT", "遺跡の奥で\n何かが待っている", $"遺跡シャード +{RunRules.EventShards}", new Color("b98aff"), true),
+            "イベントマップ", "イベント", "EVENT", "シャードを獲得", "遺跡の奥で\n何かが待っている", $"遺跡シャード +{RunRules.EventShards}", new Color("b98aff"), true),
         NodeKind.Shop => new(
-            "ショップ", "SHOP", "旅の商人が\n荷を広げている", "品揃え準備中", new Color("ffc24a"), true),
+            "ショップ", "ショップ", "SHOP", "買い物（準備中）", "旅の商人が\n荷を広げている", "品揃え準備中", new Color("ffc24a"), true),
         _ => new(
-            "戦闘エリア", "BATTLE", "敵の群れを突破する\n通常戦", "撃破数に応じてシャードを稼ぐ", new Color("ff7a5c"), false),
+            "戦闘エリア", "戦闘", "BATTLE", "敵の群れを突破", "敵の群れを突破する\n通常戦", "撃破数に応じてシャードを稼ぐ", new Color("ff7a5c"), false),
     };
 }
 
 /// <summary>行き先の種類を示す、線と面だけで描いた紋章。</summary>
 public partial class NodeEmblem : Control
 {
+    /// <summary>もとの絵の、縁の光まで含めた半径。</summary>
+    private const float BaseRadius = 50f;
+
     public NodeKind Node { get; init; }
+
+    /// <summary>縁の光まで含めた半径。</summary>
+    public float Radius { get; init; } = BaseRadius;
 
     public override void _Draw()
     {
         var tint = NodeLook.Get(Node).Color;
         var center = Size * 0.5f;
-        DrawCircle(center, 50f, tint with { A = 0.18f });
-        DrawCircle(center, 45f, tint.Darkened(0.62f));
-        DrawArc(center, 45f, 0f, Mathf.Tau, 48, tint, 2.5f, antialiased: true);
-        DrawSetTransform(center);
+        var scale = Vector2.One * (Radius / BaseRadius);
+        DrawSetTransform(center, 0f, scale);
+        DrawCircle(Vector2.Zero, BaseRadius, tint with { A = 0.18f });
+        DrawCircle(Vector2.Zero, 45f, tint.Darkened(0.62f));
+        DrawArc(Vector2.Zero, 45f, 0f, Mathf.Tau, 48, tint, 2.5f, antialiased: true);
         var ink = Colors.White;
         var accent = tint.Lightened(0.35f);
         switch (Node)
@@ -47,6 +61,30 @@ public partial class NodeEmblem : Control
                 Fill(ink, (0, -14), (6, -4), (5, 16), (-5, 16), (-6, -4));
                 Fill(tint, (-14, 15), (14, 15), (14, 21), (-14, 21));
                 Fill(ink, (-4, 21), (4, 21), (4, 31), (-4, 31));
+                break;
+            case NodeKind.LargeBoss:
+                // 角の生えた兜。
+                Fill(accent, (-15, -12), (-27, -16), (-33, -32), (-20, -25), (-9, -23));
+                Fill(accent, (15, -12), (27, -16), (33, -32), (20, -25), (9, -23));
+                Fill(ink, (-17, -14), (-8, -25), (8, -25), (17, -14), (18, 8), (10, 26), (-10, 26), (-18, 8));
+                Fill(tint.Darkened(0.7f), (-13, -5), (-3, 0), (-3, 6), (-13, 3));
+                Fill(tint.Darkened(0.7f), (13, -5), (3, 0), (3, 6), (13, 3));
+                Fill(tint, (-2, 9), (2, 9), (2, 26), (-2, 26));
+                break;
+            case NodeKind.AreaBoss:
+                // 単眼のコアを抱く巨像と、その背の光輪。
+                foreach (var ray in (ReadOnlySpan<float>)[-1.2f, -0.6f, 0f, 0.6f, 1.2f])
+                {
+                    DrawSetTransform(center, ray, scale);
+                    Fill(accent, (-5, -25), (0, -41), (5, -25));
+                }
+
+                DrawSetTransform(center, 0f, scale);
+                Fill(ink, (-12, -24), (12, -24), (22, -12), (26, 10), (16, 28), (-16, 28), (-26, 10), (-22, -12));
+                Fill(tint.Darkened(0.72f), (-17, -3), (0, -13), (17, -3), (0, 8));
+                DrawCircle(new Vector2(0f, -3f), 6f, tint);
+                DrawCircle(new Vector2(0f, -3f), 2.5f, ink);
+                Fill(tint, (-11, 14), (11, 14), (8, 19), (-8, 19));
                 break;
             case NodeKind.Rest:
                 // 焚き火。
@@ -73,7 +111,7 @@ public partial class NodeEmblem : Control
                 // 交差した2本の剣。
                 foreach (var side in (ReadOnlySpan<float>)[-1f, 1f])
                 {
-                    DrawSetTransform(center, side * Mathf.Pi * 0.25f);
+                    DrawSetTransform(center, side * Mathf.Pi * 0.25f, scale);
                     Fill(side < 0f ? accent : ink, (0, -36), (5, -27), (4, 12), (-4, 12), (-5, -27));
                     Fill(tint, (-12, 12), (12, 12), (12, 17), (-12, 17));
                     Fill(ink, (-3, 17), (3, 17), (3, 29), (-3, 29));
