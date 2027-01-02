@@ -69,7 +69,7 @@ internal static partial class BossMeshes
 
     private static ArrayMesh BuildColossusTorso()
     {
-        var b = new LowPolyMeshBuilder(740) { ValueJitter = 0.09f, Wobble = 0.02f };
+        var b = CreateStone(740, 0.09f, wobble: 0.02f);
 
         // 積み上げた石板の胴。角ばらせて、組み石の塊に見せる。
         b.Loft(
@@ -120,7 +120,7 @@ internal static partial class BossMeshes
     /// <summary>胸の中央の大きな結晶と、そこから石板の隙間を走る光の筋。</summary>
     private static ArrayMesh BuildColossusCore()
     {
-        var b = new LowPolyMeshBuilder(741) { ValueJitter = 0.12f };
+        var b = CreateStone(741, 0.12f);
         b.Icosphere(ColossusCore, new Vector3(0.36f, 0.42f, 0.24f), Colors.White, 1);
         foreach (var side in (ReadOnlySpan<int>)[-1, 1])
         {
@@ -135,7 +135,7 @@ internal static partial class BossMeshes
 
     private static ArrayMesh BuildColossusHead()
     {
-        var b = new LowPolyMeshBuilder(742) { ValueJitter = 0.09f };
+        var b = CreateStone(742, 0.09f);
 
         // 胸へめり込むように据えた、四角い石像の頭。
         b.Loft(
@@ -182,7 +182,7 @@ internal static partial class BossMeshes
     /// <summary>上腕と、屋根石のように張り出した巨大な肩当て。</summary>
     private static ArrayMesh BuildColossusUpperArm()
     {
-        var b = new LowPolyMeshBuilder(744) { ValueJitter = 0.09f, Wobble = 0.02f };
+        var b = CreateStone(744, 0.09f, wobble: 0.02f);
         b.Loft(7, DarkRuin, [new(0f, 0.3f, 0.3f), new(-ColossusUpperArm, 0.25f, 0.25f), new(-ColossusUpperArm - 0.1f, 0.18f, 0.18f)]);
         b.Loft(
             8, RuinStone,
@@ -197,7 +197,7 @@ internal static partial class BossMeshes
 
     private static ArrayMesh BuildColossusLowerArm()
     {
-        var b = new LowPolyMeshBuilder(745) { ValueJitter = 0.09f, Wobble = 0.02f };
+        var b = CreateStone(745, 0.09f, wobble: 0.02f);
         b.Loft(
             7, RuinStone,
             [
@@ -209,7 +209,7 @@ internal static partial class BossMeshes
 
     private static ArrayMesh BuildColossusFist()
     {
-        var b = new LowPolyMeshBuilder(746) { ValueJitter = 0.09f };
+        var b = CreateStone(746, 0.09f);
         b.Box(new Vector3(0f, -0.12f, 0f), new Vector3(0.62f, 0.54f, 0.62f), DarkRuin, 0.13f);
         for (var i = 0; i < 3; i++)
         {
@@ -221,14 +221,14 @@ internal static partial class BossMeshes
 
     private static ArrayMesh BuildColossusThigh()
     {
-        var b = new LowPolyMeshBuilder(747) { ValueJitter = 0.09f };
+        var b = CreateStone(747, 0.09f);
         b.Loft(7, DarkRuin, [new(0.2f, 0.28f, 0.28f), new(0f, 0.38f, 0.38f, Color: RuinStone), new(-ColossusThigh, 0.32f, 0.32f), new(-ColossusThigh - 0.1f, 0.22f, 0.22f)], 0.7f);
         return b.Build();
     }
 
     private static ArrayMesh BuildColossusShin()
     {
-        var b = new LowPolyMeshBuilder(748) { ValueJitter = 0.09f };
+        var b = CreateStone(748, 0.09f);
         b.Loft(
             8, RuinStone,
             [new(0.12f, 0.26f, 0.26f), new(-0.04f, 0.4f, 0.4f, Color: PaleRuin), new(-0.24f, 0.4f, 0.4f, Color: Bronze), new(-0.31f, 0.4f, 0.4f), new(-ColossusShin, 0.37f, 0.37f)], 0.6f);
@@ -238,7 +238,7 @@ internal static partial class BossMeshes
 
     private static ArrayMesh BuildColossusFoot()
     {
-        var b = new LowPolyMeshBuilder(749) { ValueJitter = 0.09f };
+        var b = CreateStone(749, 0.09f);
         b.Loft(8, DarkRuin, [new(0f, 0.46f, 0.58f, 0f, -0.1f), new(0.2f, 0.47f, 0.58f, 0f, -0.1f, RuinStone), new(0.4f, 0.36f, 0.38f)], 0.55f);
         b.Wobble = 0.03f;
         b.Icosphere(new Vector3(0.1f, 0.32f, -0.36f), new Vector3(0.24f, 0.09f, 0.2f), Moss, 1);
@@ -248,7 +248,7 @@ internal static partial class BossMeshes
     /// <summary>引き抜いた遺跡の柱を、そのまま棍棒にしたもの。先が折れて、柱頭だけが残る。</summary>
     private static ArrayMesh BuildColossusPillar()
     {
-        var b = new LowPolyMeshBuilder(750) { ValueJitter = 0.09f, Wobble = 0.02f };
+        var b = CreateStone(750, 0.09f, wobble: 0.02f);
         b.Loft(8, DarkRuin, [new(0.6f, 0.12f, 0.12f), new(0.5f, 0.17f, 0.17f), new(0f, 0.15f, 0.15f), new(-0.42f, 0.17f, 0.17f)]);
         b.Loft(
             10, PaleRuin,

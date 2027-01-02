@@ -59,6 +59,7 @@ public partial class BattleRunner
         _runRules = new RunRules(Stage.Map, _spec, Save!.Meta.Upgrades);
         var run = new RunSnapshot();
         RunSim.Start(_runRules, (uint)Random.Shared.NextInt64(), run);
+        RunSim.EquipAllSkills(_spec.Skills, run);
         ref var state = ref run.Run;
         state.Node = NodeKind.Rest;
         state.Phase = RunPhase.Intermission;
@@ -79,9 +80,19 @@ public partial class BattleRunner
     private void RebuildPrepCamp(RunSnapshot run)
     {
         _runRules = new RunRules(Stage.Map, _spec, Save!.Meta.Upgrades);
+        RunSim.EquipAllSkills(_spec.Skills, run);
         ApplyRunSpecs(run);
         run.Fighters[RunRules.Player].RefillResources(_specs[RunRules.Player]);
         LoadRun(run);
+    }
+
+    /// <summary>保存しているスキル配置の変更を、準備エリアのキャラとメニューへ反映する。</summary>
+    private void RebuildPrepSkills(RunSnapshot run)
+    {
+        _runRules = new RunRules(Stage.Map, _spec, _runRules.Meta);
+        RunSim.EquipAllSkills(_spec.Skills, run);
+        ApplyRunSpecs(run);
+        RefreshRestMenu(run);
     }
 
     private void OpenPrepMenu()

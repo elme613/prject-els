@@ -6,8 +6,11 @@ namespace Els.Sim;
 /// </summary>
 public static class CombatWorld
 {
-    /// <summary>作業領域をスタックに置くための上限。</summary>
-    public const int MaxFighters = 16;
+    /// <summary>
+    /// 作業領域をスタックに置くための上限。4人協力の 4 + 雑魚 18 + ボス 1 が収まる数にする。
+    /// <see cref="ProjectileState.HitTargets"/> が1人1ビットなので、32 より増やせない。
+    /// </summary>
+    public const int MaxFighters = 24;
 
     /// <summary>飛び道具の枠の推奨数。連射と矢の雨が重なっても足りる。</summary>
     public const int MaxProjectiles = 32;
@@ -76,7 +79,11 @@ public static class CombatWorld
         Span<bool> stopped = stackalloc bool[projectiles.Length];
         for (var i = 0; i < projectiles.Length; i++)
         {
-            stopped[i] = projectiles[i].Active && ProjectileSim.Move(ref projectiles[i], map);
+            if (projectiles[i].Active)
+            {
+                var homingSide = ProjectileSim.Steer(ref projectiles[i], fighters, specs, map);
+                stopped[i] = ProjectileSim.Move(ref projectiles[i], map, homingSide);
+            }
         }
 
         world.EndSkillFreeze();
@@ -101,7 +108,9 @@ public static class CombatWorld
         }
 
         ApplyAllyBuffs(fighters, specs, events);
+        ResolveGravityFields(fighters, specs, map);
         ResolvePushboxes(fighters, specs, map);
+        ResolveMarks(fighters, specs, map, events, world.InfiniteHpMp);
         ResolveHits(fighters, specs, map, events, friendlyFire: false, world.InfiniteHpMp);
         ResolveProjectiles(fighters, specs, map, events, projectiles, stopped, world.InfiniteHpMp);
         ApplyCheats(fighters, specs, world);
@@ -133,7 +142,7 @@ public static class CombatWorld
             var caster = fighters[i];
             if ((events[i] & FighterEvents.SkillActivated) == 0
                 || caster.ActiveMove == MoveId.None
-                || specs[i].Moves[caster.ActiveMove] is not { AllyMpGainBuffTicks: > 0 } move)
+                || specs[i].Moves[caster.ActiveMove] is not { HasAllyBuff: true } move)
             {
                 continue;
             }
@@ -147,9 +156,110 @@ public static class CombatWorld
                     && (ds * ds) + (dy * dy) <= move.AllyMpGainBuffRadius * move.AllyMpGainBuffRadius)
                 {
                     ally.MpGainBuffTimer = Math.Max(ally.MpGainBuffTimer, move.AllyMpGainBuffTicks);
+                    ally.AttackBuffTimer = Math.Max(ally.AttackBuffTimer, move.AllyAttackBuffTicks);
+                    ally.Heal((int)MathF.Round(specs[t].MaxHp * move.AllyHealRatio), specs[t]);
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// 技の重力場を作り、範囲内の敵を中心へ引き寄せる。技が区間を過ぎるか中断されると、その場で解ける。
+    /// 引き寄せは位置だけを動かし、のけぞりやヒットストップの最中にも効く。動かない敵には効かない。
+    /// </summary>
+    private static void ResolveGravityFields(Span<FighterState> fighters, ReadOnlySpan<FighterSpec> specs, LineMap map)
+    {
+        for (var i = 0; i < fighters.Length; i++)
+        {
+            ref var caster = ref fighters[i];
+            if (caster.ActiveMove == MoveId.None
+                || specs[i].Moves[caster.ActiveMove].GravityField is not { } field
+                || !field.IsActiveAt(caster.MoveTick))
+            {
+                caster.GravityFieldTicks = 0;
+                continue;
+            }
+
+            if (caster.GravityFieldTicks++ == 0)
+            {
+                caster.GravityFieldS = map.ClampS(caster.S + (caster.Facing * field.OffsetS));
+                caster.GravityFieldY = caster.Y;
+            }
+
+            for (var t = 0; t < fighters.Length; t++)
+            {
+                ref var target = ref fighters[t];
+                var (ds, dy) = (caster.GravityFieldS - target.S, caster.GravityFieldY - target.Y);
+                if (target.Team == caster.Team
+                    || target.IsInvincible
+                    || specs[t].IsImmovable || specs[t].Immovable
+                    || (ds * ds) + (dy * dy) > field.Radius * field.Radius
+                    || !map.AreDepthsAligned(caster.GravityFieldS, caster.DepthLane, target.S, target.DepthLane))
+                {
+                    continue;
+                }
+
+                var step = field.PullSpeed * specs[t].KnockbackScale * FighterSim.Dt;
+                MoveTo(ref target, map.ClampS(target.S + Math.Clamp(ds, -step, step)), map);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 技のマークを解決する。1段目の間に前方の射程へ入っている敵全員へ当ててマークし、2段目でマークした全員へ、離れていても無敵でも必ず当てる。
+    /// 近接と同じ番号で記録するので、同じ相手に剣の判定が重ねて当たることはない。
+    /// </summary>
+    private static void ResolveMarks(
+        Span<FighterState> fighters, ReadOnlySpan<FighterSpec> specs, LineMap map, Span<FighterEvents> events, bool infinitePlayerHp)
+    {
+        for (var a = 0; a < fighters.Length; a++)
+        {
+            if (fighters[a].ActiveMove == MoveId.None
+                || fighters[a].HitstopTimer > 0
+                || specs[a].Moves[fighters[a].ActiveMove] is not { MarkRange: > 0f, SecondHitbox: { } second } move)
+            {
+                continue;
+            }
+
+            var attacker = fighters[a];
+            var marking = move.Hitbox.IsActiveAt(attacker.MoveTick);
+            if (!marking && !second.IsActiveAt(attacker.MoveTick))
+            {
+                continue;
+            }
+
+            var hitbox = marking ? move.Hitbox : second;
+            var record = new HitRecord(a, attacker.AttackInstanceId, marking ? 0 : move.FirstHitCount);
+            var scale = specs[a].Build.GetAttackScale(attacker, move, inAir: !attacker.Grounded);
+            var attack = new Attack(hitbox, attacker.Facing, attacker.S, record, a, scale);
+            for (var t = 0; t < fighters.Length; t++)
+            {
+                ref readonly var target = ref fighters[t];
+                if (marking
+                    ? target.Team == attacker.Team || target.IsInvincible || target.RecentHits.Contains(record)
+                        || !IsInMarkRange(attacker, target, move.MarkRange) || !AreDepthsAligned(map, attacker, target)
+                    : target.IsDefeated || !attacker.HasMarked(t))
+                {
+                    continue;
+                }
+
+                ref var owner = ref fighters[a];
+                owner.MarkedTargets = marking ? owner.MarkedTargets | (1u << t) : owner.MarkedTargets & ~(1u << t);
+                ApplyToAttacker(ref owner, hitbox, specs[a], ref events[a]);
+                if (ApplyToTarget(fighters, specs, events, t, attack, infinitePlayerHp))
+                {
+                    fighters[a].Heal(specs[a].Build.HealOnKill, specs[a]);
+                }
+            }
+        }
+    }
+
+    /// <summary>マークの射程に入っているか。足元が重なっている相手は、少し後ろまで拾う。</summary>
+    private static bool IsInMarkRange(in FighterState attacker, in FighterState target, float range)
+    {
+        const float BackReach = 0.6f;
+        var distance = (target.S - attacker.S) * attacker.Facing;
+        return distance >= -BackReach && distance <= range && MathF.Abs(target.Y - attacker.Y) <= range * 0.5f;
     }
 
     /// <summary>
@@ -357,7 +467,8 @@ public static class CombatWorld
             }
 
             var record = new HitRecord(a, attacker.AttackInstanceId, hitIndex);
-            var scale = specs[a].Build.GetAttackScale(attacker, specs[a].Moves[attacker.ActiveMove], inAir: !attacker.Grounded);
+            var scale = specs[a].Build.GetAttackScale(attacker, specs[a].Moves[attacker.ActiveMove], inAir: !attacker.Grounded)
+                * (attacker.HasPhantomBlade ? FighterState.PhantomBladeDamageScale : 1f);
             attacks[a] = new Attack(hitbox, attacker.Facing, attacker.S, record, a, scale);
             for (var t = 0; t < count; t++)
             {
@@ -438,6 +549,12 @@ public static class CombatWorld
             var reflected = false;
             var touched = FindNearestTarget(fighters, specs, map, projectile);
             var ends = stopped[i] || --projectile.LifeTicks <= 0 || (touched >= 0 && !projectile.Piercing);
+            if (ends && projectile is { MultiHitIntervalTicks: > 0, BlastHalfWidth: > 0f })
+            {
+                // 多段ヒットの最後の爆発は、直前に当てた相手にも当たる。
+                projectile.HitTargets = 0;
+            }
+
             if (projectile.Piercing || (ends && projectile.BlastHalfWidth > 0f))
             {
                 // 貫通と爆発は、範囲内の全員に当たる。
@@ -446,13 +563,13 @@ public static class CombatWorld
                 {
                     if (CanHit(fighters[t], specs[t], map, t, projectile, box))
                     {
-                        reflected |= ApplyProjectile(fighters, specs, events, ref projectile, t, infinitePlayerHp);
+                        reflected |= ApplyProjectile(fighters, specs, events, ref projectile, t, ends, infinitePlayerHp);
                     }
                 }
             }
             else if (touched >= 0)
             {
-                reflected = ApplyProjectile(fighters, specs, events, ref projectile, touched, infinitePlayerHp);
+                reflected = ApplyProjectile(fighters, specs, events, ref projectile, touched, ends, infinitePlayerHp);
             }
 
             projectile.Active = !ends || reflected;
@@ -486,6 +603,7 @@ public static class CombatWorld
         && map.AreDepthsAligned(projectile.S, projectile.DepthLane, target.S, target.DepthLane)
         && box.Overlaps(CombatBox.GetHurtbox(target, spec));
 
+    /// <param name="ends">このティックで消える弾か。爆発する弾なら、爆発の効果で当てる。</param>
     /// <returns>カウンターで反射したら true。</returns>
     private static bool ApplyProjectile(
         Span<FighterState> fighters,
@@ -493,6 +611,7 @@ public static class CombatWorld
         Span<FighterEvents> events,
         ref ProjectileState projectile,
         int target,
+        bool ends,
         bool infinitePlayerHp)
     {
         // カウンターの構え中は、暗転スキルの弾以外を斜め上へ反射して受け流す。
@@ -512,6 +631,7 @@ public static class CombatWorld
             projectile.Gravity = MathF.Max(projectile.Gravity, 12f);
             projectile.LifeTicks = Math.Max(projectile.LifeTicks, 70);
             projectile.FiredInAir = false;
+            projectile.Homing = 0f;
             events[target] |= FighterEvents.HitLanded;
             return true;
         }
@@ -519,7 +639,7 @@ public static class CombatWorld
         projectile.HitTargets |= 1u << target;
         var owner = projectile.OwnerIndex;
         var move = specs[owner].Moves[projectile.SourceMove];
-        var hitbox = move.Hitbox;
+        var hitbox = ends && projectile.BlastHalfWidth > 0f ? move.Projectile?.BlastHitbox ?? move.ProjectileHitbox : move.ProjectileHitbox;
 
         // 離れた相手に当たるたびに射手が固まらないよう、ヒットストップは当てられた側にだけかける。
         // 別の技に移った後の弾で、今の技がキャンセル可能になることもない。
@@ -609,14 +729,15 @@ public static class CombatWorld
                 countered.HitstopTimer = Math.Max(countered.HitstopTimer, 6);
                 countered.HitstunTimer = 30;
                 countered.Facing = -target.Facing;
-                countered.VelS = specs[attack.AttackerIndex] is { IsImmovable: true } or { Immovable: true } ? 0f : target.Facing * 2.5f;
+                countered.VelS = specs[attack.AttackerIndex] is { IsImmovable: true } or { Immovable: true } ? 0f
+                    : target.Facing * 2.5f * specs[attack.AttackerIndex].KnockbackScale;
                 countered.StateTicks = 0;
                 countered.Locomotion = countered.Grounded
                     ? FighterLocomotionState.Hitstun
                     : FighterLocomotionState.Launch;
                 if (!countered.Grounded)
                 {
-                    countered.VelY = MathF.Max(countered.VelY, 4f);
+                    countered.VelY = MathF.Max(countered.VelY, 4f * specs[attack.AttackerIndex].KnockbackScale);
                 }
 
                 allEvents[attack.AttackerIndex] |= FighterEvents.HitReceived;
@@ -688,7 +809,7 @@ public static class CombatWorld
         target.Kd += hitbox.KnockdownValue;
         target.KdResetTimer = spec.KdResetDelayFrames;
         target.Facing = -pushDir;
-        target.VelS = pushDir * hitbox.KnockbackS;
+        target.VelS = pushDir * hitbox.KnockbackS * spec.KnockbackScale;
         target.StateTicks = 0;
         events |= FighterEvents.HitReceived;
 
@@ -722,10 +843,12 @@ public static class CombatWorld
         target.Locomotion = FighterLocomotionState.Launch;
         target.Grounded = false;
         target.BounceOnLanding = spiked;
-        target.VelY = spiked ? hitbox.LaunchY
-            : knockdown ? MathF.Max(hitbox.LaunchY, KnockdownLaunchVelocity)
-            : hitbox.LaunchY > 0f ? hitbox.LaunchY
-            : MathF.Max(target.VelY, JuggleVelocity);
+
+        // 追撃で浮かせ直すときの今の上昇速度は、すでに倍率が掛かっているので、そのまま比べる。
+        target.VelY = spiked ? hitbox.LaunchY * spec.KnockbackScale
+            : knockdown ? MathF.Max(hitbox.LaunchY, KnockdownLaunchVelocity) * spec.KnockbackScale
+            : hitbox.LaunchY > 0f ? hitbox.LaunchY * spec.KnockbackScale
+            : MathF.Max(target.VelY, JuggleVelocity * spec.KnockbackScale);
         events |= FighterEvents.Launched;
         return killed;
     }

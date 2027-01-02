@@ -43,7 +43,7 @@ public sealed class MatchSimulation
 
     /// <summary>この試合の状態を入れられる、空の入れ物を作る。</summary>
     public SimSnapshot CreateEmptyState() =>
-        new(FighterCount, Config.ProjectileCapacity, _dungeonRules is null ? 0 : Els.Sim.DungeonRules.MinionCount);
+        new(FighterCount, Config.ProjectileCapacity, _dungeonRules?.MinionCount ?? 0);
 
     /// <summary>開始時点の状態を作る。</summary>
     public SimSnapshot CreateInitialState()

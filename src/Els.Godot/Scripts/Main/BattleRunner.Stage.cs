@@ -118,7 +118,7 @@ public partial class BattleRunner
             boss.Visible = false;
         }
 
-        _enemies[^1] = view;
+        _boss = view;
         BattleHud.Dungeon.SetBossInfo(name, tier);
     }
 

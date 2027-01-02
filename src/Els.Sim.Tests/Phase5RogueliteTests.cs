@@ -546,7 +546,7 @@ public class Phase5RogueliteTests
         Assert.Equal(paused, r.State.ComputeChecksum());
         Assert.False(RunSim.ChooseDraft(r.Rules, r.State, 3));
 
-        r.State.Run.Draft1 = UpgradeId.GuardCrystal;
+        (r.State.Run.Draft1, r.State.Run.DraftSkill1) = (UpgradeId.GuardCrystal, 0);
         Assert.True(RunSim.ChooseDraft(r.Rules, r.State, 1));
         Assert.Equal((RunPhase.Combat, 2, 1), (r.State.Run.Phase, r.State.Run.Chapter, r.State.Run.Stage));
         Assert.Equal((460, 1060), (r.Player.Hp, r.Rules.GetSpecs(r.State.Run)[0].MaxHp));
@@ -739,9 +739,11 @@ public class Phase5RogueliteTests
                 var t when t == typeof(uint) => 1u,
                 var t when t == typeof(ulong) => 1ul,
                 var t when t == typeof(byte) => (byte)1,
+                var t when t == typeof(ushort) => (ushort)1,
                 var t when t == typeof(float) => 1f,
                 var t when t == typeof(bool) => true,
                 var t when t == typeof(UpgradeStackCounts) => Cards(UpgradeId.DeepMeditation),
+                var t when t == typeof(RunSkillSlots) => default(RunSkillSlots).With(3, 0),
                 var t => throw new NotSupportedException(t.Name),
             });
             Assert.True(new RunSnapshot { Run = (RunState)boxed }.ComputeChecksum() != baseline, field.Name);

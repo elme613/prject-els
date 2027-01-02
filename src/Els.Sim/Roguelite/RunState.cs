@@ -118,10 +118,24 @@ public record struct RunState
     public int RerollsLeft;
     public int RerollsUsed;
 
-    /// <summary>並んでいる3枚。<see cref="RunSubPhase.Draft"/> の間だけ有効で、それ以外は <see cref="UpgradeId.None"/>。</summary>
+    /// <summary>
+    /// 並んでいる3枚。<see cref="RunSubPhase.Draft"/> の間だけ有効で、それ以外は <see cref="UpgradeId.None"/>。
+    /// 未習得スキルの並ぶ枠も <see cref="UpgradeId.None"/> になる。
+    /// </summary>
     public UpgradeId Draft0;
     public UpgradeId Draft1;
     public UpgradeId Draft2;
+
+    /// <summary>3枚のうち、未習得スキルの並ぶ枠。値はスキル一覧（<see cref="RunRules.GetSkillPool"/>）での番号+1 で、0 はスキルではない。読むときは <see cref="GetDraftSkill"/> を使う。</summary>
+    public byte DraftSkill0;
+    public byte DraftSkill1;
+    public byte DraftSkill2;
+
+    /// <summary>このランで習得済みのスキル。スキル一覧（<see cref="RunRules.GetSkillPool"/>）での番号のビットが立つ。</summary>
+    public ushort UnlockedSkillsMask;
+
+    /// <summary>このランでのスキル枠への配置。習得したスキルだけが入る。</summary>
+    public RunSkillSlots SkillSlots;
 
     /// <summary>2つ目の職業。0 なら未転職、それ以外は <see cref="WeaponKind"/>+1。</summary>
     public byte SecondaryClass;
@@ -141,6 +155,10 @@ public record struct RunState
     /// <summary>今のショップに入った時点のカードと、スキル枠ごとに4ビットずつ詰めた強化レベル。買い物の途中で品揃えが変わらないよう、覚えておく。</summary>
     public UpgradeStackCounts ShopEntryCards;
     public uint ShopEntrySkillLevels;
+
+    /// <summary>今のショップに入った時点の、習得済みのスキルと枠への配置。</summary>
+    public ushort ShopEntryUnlockedSkillsMask;
+    public RunSkillSlots ShopEntrySkillSlots;
 
     /// <summary>2つ目の職業の武器。未転職なら null。</summary>
     public readonly WeaponKind? SecondaryWeapon => SecondaryClass == 0 ? null : (WeaponKind)(SecondaryClass - 1);
@@ -182,6 +200,9 @@ public record struct RunState
         _ => throw new ArgumentOutOfRangeException(nameof(slot), slot, null),
     };
 
+    /// <summary>そのスキル（スキル一覧での番号）を、このランで習得しているか。</summary>
+    public readonly bool IsSkillUnlocked(int skillIndex) => (UnlockedSkillsMask & (1 << skillIndex)) != 0;
+
     /// <summary>今のショップに入った時点の、スキル枠（0〜3）の強化レベル。</summary>
     public readonly int GetShopEntrySkillLevel(int slot) => (int)(ShopEntrySkillLevels >> (slot * 4)) & 15;
 
@@ -193,10 +214,20 @@ public record struct RunState
     {
         ShopPurchasedMask = 0;
         ShopEntryCards = Cards;
+        ShopEntryUnlockedSkillsMask = UnlockedSkillsMask;
+        ShopEntrySkillSlots = SkillSlots;
         ShopEntrySkillLevels = SkillLevel0 | ((uint)SkillLevel1 << 4) | ((uint)SkillLevel2 << 8) | ((uint)SkillLevel3 << 12);
     }
 
-    /// <summary>並んでいるカード（0〜2）。範囲外なら <see cref="UpgradeId.None"/>。</summary>
+    /// <summary>スキルを別の枠へ移したとき、品揃えの基準も入れ替え、並んでいる強化が同じスキルを指し続けるようにする。</summary>
+    internal void SwapShopEntrySlots(int a, int b)
+    {
+        var difference = (uint)(GetShopEntrySkillLevel(a) ^ GetShopEntrySkillLevel(b));
+        ShopEntrySkillLevels ^= (difference << (a * 4)) | (difference << (b * 4));
+        ShopEntrySkillSlots = ShopEntrySkillSlots.Swap(a, b);
+    }
+
+    /// <summary>並んでいるカード（0〜2）。スキルの並ぶ枠と範囲外なら <see cref="UpgradeId.None"/>。</summary>
     public readonly UpgradeId GetDraftCard(int slot) => slot switch
     {
         0 => Draft0,
@@ -204,6 +235,25 @@ public record struct RunState
         2 => Draft2,
         _ => UpgradeId.None,
     };
+
+    /// <summary>並んでいる未習得スキル（0〜2）の、スキル一覧での番号。その枠がスキルでなければ null。</summary>
+    public readonly int? GetDraftSkill(int slot) => slot switch
+    {
+        0 => DraftSkill0,
+        1 => DraftSkill1,
+        2 => DraftSkill2,
+        _ => 0,
+    } is var skill and > 0 ? skill - 1 : null;
+
+    /// <summary>その枠（0〜2）に、選べるカードかスキルが並んでいるか。</summary>
+    public readonly bool HasDraftChoice(int slot) => GetDraftCard(slot) != UpgradeId.None || GetDraftSkill(slot) is not null;
+
+    /// <summary>並んでいる3枚を片付ける。</summary>
+    internal void ClearDraft()
+    {
+        Draft0 = Draft1 = Draft2 = UpgradeId.None;
+        DraftSkill0 = DraftSkill1 = DraftSkill2 = 0;
+    }
 
     /// <summary>並んでいる行き先（0〜2）。その位置になければ null。</summary>
     public readonly NodeKind? GetRouteNode(int slot) => slot < 0 || slot >= RouteCount ? null : slot switch

@@ -36,10 +36,25 @@ public static class SkillIcons
     public static Color FrameColor(SkillDef skill) =>
         IsFreezeSkill(skill) ? new Color("ffd940") : new Color("ff8a2a");
 
-    /// <summary>アイコンにカーソルを合わせたときに出す、名前・区分・説明・消費と再使用待ち。</summary>
-    public static string Tooltip(SkillDef skill)
+    /// <summary>消費MPと再使用待ち。</summary>
+    public static string Cost(SkillDef skill) => $"MP {skill.MpCost:0}　CD {skill.CooldownTicks / (float)FighterSim.TicksPerSecond:0.#}秒";
+
+    /// <summary>カードに載せる、縦横比を保ったアイコンの絵。クリックは下のカードへ通す。</summary>
+    public static TextureRect CreateTexture(MoveId moveId, Vector2 size) => new()
     {
-        var move = MoveTable.Default[skill.MoveId];
+        Texture = GetIcon(moveId),
+        CustomMinimumSize = size,
+        ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+        StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+        SizeFlagsHorizontal = Control.SizeFlags.ShrinkCenter,
+        MouseFilter = Control.MouseFilterEnum.Ignore,
+    };
+
+    /// <summary>アイコンにカーソルを合わせたときに出す、名前・区分・説明・消費と再使用待ち。</summary>
+    /// <param name="moves">名前を引く技の表。転職で進化した名前を出すときは、進化後の性能の表を渡す。null なら元の名前を出す。</param>
+    public static string Tooltip(SkillDef skill, MoveTable? moves = null)
+    {
+        var move = (moves ?? MoveTable.Default)[skill.MoveId];
         var cooldown = skill.CooldownTicks / (float)FighterSim.TicksPerSecond;
         return $"{move.Name}（{skill.DisplayName}）\n"
             + $"{Category(skill)}　MP{skill.MpCost:0}　CD{cooldown:0.#}秒{(skill.AllowAir ? "　空中可" : "")}\n"

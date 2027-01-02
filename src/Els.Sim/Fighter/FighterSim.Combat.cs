@@ -105,7 +105,8 @@ public static partial class FighterSim
     private static void UpdateRealTimeTimers(ref FighterState state)
     {
         state.MpGainBuffTimer = Math.Max(state.MpGainBuffTimer - 1, 0);
-        state.GiantSwordTimer = Math.Max(state.GiantSwordTimer - 1, 0);
+        state.PhantomBladeTimer = Math.Max(state.PhantomBladeTimer - 1, 0);
+        state.AttackBuffTimer = Math.Max(state.AttackBuffTimer - 1, 0);
         state.TeleportBuffTimer = Math.Max(state.TeleportBuffTimer - 1, 0);
         state.SkillCd0 = Math.Max(state.SkillCd0 - 1, 0);
         state.SkillCd1 = Math.Max(state.SkillCd1 - 1, 0);
@@ -168,21 +169,24 @@ public static partial class FighterSim
                 state.DashMomentum = false;
             }
 
+            // 溜めの間に慣性を保つ技は、歩き・ダッシュ・ダッシュ攻撃のどの速度も引き継ぐ。
             // 地上の暗転スキルは、ダッシュコマンド中に出したら慣性を維持し、それ以外では上書きする。
+            var move = spec.Moves[skill.MoveId];
             var dashCommand = state.Locomotion == FighterLocomotionState.Attack
                 && state.ActiveMove is MoveId.DashZ or MoveId.DashZ2 or MoveId.DashZ3 or MoveId.DashX
                     or MoveId.BowDashZ or MoveId.BowDashX or MoveId.StaffDashZ or MoveId.StaffDashX;
-            var freezeSkill = spec.Moves[skill.MoveId].SkillFreezeTicks > 0 && state.Grounded;
-            var inertia = freezeSkill && dashCommand ? state.VelS : 0f;
-            if (freezeSkill && !dashCommand)
+            var freezeSkill = move.SkillFreezeTicks > 0 && state.Grounded;
+            var keepsInertia = move.PreserveChargeInertia || (freezeSkill && dashCommand);
+            if (freezeSkill && !keepsInertia)
             {
                 state.VelS = 0f;
             }
 
+            // 発動したティックの移動から使うので、技を始める前に記録する。
+            state.SkillInertiaVelS = keepsInertia ? state.VelS : 0f;
             StartAttack(ref state, skill.MoveId, spec, ref events);
-            state.SkillInertiaVelS = inertia;
             events |= FighterEvents.SkillActivated;
-            if (spec.Moves[skill.MoveId].TeleportDistance is > 0f and var distance)
+            if (move.TeleportDistance is > 0f and var distance)
             {
                 Teleport(ref state, distance, map, ref events);
                 state.TeleportBuffTimer = spec.Build.TeleportBuffTicks;
@@ -247,8 +251,8 @@ public static partial class FighterSim
     {
         if (move.ChargeHoldTick <= 0
             || state.MoveTick > move.ChargeHoldTick
-            || spec.Skills.Find(move.Id) is not { } skill
-            || !IsHeld(state, (InputButtons)((uint)InputButtons.Skill1 << skill.Slot)))
+            || spec.Skills.FindSlot(move.Id) is not (>= 0 and var slot)
+            || !IsHeld(state, (InputButtons)((uint)InputButtons.Skill1 << slot)))
         {
             return false;
         }
@@ -521,11 +525,9 @@ public static partial class FighterSim
         state.AttackStepDir = state.Facing;
         state.PendingLandingShockwave = move.LandingShockwave;
         state.CounterTriggered = false;
-        if (id == MoveId.SkillArmageddonBlade)
-        {
-            // 巨大な剣は30秒間そのままの大きさで残る。
-            state.GiantSwordTimer = 30 * FighterSim.TicksPerSecond;
-        }
+        state.GravityFieldTicks = 0;
+        state.MarkedTargets = 0;
+        state.PhantomBladeTimer = Math.Max(state.PhantomBladeTimer, move.PhantomBladeTicks);
         SetMoveTick(ref state, move, 1);
         state.AttackStartY = state.Y;
         state.MoveHitConnected = false;
@@ -564,6 +566,10 @@ public static partial class FighterSim
         state.MoveTick = moveTick;
         state.MoveSuperArmor = move.HasSuperArmorAt(moveTick);
         state.InvincibleTimer = Math.Max(state.InvincibleTimer, move.InvincibleTicks - moveTick + 1);
+        if (moveTick == move.Hitbox.StartTick)
+        {
+            state.AttackBuffTimer = Math.Max(state.AttackBuffTimer, move.SelfAttackBuffTicks);
+        }
     }
 
     private static void ApplyAttackMovement(ref FighterState state, MoveDef move, FighterSpec spec)
@@ -583,6 +589,11 @@ public static partial class FighterSim
         {
             // 縦の速度は、重力の代わりに Integrate が与える。
             state.VelS = state.Facing * move.DiveVelS;
+        }
+        else if (move.PreserveChargeInertia && state.MoveTick <= move.Projectile!.SpawnTick)
+        {
+            // 溜まるほど遅くし、最大まで溜めると止める。発射した後は、他の技と同じ減速に任せる。
+            state.VelS = state.SkillInertiaVelS * (1f - ((float)state.ChargeTicks / move.MaxChargeTicks));
         }
         else if (state.Grounded && move.SkillFreezeTicks > 0 && state.SkillInertiaVelS != 0f)
         {
@@ -797,5 +808,7 @@ public static partial class FighterSim
         state.MoveProjectileSuppressed = false;
         state.ChargeTicks = 0;
         state.AimAngleDeg = 0f;
+        state.GravityFieldTicks = 0;
+        state.MarkedTargets = 0;
     }
 }

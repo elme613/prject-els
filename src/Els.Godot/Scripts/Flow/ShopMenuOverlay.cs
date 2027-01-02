@@ -11,6 +11,7 @@ public partial class ShopMenuOverlay : CanvasLayer
 {
     internal static readonly Color HealColor = new("5fce80");
     internal static readonly Color SkillColor = new("f0a040");
+    internal static readonly Color UnlockColor = new("57c4e8");
 
     /// <summary>戦闘のHUDより手前、オプションやロビーより奥に出す。</summary>
     private const int MenuLayer = 30;
@@ -19,8 +20,10 @@ public partial class ShopMenuOverlay : CanvasLayer
     private const float InputDelay = 0.25f;
     private const float FadeSeconds = 0.18f;
 
-    /// <summary>横1280に、5枚が余裕をもって並ぶ大きさ。</summary>
-    private static readonly Vector2 CardSize = new(214f, 332f);
+    /// <summary>商品1枚の高さと、横1280に収まるよう枚数で変える幅。</summary>
+    private const float CardHeight = 348f;
+    private const float CardWidth = 214f;
+    private const float NarrowCardWidth = 190f;
     private static readonly Color Body = new("dfe7f2");
 
     private CenterContainer _center = null!;
@@ -28,6 +31,7 @@ public partial class ShopMenuOverlay : CanvasLayer
     private FighterState _player;
     private FighterSpec _spec = FighterSpec.Default;
     private float _age;
+    private float _cardWidth = CardWidth;
 
     /// <summary>今買える商品。添字は棚の位置で、買えない棚は null。</summary>
     private readonly ShopItemDef?[] _choices = new ShopItemDef?[ShopCatalog.SlotCount];
@@ -86,7 +90,8 @@ public partial class ShopMenuOverlay : CanvasLayer
         // 買う前と後で高さが変わらないよう、結果の行は空でも置いておく。
         AddCentered(rows, message ?? " ", 17, MenuUi.Good, 5);
 
-        var cards = MenuUi.AddRow(rows, 12);
+        _cardWidth = stock.Count >= ShopCatalog.SlotCount ? NarrowCardWidth : CardWidth;
+        var cards = MenuUi.AddRow(rows, 10);
         cards.Alignment = BoxContainer.AlignmentMode.Center;
         foreach (var item in stock)
         {
@@ -125,6 +130,7 @@ public partial class ShopMenuOverlay : CanvasLayer
             Key.Key3 or Key.Kp3 => 2,
             Key.Key4 or Key.Kp4 => 3,
             Key.Key5 or Key.Kp5 => 4,
+            Key.Key6 or Key.Kp6 => 5,
             _ => -1,
         };
         if (key.PhysicalKeycode == Key.Escape)
@@ -179,6 +185,9 @@ public partial class ShopMenuOverlay : CanvasLayer
             case ShopItemKind.SkillUpgrade:
                 AddSkillUpgrade(parent, item);
                 break;
+            case ShopItemKind.SkillUnlock:
+                AddSkillUnlock(parent, item);
+                break;
             default:
                 AddHeal(parent, item);
                 break;
@@ -223,6 +232,20 @@ public partial class ShopMenuOverlay : CanvasLayer
             rows, $"与ダメ +{BuildModifiers.SkillUpgradeDamagePerLevel * item.SkillLevels * 100f:0}%\nCD -{BuildModifiers.SkillUpgradeCooldownPerLevel * item.SkillLevels * 100f:0}%");
     }
 
+    /// <summary>未習得スキル。転職済みなら、進化した後の名前と説明を出す。</summary>
+    private void AddSkillUnlock(Control parent, ShopItemDef item)
+    {
+        var skill = _spec.Skills.Pool[item.SkillIndex];
+
+        // 長い説明が札に収まらなくても、カーソルを合わせれば全文を読める。
+        var rows = AddCard(
+            parent, item, UnlockColor, UnlockColor, "スキル習得", item.SkillLevels > 0 ? $"Lv{item.SkillLevels} 付き" : "", SkillIcons.Tooltip(skill, _spec.Moves));
+        rows.AddChild(SkillIcons.CreateTexture(skill.MoveId, new Vector2(72f, 72f)));
+        MenuUi.AddParagraph(rows, _spec.Moves[skill.MoveId].Name, 17).HorizontalAlignment = HorizontalAlignment.Center;
+        AddCentered(rows, SkillIcons.Cost(skill), 13, MenuUi.Gold);
+        AddDescription(rows, skill.Description, 12);
+    }
+
     private void AddHeal(Control parent, ShopItemDef item)
     {
         var rows = AddCard(parent, item, HealColor, HealColor, "回復", "");
@@ -237,13 +260,15 @@ public partial class ShopMenuOverlay : CanvasLayer
     /// <summary>商品の札を1枚足し、中身を縦に並べる入れ物を返す。価格と操作の案内は、ここで下端に付ける。</summary>
     /// <param name="tag">左上の種別。</param>
     /// <param name="note">右上の補足。</param>
-    private VBoxContainer AddCard(Control parent, ShopItemDef item, Color color, Color border, string tag, string note)
+    /// <param name="tooltip">カーソルを合わせたときに出す、詳しい説明。</param>
+    private VBoxContainer AddCard(Control parent, ShopItemDef item, Color color, Color border, string tag, string note, string tooltip = "")
     {
         var blocked = GetBlockReason(item);
         _choices[item.Slot] = blocked is null ? item : null;
         var button = new Button
         {
-            Name = $"Item{item.Slot + 1}", CustomMinimumSize = CardSize, FocusMode = Control.FocusModeEnum.None, Disabled = blocked is not null,
+            Name = $"Item{item.Slot + 1}", CustomMinimumSize = new Vector2(_cardWidth, CardHeight), FocusMode = Control.FocusModeEnum.None,
+            Disabled = blocked is not null, TooltipText = tooltip,
         };
         foreach (var (state, light) in (ReadOnlySpan<(string, float)>)[("normal", 0f), ("hover", 0.1f), ("pressed", 0.02f)])
         {
@@ -305,9 +330,9 @@ public partial class ShopMenuOverlay : CanvasLayer
         }
     }
 
-    private static void AddDescription(Control parent, string text)
+    private static void AddDescription(Control parent, string text, int size = 14)
     {
-        var label = MenuUi.AddParagraph(parent, text, 14, Body);
+        var label = MenuUi.AddParagraph(parent, text, size, Body);
         label.HorizontalAlignment = HorizontalAlignment.Center;
         label.VerticalAlignment = VerticalAlignment.Center;
         label.SizeFlagsVertical = Control.SizeFlags.ExpandFill;

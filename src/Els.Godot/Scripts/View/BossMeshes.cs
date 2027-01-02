@@ -25,7 +25,20 @@ internal static partial class BossMeshes
     private static readonly Color Bronze = new("c08d45");
     private static readonly Color Cloth = new("3f6b52");
     private static readonly Color Horn = new("e9dcb8");
+    private static readonly Color GolemGrip = new("6d4b34");
     private static Color Moss => SceneryMeshes.Moss;
+
+    /// <summary>石の体に混ざる、金具・布・苔・握りの色。ここにない色は石として扱う。</summary>
+    /// <remarks>色は他のファイルにも分かれているので、すべて用意できてから作る。</remarks>
+    private static Dictionary<Color, PartKind> Materials => field ??= new()
+    {
+        [Bronze] = PartKind.Metal, [Gold] = PartKind.Metal, [DarkGold] = PartKind.Metal,
+        [Cloth] = PartKind.Felt, [TitanCloth] = PartKind.Felt, [RuinTeal] = PartKind.Felt,
+        [Moss] = PartKind.Felt, [Moss.Darkened(0.08f)] = PartKind.Felt,
+        [GolemGrip] = PartKind.Leather, [TitanGrip] = PartKind.Leather,
+        [Horn] = PartKind.Gloss, [Horn.Darkened(0.1f)] = PartKind.Gloss,
+        [Obsidian] = PartKind.Leather, [DarkObsidian] = PartKind.Leather,
+    };
 
     /// <summary>ランの精鋭ボス。練習場とダンジョンのボスも同じ。</summary>
     public static EnemyBody Create() => new()
@@ -70,6 +83,10 @@ internal static partial class BossMeshes
         EyeColor = new Color("ffd23c"),
     };
 
+    /// <summary>角の立った石を組むビルダー。苔や丸石のような、緩い角でつながる面だけをならす。</summary>
+    private static LowPolyMeshBuilder CreateStone(int seed, float valueJitter, float wobble = 0f) =>
+        new(seed) { ValueJitter = valueJitter, Wobble = wobble, Crease = 38f, Materials = Materials };
+
     /// <summary>根元から外へ張り出し、先が上へ反る角を1本足す。</summary>
     /// <param name="side">左が -1、右が 1。</param>
     /// <param name="reach">横へ張り出す長さ。</param>
@@ -100,7 +117,7 @@ internal static partial class BossMeshes
 
     private static ArrayMesh BuildTorso()
     {
-        var b = new LowPolyMeshBuilder(700) { ValueJitter = 0.08f };
+        var b = CreateStone(700, 0.08f);
 
         // 腰・くびれ・張り出した胸板。
         b.Loft(
@@ -141,7 +158,7 @@ internal static partial class BossMeshes
 
     private static ArrayMesh BuildHead()
     {
-        var b = new LowPolyMeshBuilder(703) { ValueJitter = 0.08f };
+        var b = CreateStone(703, 0.08f);
 
         // 面頬の付いた石の大兜。
         b.Loft(
@@ -204,7 +221,7 @@ internal static partial class BossMeshes
     /// <summary>上腕と、苔とトゲの載った大きな肩当て。</summary>
     private static ArrayMesh BuildUpperArm()
     {
-        var b = new LowPolyMeshBuilder(705) { ValueJitter = 0.08f };
+        var b = CreateStone(705, 0.08f);
         b.Loft(7, DarkStone, [new(0f, 0.15f, 0.15f), new(-UpperArm, 0.125f, 0.125f), new(-UpperArm - 0.06f, 0.09f, 0.09f)]);
         b.Wobble = 0.03f;
         b.Icosphere(new Vector3(0f, 0.03f, 0f), new Vector3(0.29f, 0.25f, 0.29f), PaleStone, 1);
@@ -222,7 +239,7 @@ internal static partial class BossMeshes
 
     private static ArrayMesh BuildLowerArm()
     {
-        var b = new LowPolyMeshBuilder(706) { ValueJitter = 0.08f };
+        var b = CreateStone(706, 0.08f);
         b.Loft(
             7, Stone,
             [new(0.05f, 0.1f, 0.1f), new(-0.02f, 0.145f, 0.145f), new(-0.2f, 0.175f, 0.175f, Color: Bronze), new(-0.26f, 0.185f, 0.185f), new(-LowerArm, 0.15f, 0.15f)], 0.85f);
@@ -231,7 +248,7 @@ internal static partial class BossMeshes
 
     private static ArrayMesh BuildFist()
     {
-        var b = new LowPolyMeshBuilder(707) { ValueJitter = 0.08f };
+        var b = CreateStone(707, 0.08f);
         b.Box(new Vector3(0f, -0.05f, 0f), new Vector3(0.27f, 0.24f, 0.27f), DarkStone, 0.06f);
         for (var i = 0; i < 3; i++)
         {
@@ -243,7 +260,7 @@ internal static partial class BossMeshes
 
     private static ArrayMesh BuildShin()
     {
-        var b = new LowPolyMeshBuilder(708) { ValueJitter = 0.08f };
+        var b = CreateStone(708, 0.08f);
         b.Loft(7, Stone, [new(0.06f, 0.11f, 0.11f), new(-0.02f, 0.165f, 0.165f, Color: PaleStone), new(-0.12f, 0.17f, 0.17f), new(-Shin, 0.15f, 0.15f)], 0.85f);
         b.Icosphere(new Vector3(0f, 0f, -0.13f), new Vector3(0.1f, 0.12f, 0.08f), Bronze, 0);
         return b.Build();
@@ -251,7 +268,7 @@ internal static partial class BossMeshes
 
     private static ArrayMesh BuildFoot()
     {
-        var b = new LowPolyMeshBuilder(709) { ValueJitter = 0.08f };
+        var b = CreateStone(709, 0.08f);
         b.Loft(
             8, DarkStone,
             [new(0f, 0.2f, 0.28f, 0f, -0.06f), new(0.11f, 0.205f, 0.28f, 0f, -0.06f, Stone), new(0.2f, 0.16f, 0.18f, 0f, 0f)], 0.7f);
@@ -263,8 +280,8 @@ internal static partial class BossMeshes
     /// <summary>遺跡の石板を削り出した、巨大な大剣。</summary>
     private static ArrayMesh BuildGreatsword()
     {
-        var b = new LowPolyMeshBuilder(710) { ValueJitter = 0.08f };
-        b.Loft(6, new Color("6d4b34"), [new(0.36f, 0.045f, 0.045f), new(0.05f, 0.052f, 0.052f), new(-0.2f, 0.05f, 0.05f)]);
+        var b = CreateStone(710, 0.08f);
+        b.Loft(6, GolemGrip, [new(0.36f, 0.045f, 0.045f), new(0.05f, 0.052f, 0.052f), new(-0.2f, 0.05f, 0.05f)]);
         b.Icosphere(new Vector3(0f, 0.41f, 0f), Vector3.One * 0.09f, Bronze, 1);
         b.Box(new Vector3(0f, -0.24f, 0f), new Vector3(0.62f, 0.13f, 0.17f), Bronze, 0.035f);
 

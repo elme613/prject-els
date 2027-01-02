@@ -44,12 +44,9 @@ public partial class BattleRunner : Node3D
     private static readonly StringName ToggleDebugHudAction = "toggle_debug_hud";
     private static readonly StringName ResetCooldownsAction = "reset_cooldowns";
     private static readonly StringName ToggleInfiniteResourcesAction = "toggle_infinite_resources";
-    private static readonly StringName ToggleControlsAction = "toggle_controls";
 
-    /// <summary>武器を持ち替えるアクション。並びは <see cref="WeaponKind"/> と同じ。</summary>
-    private static readonly StringName[] WeaponActions = ["weapon_1", "weapon_2", "weapon_3"];
-
-    private const int EnemyCount = DungeonRules.MinionCount + 1;
+    /// <summary>エリアボスの体は移動範囲の右端からはみ出すので、その分だけ右の壁を奥へ離す距離(m)。</summary>
+    private const float AreaBossBarrierClearance = 2.2f;
 
     /// <summary>ボスが登場演出で空から降りてくる高さ(m)と、着地するまでのティック数。</summary>
     private const float BossEntranceHeight = 9f;
@@ -68,6 +65,12 @@ public partial class BattleRunner : Node3D
 
     private static readonly Color MinionArrivalColor = new("9be06a");
     private static readonly Color MpGainBuffColor = new("2f8cff");
+
+    /// <summary>隕石の爆発で地面を割る、最小の爆発の半径(m)。小さな流れ星では割らない。</summary>
+    private const float GroundBurstMinRadius = 1.5f;
+
+    /// <summary>進化スキルの衝撃波1段ごとの、画面の揺れの大きさ。</summary>
+    private const int ShockBurstShake = 9;
     private static readonly Color BossArrivalColor = new("ffb04a");
 
     private static readonly StringName RespawnDummyAction = "respawn_dummy";
@@ -99,7 +102,8 @@ public partial class BattleRunner : Node3D
     /// <summary>カメラが追うプレイヤー。</summary>
     private int _focusPlayer;
 
-    private readonly EnemyAiState[] _ai = new EnemyAiState[DungeonRules.MinionCount];
+    /// <summary>練習場の雑魚のAI。ランとオンラインは、それぞれの状態の中に持つ。</summary>
+    private readonly EnemyAiState[] _ai = new EnemyAiState[DungeonRules.SoloMinionCount];
     private BossAiState _bossAi;
     private WorldState _world = new();
     private DungeonState _dungeon;
@@ -107,13 +111,17 @@ public partial class BattleRunner : Node3D
     /// <summary>プレイヤーの表示。先頭は <see cref="Fighter"/> で、残りは必要になったときに作る。</summary>
     private readonly List<FighterView3D> _fighters = [];
 
-    /// <summary>敵の表示。並びは <see cref="_current"/> からプレイヤーを除いたもの。</summary>
-    private readonly EnemyView3D[] _enemies = new EnemyView3D[EnemyCount];
+    /// <summary>雑魚の表示。戦闘の種類と人数で数が変わるので、必要になったときに足し、余りは隠しておく。</summary>
+    private readonly List<EnemyView3D> _minions = [];
 
-    /// <summary>ボスの表示。並びは精鋭・大型・エリアボス・休憩マップのカカシで、今のステージのものだけを <see cref="_enemies"/> の最後に入れる。</summary>
+    /// <summary>ボスの表示。並びは精鋭・大型・エリアボス・休憩マップのカカシで、今のステージのものだけを <see cref="_boss"/> に入れる。</summary>
     private EnemyView3D[] _bosses = [];
+    private EnemyView3D _boss = null!;
+
+    /// <summary>移動範囲の左端と右端の壁。</summary>
     private AreaBarrier3D[] _barriers = [];
     private HitSparks3D _sparks = null!;
+    private DamageNumbers3D _damageNumbers = null!;
     private EffectParticles3D _particles = null!;
 
     /// <summary>暗転の明るさ。1で通常、暗転中は背景と空と太陽だけを落とす。</summary>
@@ -130,6 +138,8 @@ public partial class BattleRunner : Node3D
     private GroundBurst3D _groundBursts = null!;
     private SkillTypography3D _skillTypography = null!;
     private Projectiles3D _projectileView = null!;
+    private GravityFields3D _gravityFields = null!;
+    private TargetMarks3D _targetMarks = null!;
 
     [Export] public Stage3D Stage { get; set; } = null!;
     [Export] public FighterView3D Fighter { get; set; } = null!;
@@ -154,8 +164,8 @@ public partial class BattleRunner : Node3D
 
     private int FirstEnemy => _playerCount;
 
-    /// <summary>ボスの枠。<see cref="_hasEnemies"/> のときだけ使える。</summary>
-    private int Boss => FirstEnemy + DungeonRules.MinionCount;
+    /// <summary>ボスの枠。雑魚の枠の数は戦闘ごとに違うが、ボスは必ず最後に並ぶ。<see cref="_hasEnemies"/> のときだけ使える。</summary>
+    private int Boss => _current.Length - 1;
 
     /// <summary>操作を受け付けないウインドウが開いているか。</summary>
     private bool IsMenuOpen => _options.Visible || _lobby.IsOpen || _skillWindow is { Visible: true } || _update is { Visible: true };
@@ -191,11 +201,6 @@ public partial class BattleRunner : Node3D
         _spec = Spec?.ToSpec() ?? FighterSpec.Default;
         Save ??= SaveManager.Load(_gameOptions);
         _spec = _spec with { Weapon = Save.Weapon, Skills = _skillLoadouts.TableFor(Save.Weapon) };
-        for (var i = 0; i < DungeonRules.MinionCount; i++)
-        {
-            _enemies[i] = new EnemyView3D(EnemyMeshes.CreateMinion(i)) { Name = $"Minion{i + 1}", StatusHeight = 1.6f + (i % 2 * 0.42f) };
-        }
-
         _bosses =
         [
             new EnemyView3D(BossMeshes.Create()) { Name = "EliteBoss" },
@@ -203,24 +208,17 @@ public partial class BattleRunner : Node3D
             new EnemyView3D(BossMeshes.CreateAreaBoss()) { Name = "AreaBoss" },
             new EnemyView3D(ScarecrowMeshes.Create()) { Name = "RestScarecrow", StatusHeight = ScarecrowMeshes.Height + 0.3f },
         ];
-        _enemies[^1] = _bosses[0];
-        var floor3 = new RunRules(Stage.Map, _spec).GetActiveMap(new RunState { Chapter = 3, Stage = 1 });
-        _barriers =
-        [
-            new AreaBarrier3D { Name = "Area1Exit", S = DungeonRules.Area1MaxS },
-            new AreaBarrier3D { Name = "Area2Entrance", S = DungeonRules.Area2MinS, Outward = -1 },
-            new AreaBarrier3D { Name = "Area2Exit", S = DungeonRules.Area2MaxS },
-            new AreaBarrier3D { Name = "Floor3Entrance", S = floor3.MinS, Outward = -1 },
-            new AreaBarrier3D { Name = "Floor3Exit", S = floor3.MaxS },
-            new AreaBarrier3D { Name = "BossEntrance", S = DungeonRules.BossAreaMinS, Outward = -1 },
-        ];
-        foreach (var node in (ReadOnlySpan<Node3D>)[.. _enemies[..^1], .. _bosses, .. _barriers])
+        _boss = _bosses[0];
+        _barriers = [new AreaBarrier3D { Name = "LeftBarrier", Outward = -1 }, new AreaBarrier3D { Name = "RightBarrier", Outward = 1 }];
+        foreach (var node in (ReadOnlySpan<Node3D>)[.. _bosses, .. _barriers])
         {
             Stage.AddChild(node);
         }
 
         _sparks = new HitSparks3D { Name = "HitSparks" };
         Stage.AddChild(_sparks);
+        _damageNumbers = new DamageNumbers3D { Name = "DamageNumbers" };
+        Stage.AddChild(_damageNumbers);
         _particles = new EffectParticles3D { Name = "EffectParticles" };
         Stage.AddChild(_particles);
         _sun = GetNode<DirectionalLight3D>("Sun");
@@ -244,6 +242,10 @@ public partial class BattleRunner : Node3D
         Stage.AddChild(_skillTypography);
         _projectileView = new Projectiles3D { Name = "Projectiles" };
         Stage.AddChild(_projectileView);
+        _gravityFields = new GravityFields3D { Name = "GravityFields" };
+        Stage.AddChild(_gravityFields);
+        _targetMarks = new TargetMarks3D { Name = "TargetMarks" };
+        Stage.AddChild(_targetMarks);
         AddStageHazards();
         AddRestCamp();
         AddShopArea();
@@ -318,15 +320,6 @@ public partial class BattleRunner : Node3D
         if (Input.IsActionJustPressed(ResetCooldownsAction))
         {
             ResetCooldowns();
-        }
-
-        // ランの武器は、出撃したときのまま変えられない。準備エリアのメニューでは、同じ数字キーをタブの切り替えに使う。
-        for (var i = 0; (_run is null || (_inPrepCamp && !_isChangingFloor && !_prepMenu.Visible)) && i < WeaponActions.Length; i++)
-        {
-            if (Input.IsActionJustPressed(WeaponActions[i]))
-            {
-                SetWeapon((WeaponKind)i);
-            }
         }
 
         if (_run is { } run)
@@ -491,6 +484,7 @@ public partial class BattleRunner : Node3D
         _skillWindow.SetCurrentWeapon(_spec.Weapon);
         _options.IsBlocked = () => _skillWindow.Visible;
         _skillLoadouts.Changed += OnSkillLoadoutChanged;
+        _skillWindow.RunSkillChosen += EquipRunSkill;
         _skillWindow.OpenChanged += _ => UpdatePause();
     }
 
@@ -524,7 +518,8 @@ public partial class BattleRunner : Node3D
     }
 
     /// <summary>
-    /// スキル配置の変更を反映する。ソロではその場で、試合中は次の試合から効く（進行中の試合の構成は変えない）。
+    /// 保存しているスキル配置の変更を反映する。ソロではその場で、試合中は次の試合から効く（進行中の試合の構成は変えない）。
+    /// ラン中の配置はランが別に持ち、<see cref="EquipRunSkill"/> で変える。
     /// 再使用待ちは枠に残るので、入れ替えで待ちを消すことはできない。
     /// </summary>
     private void OnSkillLoadoutChanged(WeaponKind weapon)
@@ -534,7 +529,10 @@ public partial class BattleRunner : Node3D
             _spec = _spec with { Skills = _skillLoadouts.TableFor(weapon) };
             if (_run is { } run)
             {
-                RebuildRunRules(run);
+                if (_inPrepCamp)
+                {
+                    RebuildPrepSkills(run);
+                }
             }
             else if (_session is null)
             {
@@ -552,8 +550,7 @@ public partial class BattleRunner : Node3D
 
     /// <summary>今のキー割り当てを、戦闘HUDの表示へ反映する。</summary>
     private void ShowKeyBindings() => BattleHud.SetKeyLabels(
-        [_keyBindings.GetLabel("skill_1"), _keyBindings.GetLabel("skill_2"), _keyBindings.GetLabel("skill_3"), _keyBindings.GetLabel("skill_4")],
-        _keyBindings.SchemeName);
+        [_keyBindings.GetLabel("skill_1"), _keyBindings.GetLabel("skill_2"), _keyBindings.GetLabel("skill_3"), _keyBindings.GetLabel("skill_4")]);
 
     private void ToggleMute()
     {
@@ -664,6 +661,8 @@ public partial class BattleRunner : Node3D
 
         UpdateGlitch(alpha, dt);
         _projectileView.Render(_previousProjectiles, _projectiles, alpha, Stage);
+        _gravityFields.Render(_current.AsSpan(0, _playerCount), _specs, Stage, animDt);
+        _targetMarks.Render(_previous, _current, _specs, alpha, Stage, animDt);
         UpdateFocus();
         ref readonly var previous = ref _previous[_focusPlayer];
         ref readonly var focus = ref _current[_focusPlayer];
@@ -761,7 +760,7 @@ public partial class BattleRunner : Node3D
         for (var i = FirstEnemy; i < _current.Length; i++)
         {
             // 暗転中は、時間の止まった敵の姿勢の補間も止める。
-            _enemies[i - FirstEnemy].Render(
+            GetEnemyView(i).Render(
                 _previous[i], _current[i], alpha, Stage, _specs[i], _world.IsTimeStopped(i) ? 0f : dt,
                 enraged: i == Boss && _dungeon.IsBossEnraged,
                 entranceY: i == Boss ? GetBossEntranceHeight(alpha) : 0f);
@@ -769,11 +768,14 @@ public partial class BattleRunner : Node3D
 
         foreach (var barrier in _barriers)
         {
-            barrier.Visible = !_training && !_restCamp.Visible && !_shopArea.Visible;
-            if (barrier.Visible)
+            if (_training || _restCamp.Visible || _shopArea.Visible)
             {
-                barrier.Render(Stage, barrier.S == (barrier.Outward > 0 ? _dungeon.ActiveMaxS : _dungeon.ActiveMinS), dt);
+                barrier.Visible = false;
+                continue;
             }
+
+            var maxS = _dungeon.ActiveMaxS + (_run is { Run.IsAreaBoss: true } ? AreaBossBarrierClearance : 0f);
+            barrier.Render(Stage, barrier.Outward < 0 ? _dungeon.ActiveMinS : maxS, dt);
         }
 
         _hazards.Render(Stage, _current[_focusPlayer].S, dt);
@@ -827,11 +829,6 @@ public partial class BattleRunner : Node3D
             Hud.Visible = !Hud.Visible;
         }
 
-        if (Input.IsActionJustPressed(ToggleControlsAction))
-        {
-            _keyBindings.ToggleScheme();
-        }
-
         // ここから先は、全員の結果が揃わなくなるので試合中は使えない。
         if (_session is not null)
         {
@@ -860,7 +857,7 @@ public partial class BattleRunner : Node3D
             fighter.BoxesVisible = visible;
         }
 
-        foreach (var enemy in (ReadOnlySpan<EnemyView3D>)[.. _enemies[..^1], .. _bosses])
+        foreach (var enemy in (ReadOnlySpan<EnemyView3D>)[.. _minions, .. _bosses])
         {
             enemy.BoxesVisible = visible;
         }
@@ -905,7 +902,7 @@ public partial class BattleRunner : Node3D
 
         for (var i = FirstEnemy; i < _current.Length; i++)
         {
-            _enemies[i - FirstEnemy].OnEvents(_events[i]);
+            GetEnemyView(i).OnEvents(_events[i]);
             if (_previous[i].IsVanished && !_current[i].IsVanished)
             {
                 ShowArrival(i);
@@ -921,7 +918,8 @@ public partial class BattleRunner : Node3D
                 continue;
             }
 
-            var contact = FindContact(i, out var hitstop);
+            var contact = FindContact(i, out var hitstop, out var move, out var hitDamage);
+            ShowDamage(i, contact, move, hitDamage);
             _sparks.Spawn(Stage, contact.CenterS, contact.CenterY, _current[i].DepthLane, hitstop);
             var heavy = Mathf.Clamp(hitstop / 16f, 0f, 1f);
             _particles.SpawnBurst(
@@ -949,6 +947,34 @@ public partial class BattleRunner : Node3D
         }
     }
 
+    /// <summary>減ったHPを、当たった場所に数値で出す。</summary>
+    /// <param name="move">当たった技。ギミックなどで分からなければ null。</param>
+    /// <param name="hitDamage"><see cref="FindContact"/> で求めた、技から見積もったダメージ。</param>
+    private void ShowDamage(int target, in CombatBox contact, MoveDef? move, int hitDamage)
+    {
+        ref readonly var previous = ref _previous[target];
+        ref readonly var current = ref _current[target];
+        var spec = _specs[target];
+        var damage = previous.Hp - current.Hp;
+        if ((_events[target] & FighterEvents.Defeated) != 0)
+        {
+            // 練習場の敵は、倒れた同じティックに全快して立ち直る。
+            damage = previous.Hp;
+        }
+        else if (spec.Immovable && damage < 0)
+        {
+            // カカシはHPが尽きると全快するので、減った量ではなく技のダメージを出す。
+            damage = Math.Max(hitDamage, previous.Hp + spec.MaxHp - current.Hp);
+        }
+
+        var kind = DamageNumbers3D.GetKind(
+            damage,
+            isAlly: current.Team == _current[_localPlayer].Team,
+            isArmored: (_events[target] & FighterEvents.SuperArmorAbsorbed) != 0,
+            isSkill: move is { IsSkill: true });
+        _damageNumbers.Spawn(Stage, contact, CombatBox.GetHurtbox(current, spec).MaxY, current.DepthLane, damage, kind);
+    }
+
     /// <summary>当たりの重さに応じて画面を揺らす。試合中は、離れた仲間の戦いでは揺らさない。</summary>
     /// <param name="s">衝撃の起きた位置。</param>
     private void Shake(float s, int hitstopTicks)
@@ -969,6 +995,7 @@ public partial class BattleRunner : Node3D
             if (spawned)
             {
                 Audio.PlayShot(shot.Kind);
+                PlayEruption(shot);
             }
 
             if (!shot.Active && shot.BlastHalfWidth > 0f && (spawned || _previousProjectiles[i].Active))
@@ -976,16 +1003,37 @@ public partial class BattleRunner : Node3D
                 var floorY = Stage.Map.GetFloorBelow(shot.S, shot.Y, shot.DepthLane);
                 var color = Projectiles3D.GetColor(shot.Kind);
                 _shockwaves.SpawnExplosion(Stage, shot.S, shot.Y, floorY, shot.DepthLane, color, shot.BlastHalfWidth);
-                if (shot.SourceMove == MoveId.StaffSkillMeteorDrop && shot.Y - floorY <= shot.BlastHalfWidth)
+                if (shot.SourceMove == MoveId.StaffSkillMeteorDrop && shot.BlastHalfWidth >= GroundBurstMinRadius && shot.Y - floorY <= shot.BlastHalfWidth)
                 {
                     _groundBursts.Spawn(Stage, shot.S, floorY, shot.DepthLane, color, shot.BlastHalfWidth * 0.9f);
                 }
 
-                Shake(shot.S, _specs[shot.OwnerIndex].Moves[shot.SourceMove].Hitbox.EffectiveTargetHitstopTicks);
+                Shake(shot.S, GetBlastHitbox(_specs[shot.OwnerIndex].Moves[shot.SourceMove]).EffectiveTargetHitstopTicks);
                 Audio.PlayExplosion();
             }
         }
     }
+
+    /// <summary>その場に立つ衝撃波と柱が、地面から噴き出す瞬間の演出を出す。</summary>
+    private void PlayEruption(in ProjectileState shot)
+    {
+        var color = Projectiles3D.GetColor(shot.Kind);
+        switch (shot.Kind)
+        {
+            case ProjectileKind.ShockwaveBurst:
+                _shockwaves.SpawnShockBurst(
+                    Stage, shot.S, Stage.Map.GetFloorBelow(shot.S, shot.Y, shot.DepthLane), shot.DepthLane, color, shot.HalfWidth, shot.HalfHeight);
+                Shake(shot.S, ShockBurstShake);
+                break;
+            case ProjectileKind.GeyserWave or ProjectileKind.SwordPillar or ProjectileKind.FlamePillar:
+                _shockwaves.SpawnEruption(
+                    Stage, shot.S, Stage.Map.GetFloorBelow(shot.S, shot.Y, shot.DepthLane), shot.DepthLane, color, shot.HalfWidth);
+                break;
+        }
+    }
+
+    /// <summary>飛び道具が爆発したときの効果。</summary>
+    private static HitboxDef GetBlastHitbox(MoveDef move) => move.Projectile?.BlastHitbox ?? move.ProjectileHitbox;
 
     /// <summary>敵が現れた瞬間の演出。前の位置から滑って見えないよう、補間せずに移す。</summary>
     private void ShowArrival(int index)
@@ -994,11 +1042,11 @@ public partial class BattleRunner : Node3D
         ref readonly var state = ref _current[index];
         if (index == Boss)
         {
-            _enemies[index - FirstEnemy].Snap(state);
+            _boss.Snap(state);
             return;
         }
 
-        _enemies[index - FirstEnemy].Appear(state);
+        GetEnemyView(index).Appear(state);
         _shockwaves.SpawnArrival(Stage, state.S, state.Y, state.DepthLane, MinionArrivalColor, 1.1f);
     }
 
@@ -1008,7 +1056,7 @@ public partial class BattleRunner : Node3D
         ref readonly var boss = ref _current[Boss];
         if (_dungeon is { Phase: DungeonPhase.BossIntro, PhaseTicks: BossLandingTick })
         {
-            _enemies[^1].OnEvents(FighterEvents.Landed);
+            _boss.OnEvents(FighterEvents.Landed);
             _shockwaves.SpawnArrival(Stage, boss.S, boss.Y, boss.DepthLane, BossArrivalColor, 2.6f);
             Shake(boss.S, BossLandingShake);
             Audio.PlayBossLanding();
@@ -1067,7 +1115,7 @@ public partial class BattleRunner : Node3D
             return;
         }
 
-        var color = SwingPose.Get(MoveId.StaffSkillTeleport).Color;
+        var color = SwingPose.Get(_specs[index].Moves[MoveId.StaffSkillTeleport]).Color;
         _shockwaves.SpawnTeleport(Stage, _previous[index].S, _previous[index].Y, _previous[index].DepthLane, color);
         _shockwaves.SpawnTeleport(Stage, _current[index].S, _current[index].Y, _current[index].DepthLane, color);
         _particles.SpawnBurst(Stage, _previous[index].S, _previous[index].Y + 0.8f, _previous[index].DepthLane, color, count: 64, speed: 3f, size: 0.085f, life: 0.5f, rise: 0.7f);
@@ -1084,12 +1132,19 @@ public partial class BattleRunner : Node3D
         }
 
         var move = _specs[index].Moves[player.ActiveMove];
+        if (move.MarkRange > 0f)
+        {
+            PlayMarks(index, move);
+        }
+
         if (move.SkillFreezeTicks == 0)
         {
-            // 杖の締めと打ち上げ、暗転を挟まない蹴り上げは、ここで炸裂を見せる。
-            if (move.Id is MoveId.StaffZ4 or MoveId.StaffXXZ or MoveId.BowSkillAssaultKickFinish && MoveCue.Reached(_previous[index], player, move.Hitbox.StartTick))
+            // 杖の締めと打ち上げ、暗転を挟まない蹴り上げと進化スキルは、ここで炸裂を見せる。
+            var evolved = move.Evolution != SkillEvolution.None;
+            if ((evolved || move.Id is MoveId.StaffZ4 or MoveId.StaffXXZ or MoveId.BowSkillAssaultKickFinish)
+                && (move.Id != MoveId.SkillCounter || player.CounterTriggered))
             {
-                _shockwaves.Spawn(Stage, player, move, hitIndex: 0);
+                PlayUnfrozenBurst(index, move);
             }
 
             return;
@@ -1097,10 +1152,11 @@ public partial class BattleRunner : Node3D
 
         if ((_events[index] & FighterEvents.SkillActivated) != 0 && _specs[index].Skills.Find(move.Id) is { } skill)
         {
-            _skillTypography.Show(skill, SwingPose.Get(skill.MoveId).Color);
-            if (move.AllyMpGainBuffTicks > 0)
+            _skillTypography.Show(skill, SwingPose.Get(move).Color);
+            if (move.HasAllyBuff)
             {
-                _shockwaves.SpawnBuffRing(Stage, player.S, player.Y, player.DepthLane, MpGainBuffColor, move.AllyMpGainBuffRadius);
+                var buffColor = move.Evolution == SkillEvolution.None ? MpGainBuffColor : SwingPose.Get(move).Color;
+                _shockwaves.SpawnBuffRing(Stage, player.S, player.Y, player.DepthLane, buffColor, move.AllyMpGainBuffRadius);
             }
         }
 
@@ -1112,18 +1168,24 @@ public partial class BattleRunner : Node3D
         if (move.SecondHitbox is not null && MoveCue.Reached(_previous[index], player, move.Hitbox.StartTick))
         {
             _shockwaves.Spawn(Stage, player, move, hitIndex: 0);
+            if (move.Evolution == SkillEvolution.BigBangBlade)
+            {
+                // 巨大な剣が突き刺さる衝撃。この後に爆発が続く。
+                SpawnGroundBurst(player, move.Hitbox, SwingPose.Get(move).Color, 3f);
+                Shake(player.S, move.SecondHitbox.Value.EffectiveTargetHitstopTicks);
+                Audio.PlayExplosion();
+            }
         }
 
         if (MoveCue.Reached(_previous[index], player, MoveCue.GetBurstTick(move)))
         {
             var burstHitbox = move.SecondHitbox ?? move.Hitbox;
             var hitIndex = move.SecondHitbox is null ? 0 : 1;
-            var burstColor = SwingPose.Get(move.Id, hitIndex).Color;
+            var burstColor = SwingPose.Get(move, hitIndex).Color;
             _shockwaves.Spawn(Stage, player, move, hitIndex);
-            if (IsGroundSlamSkill(move.Id))
+            if (GetGroundBurstRadius(move) is > 0f and var groundRadius)
             {
-                var slamS = player.S + (player.Facing * burstHitbox.OffsetS);
-                _groundBursts.Spawn(Stage, slamS, Stage.Map.GetFloorBelow(slamS, player.Y, player.DepthLane), player.DepthLane, burstColor, 1.9f);
+                SpawnGroundBurst(player, burstHitbox, burstColor, groundRadius);
             }
 
             _particles.SpawnBurst(
@@ -1134,25 +1196,110 @@ public partial class BattleRunner : Node3D
         }
     }
 
-    private static bool IsGroundSlamSkill(MoveId id) => id is
-        MoveId.SkillMeteor or
-        MoveId.SkillGrandCross or
-        MoveId.SkillTripleGeyser or
-        MoveId.SkillArmageddonBlade;
+    /// <summary>暗転のないスキルの、各段の炸裂を出す。</summary>
+    private void PlayUnfrozenBurst(int index, MoveDef move)
+    {
+        ref readonly var player = ref _current[index];
+        if (MoveCue.Reached(_previous[index], player, move.Hitbox.StartTick))
+        {
+            _shockwaves.Spawn(Stage, player, move, hitIndex: 0);
+        }
+
+        if (move.SecondHitbox is { } second && MoveCue.Reached(_previous[index], player, second.StartTick))
+        {
+            _shockwaves.Spawn(Stage, player, move, hitIndex: 1);
+            Shake(player.S, second.EffectiveTargetHitstopTicks);
+            Audio.PlayExplosion();
+        }
+    }
+
+    /// <summary>ソードバスターの、マークを付ける矢と、マークした相手へ届く斬撃を出す。</summary>
+    private void PlayMarks(int index, MoveDef move)
+    {
+        for (var i = 0; i < _current.Length; i++)
+        {
+            switch (GetMarkHit(index, i, move))
+            {
+                case 0:
+                    _targetMarks.Launch(index, i);
+                    Audio.PlayShot(ProjectileKind.Arrow);
+                    break;
+                case 1:
+                    var hurtbox = CombatBox.GetHurtbox(_current[i], _specs[i]);
+                    _shockwaves.SpawnMarkedSlash(Stage, hurtbox.CenterS, hurtbox.CenterY, _current[i].DepthLane, SwingPose.Get(move, 1).Color);
+                    break;
+            }
+        }
+    }
+
+    /// <summary>このティックに、離れた相手へ当たるマークの効果が <paramref name="target"/> に起きたか。1撃目でマークしたら 0、2撃目で当たったら 1、何もなければ null。</summary>
+    private int? GetMarkHit(int attacker, int target, MoveDef move)
+    {
+        ref readonly var previous = ref _previous[attacker];
+        ref readonly var current = ref _current[attacker];
+        var wasMarked = previous.AttackInstanceId == current.AttackInstanceId && previous.HasMarked(target);
+        return (wasMarked, current.HasMarked(target)) switch
+        {
+            (false, true) => 0,
+            (true, false) when move.SecondHitbox is { } second && second.IsActiveAt(current.MoveTick) => 1,
+            _ => null,
+        };
+    }
+
+    /// <summary>技の判定の位置で、地面を割る。</summary>
+    private void SpawnGroundBurst(in FighterState player, in HitboxDef hitbox, Color color, float radius)
+    {
+        var s = player.S + (player.Facing * hitbox.OffsetS);
+        _groundBursts.Spawn(Stage, s, Stage.Map.GetFloorBelow(s, player.Y, player.DepthLane), player.DepthLane, color, radius);
+    }
+
+    /// <summary>炸裂で地面を割る半径(m)。割らない技は 0。</summary>
+    private static float GetGroundBurstRadius(MoveDef move) => move.Evolution switch
+    {
+        SkillEvolution.GalaxyNova => 4.6f,
+        SkillEvolution.BigBangBlade => 4f,
+        SkillEvolution.MeteorFall or SkillEvolution.GiganticSlash => 3f,
+        SkillEvolution.GigantBreak => 2.6f,
+
+        // 刃や剣を前へ飛ばす技と、離れた相手を斬る技では割らない。
+        SkillEvolution.BladeRain or SkillEvolution.SwordWave or SkillEvolution.BladeDance or SkillEvolution.SwordBuster => 0f,
+        _ => move.Id is MoveId.SkillMeteor or MoveId.SkillGrandCross or MoveId.SkillTripleGeyser or MoveId.SkillArmageddonBlade ? 1.9f : 0f,
+    };
 
     /// <summary>攻撃を受けたファイターの、当たった場所と重さを求める。重さは残りヒットストップではなく技から決め、SAで短くなった分や前の技の残りに左右されないようにする。</summary>
-    private CombatBox FindContact(int target, out int hitstop)
+    /// <param name="move">当たった技。見つからなければ null。</param>
+    /// <param name="damage">技の威力に攻撃側の基本の倍率だけを掛けた、ダメージの見積もり。見つからなければ 0。</param>
+    private CombatBox FindContact(int target, out int hitstop, out MoveDef? move, out int damage)
     {
         ref readonly var state = ref _current[target];
         var hurtbox = CombatBox.GetHurtbox(state, _specs[target]);
         hitstop = state.HitstopTimer;
+        move = null;
+        damage = 0;
         for (var i = 0; i < _projectiles.Length; i++)
         {
             ref readonly var shot = ref _projectiles[i];
             if (shot.HasHit(target) && !(shot.IsSameShot(_previousProjectiles[i]) && _previousProjectiles[i].HasHit(target)))
             {
-                hitstop = _specs[shot.OwnerIndex].Moves[shot.SourceMove].Hitbox.EffectiveTargetHitstopTicks;
+                move = _specs[shot.OwnerIndex].Moves[shot.SourceMove];
+                var shotHitbox = shot.Active ? move.ProjectileHitbox : GetBlastHitbox(move);
+                hitstop = shotHitbox.EffectiveTargetHitstopTicks;
+                damage = EstimateDamage(shot.OwnerIndex, move, shotHitbox);
                 return hurtbox.Intersect(shot.Active ? shot.GetBox() : shot.GetBlastBox());
+            }
+        }
+
+        // マークは離れた相手にも当たるので、近接の判定との重なりより先に見る。
+        for (var i = 0; i < _playerCount; i++)
+        {
+            if (_current[i].ActiveMove != MoveId.None
+                && _specs[i].Moves[_current[i].ActiveMove] is { MarkRange: > 0f, SecondHitbox: { } second } marking
+                && GetMarkHit(i, target, marking) is { } markHit)
+            {
+                move = marking;
+                hitstop = MoveCue.GetHitWeight(marking, markHit == 0 ? 0 : marking.FirstHitCount);
+                damage = EstimateDamage(i, marking, markHit == 0 ? marking.Hitbox : second);
+                return hurtbox;
             }
         }
 
@@ -1160,16 +1307,41 @@ public partial class BattleRunner : Node3D
         {
             if (_current[i].Team != state.Team
                 && (_events[i] & FighterEvents.HitLanded) != 0
-                && CombatBox.TryGetHitbox(_current[i], _specs[i], out var hitbox, out _, out var hitIndex)
+                && CombatBox.TryGetHitbox(_current[i], _specs[i], out var hitbox, out var hitDef, out var hitIndex)
                 && hitbox.Overlaps(hurtbox)
                 && Stage.Map.AreDepthsAligned(_current[i].S, _current[i].DepthLane, state.S, state.DepthLane))
             {
-                hitstop = MoveCue.GetHitWeight(_specs[i].Moves[_current[i].ActiveMove], hitIndex);
+                move = _specs[i].Moves[_current[i].ActiveMove];
+                hitstop = MoveCue.GetHitWeight(move, hitIndex);
+                damage = EstimateDamage(i, move, hitDef);
                 return hurtbox.Intersect(hitbox);
             }
         }
 
         return hurtbox;
+    }
+
+    private int EstimateDamage(int attacker, MoveDef move, in HitboxDef hitbox) =>
+        Mathf.RoundToInt(hitbox.Damage * _specs[attacker].Build.DamageMultiplier * move.DamageMultiplier);
+
+    /// <summary>敵の枠に対応する表示。雑魚の表示は、足りなければ作る。</summary>
+    private EnemyView3D GetEnemyView(int index)
+    {
+        if (index == Boss)
+        {
+            return _boss;
+        }
+
+        while (_minions.Count <= index - FirstEnemy)
+        {
+            var i = _minions.Count;
+            var view = new EnemyView3D(EnemyMeshes.CreateMinion(i % EnemyMeshes.MinionVariants)) { Name = $"Minion{i + 1}", StatusHeight = 1.6f + (i % 2 * 0.42f) };
+            Stage.AddChild(view);
+            view.BoxesVisible = Fighter.BoxesVisible;
+            _minions.Add(view);
+        }
+
+        return _minions[index - FirstEnemy];
     }
 
     private void SnapView(int index)
@@ -1180,7 +1352,7 @@ public partial class BattleRunner : Node3D
         }
         else
         {
-            _enemies[index - FirstEnemy].Snap(_current[index]);
+            GetEnemyView(index).Snap(_current[index]);
         }
 
         if (index == _localPlayer)
@@ -1243,6 +1415,9 @@ public partial class BattleRunner : Node3D
             state.Y = state.SpawnY = map.GetFloorBelow(state.S, _current[i].Y, _current[i].DepthLane);
             state.DepthLane = map.ResolveDepthLane(state.S, state.Y, _current[i].DepthLane);
             state.AttackInstanceId = _current[i].AttackInstanceId;
+
+            // 当たった記録を消すと、満タンの敵を一撃で倒す技が同じティックに当たり続け、ヒットストップから抜けられなくなる。
+            state.RecentHits = _current[i].RecentHits;
             _current[i] = state;
             SnapView(i);
         }
@@ -1269,9 +1444,12 @@ public partial class BattleRunner : Node3D
     {
         HoldFrame();
         _sparks.Clear();
+        _damageNumbers.Clear();
         _particles.Clear();
         _shockwaves.Clear();
         _groundBursts.Clear();
+        _gravityFields.Clear();
+        _targetMarks.Clear();
         _hazards.Clear();
         _wipeoutSlowFactor = 1;
         _wipeoutSlowSubTick = 0;
@@ -1284,14 +1462,21 @@ public partial class BattleRunner : Node3D
             SnapView(i);
         }
 
-        // 敵のいる戦闘では、敵とバリアの表示は毎フレームの描画が決める。
+        // 枠のある敵と壁の表示は、毎フレームの描画が決める。この戦闘に枠のない敵は、ここで隠す。
         BattleHud.Dungeon.Visible = _hasEnemies && !_training;
+        for (var i = _hasEnemies ? Boss - FirstEnemy : 0; i < _minions.Count; i++)
+        {
+            _minions[i].Visible = false;
+        }
+
         if (!_hasEnemies)
         {
-            foreach (var node in (ReadOnlySpan<Node3D>)[.. _enemies, .. _barriers])
-            {
-                node.Visible = false;
-            }
+            _boss.Visible = false;
+        }
+
+        foreach (var barrier in _barriers)
+        {
+            barrier.Reset();
         }
     }
 

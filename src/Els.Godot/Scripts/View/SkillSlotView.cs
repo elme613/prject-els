@@ -57,6 +57,9 @@ public partial class SkillSlotView : Control
         }
     }
 
+    /// <summary>ラン中の、まだスキルの入っていない枠か。キーだけを薄く出す。</summary>
+    public bool IsEmpty { get; init; }
+
     public string SkillName { get; init; } = string.Empty;
 
     /// <summary>スキルアイコン。なければ技名を文字で出す。</summary>
@@ -97,6 +100,11 @@ public partial class SkillSlotView : Control
 
     public void SetState(float mp, int cooldown)
     {
+        if (IsEmpty)
+        {
+            return;
+        }
+
         var state = (mp >= MpCost, Mathf.CeilToInt(cooldown * 10f / FighterSim.TicksPerSecond));
         if (state == _shown)
         {
@@ -112,6 +120,13 @@ public partial class SkillSlotView : Control
     public override void _Draw()
     {
         var font = GetThemeDefaultFont();
+        if (IsEmpty)
+        {
+            HudStyle.DrawText(this, font, new Vector2(5f, 15f), $"[{Key}]", 12, HudStyle.Champagne with { A = 0.5f });
+            HudStyle.DrawText(this, font, new Vector2(0f, (Size.Y * 0.5f) + 10f), "空き", 13, Colors.White with { A = 0.5f }, HorizontalAlignment.Center, Size.X);
+            return;
+        }
+
         var cooling = _shown.CooldownTenths > 0;
         if (Icon is null)
         {
@@ -153,7 +168,7 @@ public partial class SkillSlotView : Control
     /// <summary>使えるなら枠を光らせ、使えなければ枠と絵を沈ませる。</summary>
     private void ShowState()
     {
-        var ready = _shown is { Enough: true, CooldownTenths: 0 };
+        var ready = !IsEmpty && _shown is { Enough: true, CooldownTenths: 0 };
         _frost.SetBorder(ready ? FrameColor : (_shown.Enough ? HudStyle.Aqua : HudStyle.Coral) with { A = 0.45f }, ready ? 1.5f : 1.1f);
         _frost.SetGlow(FrameColor with { A = ready ? 0.3f : 0f });
         _iconMaterial.SetShaderParameter("dim", ready ? 0f : 1f);

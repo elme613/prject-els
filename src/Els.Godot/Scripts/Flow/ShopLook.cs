@@ -13,7 +13,7 @@ internal readonly record struct ShopLook(string Label, string Title, string Guid
         ShopTimeOfDay.Evening => new(
             "夕方のセール", $"夕暮れセール  全品 {100 - ShopCatalog.GetPricePercent(time)}% OFF", "日が沈むまでの大安売り。すべての商品が割引価格です", new Color("ff9a4a")),
         ShopTimeOfDay.Night => new(
-            "夜の闇市", "真夜中の闇市", "値は張るが、Rare / Epic のカードと一括スキル強化だけが並ぶ", new Color("a98bff")),
+            "夜の闇市", "真夜中の闇市", "値は張るが、Rare / Epic のカード・一括スキル強化・強化済みのスキルが並ぶ", new Color("a98bff")),
         _ => new("昼の営業中", "旅商人の店", "カード・スキル強化・回復を、通常価格で取り揃えています", new Color("ffc24a")),
     };
 }

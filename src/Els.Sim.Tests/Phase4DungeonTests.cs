@@ -27,7 +27,7 @@ public class Phase4DungeonTests
     {
         public readonly FighterState[] Fighters = new FighterState[DungeonRules.FighterCount];
         public readonly FighterEvents[] Events = new FighterEvents[DungeonRules.FighterCount];
-        private readonly EnemyAiState[] _ai = new EnemyAiState[DungeonRules.MinionCount];
+        private readonly EnemyAiState[] _ai = new EnemyAiState[DungeonRules.SoloMinionCount];
         private BossAiState _bossAi;
         public WorldState World;
         public DungeonState State;
@@ -41,7 +41,7 @@ public class Phase4DungeonTests
         public ref FighterState BossFighter => ref Fighters[Boss];
 
         public IEnumerable<FighterState> LivingMinions =>
-            Fighters.Skip(DungeonRules.FirstMinion).Take(DungeonRules.MinionCount).Where(f => !f.IsDefeated);
+            Fighters.Skip(DungeonRules.FirstMinion).Take(DungeonRules.SoloMinionCount).Where(f => !f.IsDefeated);
 
         public void Step(InputFrame input) =>
             DungeonSim.Step(Rules, input, AiEnabled, Fighters, _ai, ref _bossAi, Events, ref World, ref State);
@@ -251,7 +251,7 @@ public class Phase4DungeonTests
         r.UntilPhase(DungeonPhase.BossIntro, Right);
         Assert.True(r.Player.S >= DungeonRules.BossTriggerS);
         Assert.Equal((39f, StageMap.MaxS), (r.State.ActiveMinS, r.State.ActiveMaxS));
-        Assert.Equal((53f, -1, 900, 1), (r.BossFighter.S, r.BossFighter.Facing, r.BossFighter.Hp, r.State.WaveEnemiesAlive));
+        Assert.Equal((53f, -1, 2700, 1), (r.BossFighter.S, r.BossFighter.Facing, r.BossFighter.Hp, r.State.WaveEnemiesAlive));
 
         // 登場演出の60F間は、入力しても動けない。
         var start = r.Player.S;
@@ -284,7 +284,7 @@ public class Phase4DungeonTests
     [Fact]
     public void BossSpec_AndMoves_MatchDesign()
     {
-        Assert.True(BossSpec is { IsEnemy: true, IsBoss: true, MaxHp: 900, WalkSpeed: 3f, DashSpeed: 6.5f });
+        Assert.True(BossSpec is { IsEnemy: true, IsBoss: true, MaxHp: 2700, WalkSpeed: 3f, DashSpeed: 6.5f });
         Assert.True(BossSpec is { HurtboxWidth: 1.15f, HurtboxHeight: 1.95f, PushboxWidth: 1f, KdMax: 140f });
 
         AssertMove(MoveId.BossCleaver, 62, (1, 40), (34, 40), (2.8f, 2f), 24, 6, (6.5f, 0f), false);
@@ -380,9 +380,9 @@ public class Phase4DungeonTests
     [Fact]
     public void BossAi_PicksChargeFromAfar_AndCloseMovesNearby()
     {
-        Assert.Contains(MoveId.BossCharge, SimulateAi(5f, 900, 600).Select(m => m.Id));
+        Assert.Contains(MoveId.BossCharge, SimulateAi(5f, BossSpec.MaxHp, 600).Select(m => m.Id));
 
-        var close = SimulateAi(2f, 900, 900);
+        var close = SimulateAi(2f, BossSpec.MaxHp, 900);
         Assert.Contains(MoveId.BossCleaver, close.Select(m => m.Id));
         Assert.Contains(MoveId.BossQuake, close.Select(m => m.Id));
         Assert.All(close, m => Assert.True(m.Id == MoveId.BossCharge ? m.Distance > BossAi.CloseRange : m.Distance <= BossAi.CloseRange, $"{m}"));
@@ -391,8 +391,8 @@ public class Phase4DungeonTests
     [Fact]
     public void BossAi_WhenEnraged_AttacksMoreOften_WithMoreBigMoves()
     {
-        var calm = SimulateAi(2f, 900, 1800);
-        var enraged = SimulateAi(2f, 450, 1800);
+        var calm = SimulateAi(2f, BossSpec.MaxHp, 1800);
+        var enraged = SimulateAi(2f, BossSpec.MaxHp / 2, 1800);
         Assert.True(enraged.Count > calm.Count, $"{calm.Count} -> {enraged.Count}");
         Assert.True(CountBig(enraged) > CountBig(calm), $"{CountBig(calm)} -> {CountBig(enraged)}");
 
@@ -431,8 +431,8 @@ public class Phase4DungeonTests
     }
 
     [Theory]
-    [InlineData(451, false)]
-    [InlineData(450, true)]
+    [InlineData(1351, false)]
+    [InlineData(1350, true)]
     [InlineData(1, true)]
     public void BossEnrages_AtHalfHp(int hp, bool enraged)
     {

@@ -109,7 +109,7 @@ public partial class BattleRunner
     }
 
     private void ShowShopMenu(RunSnapshot run, string? message = null) => _shopMenu.Open(
-        run.Run, run.Fighters[RunRules.Player], _specs[RunRules.Player], ShopCatalog.GetStock(run.Run, _runRules.Weapon), message);
+        run.Run, run.Fighters[RunRules.Player], _specs[RunRules.Player], ShopCatalog.GetStock(run.Run, _runRules), message);
 
     private void OnShopMenuClosed()
     {
@@ -149,11 +149,21 @@ public partial class BattleRunner
         {
             ShopItemKind.UpgradeCard when UpgradeCatalog.Get(item.CardId) is var card => ($"「{card.DisplayName}」を購入しました", ViewParts.GetRarityColor(card.Rarity)),
             ShopItemKind.SkillUpgrade => ($"スキル{item.SkillSlot + 1}「{GetSkillName(item.SkillSlot)}」を Lv{run.Run.GetSkillLevel(item.SkillSlot)} に強化しました", ShopMenuOverlay.SkillColor),
+            ShopItemKind.SkillUnlock => (DescribeLearnedSkill(run.Run, item), ShopMenuOverlay.UnlockColor),
             _ => ("HP・MPを全回復しました", ShopMenuOverlay.HealColor),
         };
         BattleHud.Flash(color);
         _shockwaves.SpawnBuffRing(Stage, player.S, player.Y, player.DepthLane, color, 2.4f);
         _particles.SpawnBurst(Stage, player.S, player.Y + 0.9f, player.DepthLane, color, count: 70, speed: 3.2f, size: 0.08f, life: 0.8f, rise: 0.8f);
         ShowShopMenu(run, message);
+    }
+
+    private string DescribeLearnedSkill(in RunState run, ShopItemDef item)
+    {
+        var spec = _specs[RunRules.Player];
+        var name = spec.Moves[spec.Skills.Pool[item.SkillIndex].MoveId].Name;
+        return run.SkillSlots.IndexOf(item.SkillIndex) is var slot and >= 0
+            ? $"「{name}」を習得し、スキル枠{slot + 1}に装備しました"
+            : $"「{name}」を習得しました。Tab キーで装備できます";
     }
 }

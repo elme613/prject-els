@@ -18,7 +18,7 @@ public record struct ProjectileState
 
     public ProjectileKind Kind;
 
-    /// <summary>発射した技。当たったときの効果はこの技の <see cref="MoveDef.Hitbox"/> から引く。</summary>
+    /// <summary>発射した技。当たったときの効果はこの技の <see cref="MoveDef.ProjectileHitbox"/> から引く。</summary>
     public MoveId SourceMove;
 
     /// <summary>空中から撃った弾か。空中攻撃の与ダメージ補正（<see cref="BuildModifiers.AirDamageMultiplier"/>）に使う。</summary>
@@ -54,6 +54,9 @@ public record struct ProjectileState
 
     /// <summary>次に <see cref="HitTargets"/> を消して当て直せるようになるまでのティック数。</summary>
     public int HitResetTimer;
+
+    /// <summary>最も近い生存敵へ向きを変える、1ティックあたりの角度（度）。0 なら追わない。</summary>
+    public float Homing;
 
     public readonly bool HasHit(int fighterIndex) => (HitTargets & (1u << fighterIndex)) != 0;
 

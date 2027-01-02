@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Els.Game.Character;
 using Godot;
 
@@ -24,6 +25,14 @@ internal static class ScarecrowMeshes
     private static readonly Color Hat = new("a9803f");
     private static readonly Color Ink = new("33241f");
     private static readonly Color Patch = new("5f7c94");
+
+    /// <summary>藁のほかに混ざる、木と布の色。</summary>
+    private static readonly Dictionary<Color, PartKind> Materials = new()
+    {
+        [Wood] = PartKind.Wood, [Wood.Lightened(0.06f)] = PartKind.Wood, [Wood.Darkened(0.15f)] = PartKind.Wood,
+        [Sack] = PartKind.Felt, [Rope] = PartKind.Felt, [Cloth] = PartKind.Felt, [Cloth.Lightened(0.1f)] = PartKind.Felt,
+        [Cloth.Lerp(Patch, 0.75f)] = PartKind.Felt, [Patch] = PartKind.Felt, [Ink] = PartKind.Gloss,
+    };
 
     /// <summary>動かない手足の代わりに使う、何も描かないメッシュ。</summary>
     private static readonly ArrayMesh Nothing = new();
@@ -69,7 +78,7 @@ internal static class ScarecrowMeshes
     /// <summary>十字に組んだ柱に、縄で縛った麦わらの胴と、ボロ布のマントを着せる。</summary>
     private static ArrayMesh BuildTorso()
     {
-        var b = new LowPolyMeshBuilder(820) { ValueJitter = 0.1f, HueJitter = 0.014f };
+        var b = new LowPolyMeshBuilder(820) { ValueJitter = 0.1f, HueJitter = 0.014f, Crease = 42f, Materials = Materials };
         b.Loft(7, Wood, [new(-0.2f, 0.12f, 0.12f), new(0.3f, 0.105f, 0.105f), new(1.1f, 0.1f, 0.1f), new(1.62f, 0.085f, 0.085f)]);
 
         // 腕木。両袖をかぶせ、先から藁を覗かせる。
@@ -130,7 +139,7 @@ internal static class ScarecrowMeshes
     /// <summary>口を縄で縛った麻袋の頭。縫い目の口と、つばの広い藁帽子。</summary>
     private static ArrayMesh BuildHead()
     {
-        var b = new LowPolyMeshBuilder(821) { ValueJitter = 0.08f };
+        var b = new LowPolyMeshBuilder(821) { ValueJitter = 0.08f, Crease = 42f, Materials = Materials };
         b.Wobble = 0.012f;
         b.Ellipsoid(new Vector3(0f, 1.69f, 0f), new Vector3(0.235f, 0.215f, 0.225f), Sack, 10, 6);
         b.Wobble = 0f;

@@ -100,7 +100,12 @@ internal struct StateHasher
         Add(fighter.MpGainBuffTimer);
         Add(fighter.PendingLandingShockwave);
         Add(fighter.CounterTriggered);
-        Add(fighter.GiantSwordTimer);
+        Add(fighter.PhantomBladeTimer);
+        Add(fighter.AttackBuffTimer);
+        Add(fighter.GravityFieldTicks);
+        Add(fighter.GravityFieldS);
+        Add(fighter.GravityFieldY);
+        Add(fighter.MarkedTargets);
         Add(fighter.MeditationTicks);
         Add(fighter.TeleportBuffTimer);
         Add(fighter.CoreExposedTimer);
@@ -132,6 +137,7 @@ internal struct StateHasher
         Add(projectile.HitTargets);
         Add(projectile.MultiHitIntervalTicks);
         Add(projectile.HitResetTimer);
+        Add(projectile.Homing);
     }
 
     public void Add(in EnemyAiState ai)
@@ -234,6 +240,11 @@ internal struct StateHasher
         Add((uint)run.Draft0);
         Add((uint)run.Draft1);
         Add((uint)run.Draft2);
+        Add((uint)run.DraftSkill0);
+        Add((uint)run.DraftSkill1);
+        Add((uint)run.DraftSkill2);
+        Add((uint)run.UnlockedSkillsMask);
+        Add(run.SkillSlots.Packed);
         Add((uint)run.SecondaryClass);
         Add((uint)run.SkillLevel0);
         Add((uint)run.SkillLevel1);
@@ -244,6 +255,8 @@ internal struct StateHasher
         Add((uint)run.ShopEntryCards.Packed);
         Add((uint)(run.ShopEntryCards.Packed >> 32));
         Add(run.ShopEntrySkillLevels);
+        Add((uint)run.ShopEntryUnlockedSkillsMask);
+        Add(run.ShopEntrySkillSlots.Packed);
     }
 
     public void Add(in PvpState pvp)
@@ -265,6 +278,18 @@ internal struct StateHasher
         Add(history.Slot5);
         Add(history.Slot6);
         Add(history.Slot7);
+        Add(history.Slot8);
+        Add(history.Slot9);
+        Add(history.Slot10);
+        Add(history.Slot11);
+        Add(history.Slot12);
+        Add(history.Slot13);
+        Add(history.Slot14);
+        Add(history.Slot15);
+        Add(history.Slot16);
+        Add(history.Slot17);
+        Add(history.Slot18);
+        Add(history.Slot19);
     }
 
     private void Add(in HitRecord record)

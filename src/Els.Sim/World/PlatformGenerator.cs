@@ -18,6 +18,12 @@ public static partial class PlatformGenerator
     private const float MinSameTierGap = 1.6f;
     private const float MinPlatformWidth = 2.6f;
 
+    /// <summary>1つの足場の型で埋める幅の上限(m)。これより広いと、足場の間が開きすぎて登れなくなるので、前半と後半に分ける。</summary>
+    private const float MaxTemplateSpan = 32f;
+
+    /// <summary>前半と後半の足場の間の幅(m)。</summary>
+    private const float SectionGap = 2f;
+
     /// <summary>平地に置く、すり抜け足場の一覧を決定的に生成する。</summary>
     public static PlatformDef[] Generate(
         uint seed, int floor, float minS, float maxS, float groundY, bool isBossStage = false, bool isAreaBoss = false) =>
@@ -86,10 +92,26 @@ public static partial class PlatformGenerator
         }
         else
         {
-            BuildTemplate(ref rng, template, usableMin, usableMax, list);
+            BuildSections(ref rng, template, usableMin, usableMax, list);
         }
 
         return new TerrainLayout(DrapeOverGround(Normalize(list, usableMin, usableMax), ground, groundY), midSplit, ground, shape, template);
+    }
+
+    /// <summary>範囲を足場で埋める。長いステージでは前半と後半に分け、後半には前半と違う型を使う。</summary>
+    private static void BuildSections(
+        ref uint rng, PlatformTemplate template, float minS, float maxS, List<PlatformDef> list)
+    {
+        if (maxS - minS <= MaxTemplateSpan)
+        {
+            BuildTemplate(ref rng, template, minS, maxS, list);
+            return;
+        }
+
+        var middle = (minS + maxS) * 0.5f;
+        var second = (PlatformTemplate)(((int)template + 1 + (int)(NextUInt(ref rng) % (TemplateCount - 1))) % TemplateCount);
+        BuildTemplate(ref rng, template, minS, middle - (SectionGap * 0.5f), list);
+        BuildTemplate(ref rng, second, middle + (SectionGap * 0.5f), maxS, list);
     }
 
     private static void BuildTemplate(

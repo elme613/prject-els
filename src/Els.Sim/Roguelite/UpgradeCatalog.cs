@@ -124,7 +124,7 @@ public static class UpgradeCatalog
     }
 
     /// <summary>SplitMix32。どの環境でも同じ列になる。</summary>
-    private static uint NextRandom(ref uint state)
+    internal static uint NextRandom(ref uint state)
     {
         state += 0x9E3779B9;
         return Mix(state);

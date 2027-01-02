@@ -20,6 +20,7 @@ internal static partial class BossMeshes
     private static readonly Color Gold = new("d9a03c");
     private static readonly Color DarkGold = new("a3702a");
     private static readonly Color TitanCloth = new("7c2f2c");
+    private static readonly Color TitanGrip = new("5a3a2e");
 
     public static EnemyBody CreateLargeBoss() => new()
     {
@@ -67,7 +68,7 @@ internal static partial class BossMeshes
 
     private static ArrayMesh BuildTitanTorso()
     {
-        var b = new LowPolyMeshBuilder(720) { ValueJitter = 0.1f };
+        var b = CreateStone(720, 0.1f);
 
         // 太い腰と、肩へ向かって大きく張り出す黒曜石の胸板。
         b.Loft(
@@ -126,7 +127,7 @@ internal static partial class BossMeshes
 
     private static ArrayMesh BuildTitanHead()
     {
-        var b = new LowPolyMeshBuilder(722) { ValueJitter = 0.1f };
+        var b = CreateStone(722, 0.1f);
 
         // 顎の尖った黒曜石の兜。
         b.Loft(
@@ -179,7 +180,7 @@ internal static partial class BossMeshes
     /// <summary>上腕と、金の縁取りの上へ棘が3本そびえる二段の肩当て。</summary>
     private static ArrayMesh BuildTitanUpperArm()
     {
-        var b = new LowPolyMeshBuilder(724) { ValueJitter = 0.1f };
+        var b = CreateStone(724, 0.1f);
         b.Loft(7, DarkObsidian, [new(0f, 0.2f, 0.2f), new(-TitanUpperArm, 0.17f, 0.17f), new(-TitanUpperArm - 0.08f, 0.12f, 0.12f)]);
         b.Loft(8, Obsidian, [new(-0.36f, 0.31f, 0.31f), new(-0.16f, 0.37f, 0.37f, Color: Gold), new(-0.1f, 0.36f, 0.36f), new(0.02f, 0.3f, 0.3f)], 0.8f);
         b.Loft(8, AshStone, [new(-0.1f, 0.42f, 0.42f, Color: Gold), new(-0.03f, 0.43f, 0.43f), new(0.17f, 0.37f, 0.37f, Color: Obsidian), new(0.32f, 0.17f, 0.17f)], 0.8f);
@@ -194,7 +195,7 @@ internal static partial class BossMeshes
 
     private static ArrayMesh BuildTitanLowerArm()
     {
-        var b = new LowPolyMeshBuilder(725) { ValueJitter = 0.1f };
+        var b = CreateStone(725, 0.1f);
         b.Loft(
             7, Obsidian,
             [
@@ -208,7 +209,7 @@ internal static partial class BossMeshes
 
     private static ArrayMesh BuildTitanFist()
     {
-        var b = new LowPolyMeshBuilder(726) { ValueJitter = 0.1f };
+        var b = CreateStone(726, 0.1f);
         b.Box(new Vector3(0f, -0.07f, 0f), new Vector3(0.38f, 0.34f, 0.38f), DarkObsidian, 0.08f);
         for (var i = 0; i < 3; i++)
         {
@@ -220,14 +221,14 @@ internal static partial class BossMeshes
 
     private static ArrayMesh BuildTitanThigh()
     {
-        var b = new LowPolyMeshBuilder(727) { ValueJitter = 0.1f };
+        var b = CreateStone(727, 0.1f);
         b.Loft(7, DarkObsidian, [new(0.12f, 0.18f, 0.18f), new(0f, 0.25f, 0.25f, Color: Obsidian), new(-TitanThigh, 0.2f, 0.2f), new(-TitanThigh - 0.08f, 0.14f, 0.14f)]);
         return b.Build();
     }
 
     private static ArrayMesh BuildTitanShin()
     {
-        var b = new LowPolyMeshBuilder(728) { ValueJitter = 0.1f };
+        var b = CreateStone(728, 0.1f);
         b.Loft(
             7, Obsidian,
             [new(0.08f, 0.16f, 0.16f), new(-0.03f, 0.235f, 0.235f, Color: AshStone), new(-0.17f, 0.25f, 0.25f, Color: Gold), new(-0.22f, 0.25f, 0.25f), new(-TitanShin, 0.22f, 0.22f)], 0.82f);
@@ -237,7 +238,7 @@ internal static partial class BossMeshes
 
     private static ArrayMesh BuildTitanFoot()
     {
-        var b = new LowPolyMeshBuilder(729) { ValueJitter = 0.1f };
+        var b = CreateStone(729, 0.1f);
         b.Loft(
             8, DarkObsidian,
             [new(0f, 0.29f, 0.41f, 0f, -0.09f), new(0.12f, 0.3f, 0.41f, 0f, -0.09f, Gold), new(0.17f, 0.29f, 0.38f, 0f, -0.08f, Obsidian), new(0.29f, 0.23f, 0.25f)], 0.7f);
@@ -247,8 +248,8 @@ internal static partial class BossMeshes
     /// <summary>戦槌のように先の太い、黒曜石の大剣。刃の縁を金で留める。</summary>
     private static ArrayMesh BuildTitanSword()
     {
-        var b = new LowPolyMeshBuilder(730) { ValueJitter = 0.1f };
-        b.Loft(6, new Color("5a3a2e"), [new(0.5f, 0.06f, 0.06f), new(0.06f, 0.07f, 0.07f), new(-0.28f, 0.065f, 0.065f)]);
+        var b = CreateStone(730, 0.1f);
+        b.Loft(6, TitanGrip, [new(0.5f, 0.06f, 0.06f), new(0.06f, 0.07f, 0.07f), new(-0.28f, 0.065f, 0.065f)]);
         b.Icosphere(new Vector3(0f, 0.57f, 0f), Vector3.One * 0.13f, Gold, 1);
         b.Loft(4, Gold, [new(-0.42f, 0.2f, 0.12f), new(-0.32f, 0.56f, 0.14f), new(-0.22f, 0.2f, 0.12f)]);
 

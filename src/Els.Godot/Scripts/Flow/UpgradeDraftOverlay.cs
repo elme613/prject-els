@@ -5,12 +5,12 @@ using Godot;
 
 namespace Els.Game.Flow;
 
-/// <summary>戦闘に勝つたびに開く、3択の強化カードの画面。選んだ結果は <see cref="CardChosen"/> で伝えるだけで、ランの状態は変えない。</summary>
+/// <summary>戦闘に勝つたびに開く、強化カードと未習得スキルの3択の画面。選んだ結果は <see cref="CardChosen"/> で伝えるだけで、ランの状態は変えない。</summary>
 public partial class UpgradeDraftOverlay : CanvasLayer
 {
     /// <summary>戦闘のHUDより手前、オプションやロビーより奥に出す。</summary>
     private const int DraftLayer = 30;
-    private static readonly Vector2 CardSize = new(268f, 356f);
+    private static readonly Vector2 CardSize = new(268f, 372f);
 
     /// <summary>連打中の誤操作を防ぐため、開いてから選べるようになるまでの秒数。</summary>
     private const float InputDelay = 0.4f;
@@ -22,6 +22,7 @@ public partial class UpgradeDraftOverlay : CanvasLayer
     private HBoxContainer _cardRow = null!;
     private Button _reroll = null!;
     private RunState _run;
+    private FighterSpec _spec = FighterSpec.Default;
     private float _age;
 
     /// <summary>選び終わって、画面の切り替わりを待っているか。</summary>
@@ -61,20 +62,22 @@ public partial class UpgradeDraftOverlay : CanvasLayer
     private bool CanChoose => Visible && _chosen is null && _age >= InputDelay;
 
     /// <summary>並んでいるカードを出す。引き直した後も、これで並べ直す。</summary>
-    public void Open(in RunState run)
+    /// <param name="spec">カードと転職を反映した、プレイヤーの性能。未習得スキルの名前と性能を引く。</param>
+    public void Open(in RunState run, FighterSpec spec)
     {
-        _run = run;
+        (_run, _spec) = (run, spec);
         _chosen = null;
         _age = 0f;
         Visible = true;
         _title.Text = $"STAGE {run.StageLabel}  突破！";
-        _guide.Text = $"強化カードを1枚選んで{GetDestination(run)}へ";
+        var hasSkill = (run.DraftSkill0 | run.DraftSkill1 | run.DraftSkill2) != 0;
+        _guide.Text = $"{(hasSkill ? "強化カードかスキル" : "強化カード")}を1枚選んで{GetDestination(run)}へ";
         _reroll.Text = $"引き直す（残 {run.RerollsLeft} 回）";
         _reroll.Disabled = run.RerollsLeft <= 0;
         MenuUi.Clear(_cardRow);
         for (var i = 0; i < _cards.Length; i++)
         {
-            _cards[i] = CreateCard(i, run.GetDraftCard(i));
+            _cards[i] = run.GetDraftSkill(i) is { } skillIndex ? CreateSkillCard(i, skillIndex) : CreateUpgradeCard(i, run.GetDraftCard(i));
             _cardRow.AddChild(_cards[i]);
         }
 
@@ -124,7 +127,7 @@ public partial class UpgradeDraftOverlay : CanvasLayer
 
     private void Choose(int slot)
     {
-        if (!CanChoose || _run.GetDraftCard(slot) == UpgradeId.None)
+        if (!CanChoose || !_run.HasDraftChoice(slot))
         {
             return;
         }
@@ -148,14 +151,17 @@ public partial class UpgradeDraftOverlay : CanvasLayer
         }
     }
 
-    private Button CreateCard(int slot, UpgradeId id)
+    private static Button CreateButton(int slot) =>
+        new() { Name = $"Card{slot + 1}", CustomMinimumSize = CardSize, FocusMode = Control.FocusModeEnum.None, Scale = Vector2.One * 0.86f };
+
+    private Button CreateUpgradeCard(int slot, UpgradeId id)
     {
-        var button = new Button { Name = $"Card{slot + 1}", CustomMinimumSize = CardSize, FocusMode = Control.FocusModeEnum.None, Scale = Vector2.One * 0.86f };
         if (id == UpgradeId.None)
         {
-            button.Disabled = true;
-            button.Text = "—";
-            return button;
+            var empty = CreateButton(slot);
+            empty.Disabled = true;
+            empty.Text = "—";
+            return empty;
         }
 
         var card = UpgradeCatalog.Get(id);
@@ -163,10 +169,58 @@ public partial class UpgradeDraftOverlay : CanvasLayer
 
         // Epic は紫の地に金の枠で、他よりはっきり豪華に見せる。
         var border = card.Rarity == UpgradeRarity.Epic ? new Color("ffc94d") : color;
+        var (button, rows) = CreateFrame(slot, color, border, card.Rarity == UpgradeRarity.Epic ? 4 : 3, card.Rarity == UpgradeRarity.Common ? 0.12f : 0.3f);
+
+        var head = MenuUi.AddRow(rows);
+        head.MouseFilter = Control.MouseFilterEnum.Ignore;
+        MenuUi.AddLabel(head, card.Rarity.ToString().ToUpperInvariant(), 14, border).SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        MenuUi.AddLabel(head, card.Weapon is { } weapon ? $"{ViewParts.GetWeaponName(weapon)}専用" : "共通", 14, MenuUi.Hint);
+
+        rows.AddChild(new UpgradeEmblem { Id = id, Tint = color, Border = border, CustomMinimumSize = new Vector2(0f, 104f), MouseFilter = Control.MouseFilterEnum.Ignore });
+        MenuUi.AddLabel(rows, card.DisplayName, 21, Colors.White, 6).HorizontalAlignment = HorizontalAlignment.Center;
+        AddDescription(rows, card.Description.Replace("、", "\n"), 15);
+        AddFoot(rows, slot, $"所持 {_run.Cards[id]} / {card.MaxStacks}");
+        return button;
+    }
+
+    /// <summary>未習得スキルの札。転職済みなら、進化した後の名前と説明を出す。</summary>
+    private Button CreateSkillCard(int slot, int skillIndex)
+    {
+        var skill = _spec.Skills.Pool[skillIndex];
+        var color = ShopMenuOverlay.SkillColor;
+        var (button, rows) = CreateFrame(slot, color, color, 4, 0.34f);
+
+        // 長い説明が札に収まらなくても、カーソルを合わせれば全文を読める。
+        button.TooltipText = SkillIcons.Tooltip(skill, _spec.Moves);
+        var head = MenuUi.AddRow(rows);
+        head.MouseFilter = Control.MouseFilterEnum.Ignore;
+        var badge = MenuUi.AddLabel(head, "SKILL", 14, new Color("2a1600"));
+        badge.AddThemeStyleboxOverride("normal", new StyleBoxFlat
+        {
+            BgColor = color, CornerRadiusTopLeft = 6, CornerRadiusTopRight = 6, CornerRadiusBottomLeft = 6, CornerRadiusBottomRight = 6,
+            ContentMarginLeft = 8f, ContentMarginRight = 8f,
+        });
+        var category = MenuUi.AddLabel(
+            head, skill.IsSubClass ? $"職業2・{SkillIcons.Category(skill)}" : SkillIcons.Category(skill), 14, MenuUi.Hint);
+        category.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        category.HorizontalAlignment = HorizontalAlignment.Right;
+
+        rows.AddChild(SkillIcons.CreateTexture(skill.MoveId, new Vector2(88f, 88f)));
+        MenuUi.AddLabel(rows, _spec.Moves[skill.MoveId].Name, 20, Colors.White, 6).HorizontalAlignment = HorizontalAlignment.Center;
+        MenuUi.AddLabel(rows, SkillIcons.Cost(skill), 14, MenuUi.Gold).HorizontalAlignment = HorizontalAlignment.Center;
+        AddDescription(rows, skill.Description, 13);
+        AddFoot(rows, slot, _run.SkillSlots.FirstEmptySlot is var empty and >= 0 ? $"枠{empty + 1} に装備" : "習得（Tab で装備）");
+        return button;
+    }
+
+    /// <summary>札の下地と枠を作り、中身を縦に並べる入れ物と一緒に返す。</summary>
+    private (Button Button, VBoxContainer Rows) CreateFrame(int slot, Color color, Color border, int borderWidth, float glow)
+    {
+        var button = CreateButton(slot);
         foreach (var (state, light) in (ReadOnlySpan<(string, float)>)[("normal", 0f), ("hover", 0.1f), ("pressed", 0.02f)])
         {
-            var style = MenuUi.CreateStyle(color.Darkened(0.78f).Lightened(light) with { A = 0.98f }, border.Lightened(light * 3f), card.Rarity == UpgradeRarity.Epic ? 4 : 3, 14);
-            style.ShadowColor = color with { A = state == "hover" ? 0.55f : card.Rarity == UpgradeRarity.Common ? 0.12f : 0.3f };
+            var style = MenuUi.CreateStyle(color.Darkened(0.78f).Lightened(light) with { A = 0.98f }, border.Lightened(light * 3f), borderWidth, 14);
+            style.ShadowColor = color with { A = state == "hover" ? 0.55f : glow };
             style.ShadowSize = 12;
             button.AddThemeStyleboxOverride(state, style);
         }
@@ -183,23 +237,22 @@ public partial class UpgradeDraftOverlay : CanvasLayer
         var rows = new VBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
         rows.AddThemeConstantOverride("separation", 8);
         margin.AddChild(rows);
+        return (button, rows);
+    }
 
-        var head = MenuUi.AddRow(rows);
-        head.MouseFilter = Control.MouseFilterEnum.Ignore;
-        MenuUi.AddLabel(head, card.Rarity.ToString().ToUpperInvariant(), 14, border).SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
-        MenuUi.AddLabel(head, card.Weapon is { } weapon ? $"{ViewParts.GetWeaponName(weapon)}専用" : "共通", 14, MenuUi.Hint);
-
-        rows.AddChild(new UpgradeEmblem { Id = id, Tint = color, Border = border, CustomMinimumSize = new Vector2(0f, 104f), MouseFilter = Control.MouseFilterEnum.Ignore });
-        MenuUi.AddLabel(rows, card.DisplayName, 21, Colors.White, 6).HorizontalAlignment = HorizontalAlignment.Center;
-        var description = MenuUi.AddParagraph(rows, card.Description.Replace("、", "\n"), 15, new Color("dfe7f2"));
+    private static void AddDescription(Control rows, string text, int size)
+    {
+        var description = MenuUi.AddParagraph(rows, text, size, new Color("dfe7f2"));
         description.HorizontalAlignment = HorizontalAlignment.Center;
         description.VerticalAlignment = VerticalAlignment.Center;
         description.SizeFlagsVertical = Control.SizeFlags.ExpandFill;
+    }
 
+    private static void AddFoot(Control rows, int slot, string note)
+    {
         var foot = MenuUi.AddRow(rows);
         foot.MouseFilter = Control.MouseFilterEnum.Ignore;
-        MenuUi.AddLabel(foot, $"所持 {_run.Cards[id]} / {card.MaxStacks}", 14, MenuUi.Hint).SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        MenuUi.AddLabel(foot, note, 14, MenuUi.Hint).SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
         MenuUi.AddLabel(foot, $"[ {slot + 1} ]", 16, MenuUi.Gold);
-        return button;
     }
 }

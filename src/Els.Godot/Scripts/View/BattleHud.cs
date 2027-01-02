@@ -1,3 +1,4 @@
+using System.Linq;
 using Els.Sim;
 using Godot;
 
@@ -21,7 +22,10 @@ public partial class BattleHud : CanvasLayer
 
     private static readonly Vector2 SlotSize = new(64f, 64f);
 
-    /// <summary>スキル枠に表示するキーと、操作方式の名前。<see cref="SetKeyLabels"/> で切り替わる。</summary>
+    /// <summary>職業の枠2つで、ゲージと同じ幅に揃える。</summary>
+    private static readonly Vector2 JobSlotSize = new((GaugeWidth - SlotGap) / 2f, 42f);
+
+    /// <summary>スキル枠に表示するキー。<see cref="SetKeyLabels"/> で切り替わる。</summary>
     private string[] _slotKeys = ["", "", "", ""];
 
     private readonly SkillSlotView?[] _slots = new SkillSlotView?[SkillTable.SlotCount];
@@ -30,11 +34,14 @@ public partial class BattleHud : CanvasLayer
     private GaugeBar _hp = null!;
     private GaugeBar _mp = null!;
     private Label _aiLabel = null!;
-    private Label _helpLabel = null!;
     private Label _meditationBadge = null!;
     private Label _mpGainBadge = null!;
+    private Label _phantomBladeBadge = null!;
+    private Label _attackBuffBadge = null!;
     private Label _trainingBadge = null!;
-    private Label _weaponLabel = null!;
+    private Label _dualClassLabel = null!;
+    private JobSlotView _primaryJob = null!;
+    private JobSlotView _secondaryJob = null!;
     private HBoxContainer _slotRow = null!;
     private VBoxContainer _build = null!;
     private PanelContainer _coinPanel = null!;
@@ -76,9 +83,9 @@ public partial class BattleHud : CanvasLayer
     /// <summary>プレイヤーの武器とスキル構成に合わせて、スキル枠と案内を作り直す。</summary>
     public void Setup(FighterSpec spec)
     {
-        // 試合中は武器も敵AIも変えられないので、切り替えの案内を出さない。
-        var className = SecondaryWeapon is { } secondary ? DualClassCatalog.Get(spec.Weapon, secondary).DisplayName : ViewParts.GetWeaponName(spec.Weapon);
-        _weaponLabel.Text = $"職業 : {className}{(InMatch || InRun ? "" : "   [1]ナイト  [2]アーチャー  [3]メイジ")}";
+        ShowJobs(spec.Weapon);
+
+        // 試合中は敵AIを変えられないので、切り替えの案内を出さない。
         _aiLabel.Visible = !InMatch;
         foreach (var child in _slotRow.GetChildren())
         {
@@ -89,9 +96,14 @@ public partial class BattleHud : CanvasLayer
 
         for (var i = 0; i < _slots.Length; i++)
         {
-            _slots[i] = null;
             if (spec.Skills[i] is not { } skill)
             {
+                // 習得したスキルがどのキーに入るか分かるよう、空き枠も並べておく。
+                _slots[i] = new SkillSlotView
+                {
+                    Name = $"Skill{i + 1}", IsEmpty = true, Key = _slotKeys[i], TooltipText = "空き枠\nスキルを習得すると自動で入る。", CustomMinimumSize = SlotSize,
+                };
+                _slotRow.AddChild(_slots[i]);
                 continue;
             }
 
@@ -101,11 +113,11 @@ public partial class BattleHud : CanvasLayer
                 Key = _slotKeys[i],
                 SkillName = spec.Moves[skill.MoveId].Name,
                 Icon = SkillIcons.GetIcon(skill.MoveId),
-                TooltipText = SkillIcons.Tooltip(skill),
+                TooltipText = SkillIcons.Tooltip(skill, spec.Moves),
                 MpCost = skill.MpCost,
                 CooldownTicks = skill.CooldownTicks,
                 UpgradeLevel = spec.Build.GetSkillLevel(i),
-                Accent = SwingPose.Get(skill.MoveId).Color,
+                Accent = SwingPose.Get(spec.Moves[skill.MoveId]).Color,
                 FrameColor = SkillIcons.IsFreezeSkill(skill) ? HudStyle.Champagne : HudStyle.Aqua,
                 CustomMinimumSize = SlotSize,
             };
@@ -114,12 +126,11 @@ public partial class BattleHud : CanvasLayer
         }
     }
 
-    /// <summary>キー割り当てに合わせて、スキル枠のキー表示と案内ラベルを切り替える。</summary>
+    /// <summary>キー割り当てに合わせて、スキル枠のキー表示を切り替える。</summary>
     /// <param name="slotKeys">スキル1〜4のキーの表示名。</param>
-    public void SetKeyLabels(string[] slotKeys, string schemeName)
+    public void SetKeyLabels(string[] slotKeys)
     {
         _slotKeys = slotKeys;
-        _helpLabel.Text = $"[ESC] オプション   [Tab] スキル配置   [F6] {schemeName}";
         for (var i = 0; i < _slots.Length; i++)
         {
             if (_slots[i] is { } slot)
@@ -140,12 +151,9 @@ public partial class BattleHud : CanvasLayer
         }
 
         _meditationBadge.Visible = player.IsMeditating;
-        _mpGainBadge.Visible = player.MpGainBuffTimer > 0;
-        if (_mpGainBadge.Visible)
-        {
-            var seconds = Mathf.CeilToInt((float)player.MpGainBuffTimer / FighterSim.TicksPerSecond);
-            _mpGainBadge.Text = $"MP回収 ×{FighterState.MpGainBuffScale:0}  {seconds}秒";
-        }
+        ShowTimer(_mpGainBadge, player.MpGainBuffTimer, $"MP回収 ×{FighterState.MpGainBuffScale:0}");
+        ShowTimer(_phantomBladeBadge, player.PhantomBladeTimer, "幻影の剣");
+        ShowTimer(_attackBuffBadge, player.AttackBuffTimer, $"与ダメージ +{(FighterState.AttackBuffScale - 1f) * 100f:0}%");
 
         _coinPanel.Visible = InRun;
         ShowEnemyAi(aiEnabled);
@@ -213,6 +221,22 @@ public partial class BattleHud : CanvasLayer
         _flash.Color = Colors.Transparent;
     }
 
+    /// <summary>2つの職業の枠と、転職していれば組み合わせた職業の名前を出す。</summary>
+    private void ShowJobs(WeaponKind primary)
+    {
+        var dualClass = SecondaryWeapon is { } secondary ? DualClassCatalog.Get(primary, secondary) : null;
+        _primaryJob.SetJob(primary, $"職業1 : {ViewParts.GetWeaponName(primary)}\n{ViewParts.DescribeWeapon(primary)}");
+        _secondaryJob.SetJob(SecondaryWeapon, dualClass is null
+            ? "職業2 : 未転職\nランの休憩マップで転職すると、2つ目の職業を組み合わせられる。"
+            : $"職業2 : {ViewParts.GetWeaponName(dualClass.Secondary)}\n{DescribeDualClass(dualClass)}");
+        _dualClassLabel.Visible = dualClass is not null;
+        _dualClassLabel.Text = $"組み合わせ職業 : {dualClass?.DisplayName}";
+    }
+
+    private static string DescribeDualClass(DualClassDef def) =>
+        $"{def.DisplayName}（{ViewParts.GetWeaponName(def.Primary)} ＋ {ViewParts.GetWeaponName(def.Secondary)}）\n"
+        + string.Join("\n", ViewParts.DescribeDualClass(def).Select(bonus => $"{bonus.Name} {bonus.Value}"));
+
     private void BuildStatusPanel()
     {
         var status = new VBoxContainer { Name = "Status", Position = new Vector2(StatusMargin, StatusMargin), MouseFilter = Control.MouseFilterEnum.Ignore };
@@ -238,12 +262,24 @@ public partial class BattleHud : CanvasLayer
         _slotRow.AddThemeConstantOverride("separation", SlotGap);
         status.AddChild(_slotRow);
 
+        var jobs = new VBoxContainer { Name = "Jobs", MouseFilter = Control.MouseFilterEnum.Ignore };
+        jobs.AddThemeConstantOverride("separation", 3);
+        status.AddChild(jobs);
+        var jobRow = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        jobRow.AddThemeConstantOverride("separation", SlotGap);
+        jobs.AddChild(jobRow);
+        _primaryJob = new JobSlotView { Name = "PrimaryJob", Caption = "職業1", CustomMinimumSize = JobSlotSize };
+        _secondaryJob = new JobSlotView { Name = "SecondaryJob", Caption = "職業2", CustomMinimumSize = JobSlotSize };
+        jobRow.AddChild(_primaryJob);
+        jobRow.AddChild(_secondaryJob);
+        _dualClassLabel = AddNote(jobs);
+        HudStyle.ApplyText(_dualClassLabel, 15, HudStyle.Champagne);
+
         var notes = new VBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
         notes.AddThemeConstantOverride("separation", -1);
         status.AddChild(notes);
-        _weaponLabel = AddNote(notes);
         _aiLabel = AddNote(notes);
-        _helpLabel = AddNote(notes);
+        AddNote(notes).Text = "[ESC] オプション   [Tab] スキル配置";
 
         status.AddChild(playerBars);
 
@@ -253,6 +289,8 @@ public partial class BattleHud : CanvasLayer
         status.AddChild(badges);
         _meditationBadge = AddBadge(badges, "集中モード", HudStyle.Aqua);
         _mpGainBadge = AddBadge(badges, string.Empty, new Color("8fbcff"));
+        _phantomBladeBadge = AddBadge(badges, string.Empty, new Color("ffb63a"));
+        _attackBuffBadge = AddBadge(badges, string.Empty, new Color("ff7a5a"));
         _trainingBadge = AddBadge(badges, "トレーニングモード（Rキーで出撃）", HudStyle.Champagne);
         _trainingBadge.Visible = false;
         _build = new VBoxContainer { Name = "Build", MouseFilter = Control.MouseFilterEnum.Ignore };
@@ -275,6 +313,16 @@ public partial class BattleHud : CanvasLayer
         _coins = new Label { Text = "0", MouseFilter = Control.MouseFilterEnum.Ignore };
         HudStyle.ApplyText(_coins, 20, CoinIcon.TextColor);
         row.AddChild(_coins);
+    }
+
+    /// <summary>効果の残り秒数を添えたバッジを、効果が続く間だけ出す。</summary>
+    private static void ShowTimer(Label badge, int ticks, string title)
+    {
+        badge.Visible = ticks > 0;
+        if (badge.Visible)
+        {
+            badge.Text = $"{title}  {Mathf.CeilToInt((float)ticks / FighterSim.TicksPerSecond)}秒";
+        }
     }
 
     private static Label AddNote(Control parent)

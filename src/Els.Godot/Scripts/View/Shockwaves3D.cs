@@ -10,8 +10,8 @@ namespace Els.Game.View;
 /// </summary>
 public partial class Shockwaves3D : Node3D
 {
-    /// <summary>同時に出せる部品の数。最も多い技の約2発分。</summary>
-    private const int Capacity = 64;
+    /// <summary>同時に出せる部品の数。最も多い技（大爆発に衝撃波や柱が続く進化スキル）の約2発分。</summary>
+    private const int Capacity = 128;
 
     /// <summary>カメラへ正対する光を、キャラクターに隠れないよう手前へ出す距離。</summary>
     private const float FrontZ = 0.5f;
@@ -228,13 +228,18 @@ public partial class Shockwaves3D : Node3D
         }
     }
     /// <summary>技の一撃が出た瞬間の演出を出す。</summary>
-    /// <param name="hitIndex">何段目の一撃か（0始まり）。</param>
+    /// <param name="hitIndex">何段目の一撃か（0始まり）。多段ヒットの回数は数えない。</param>
     public void Spawn(Stage3D stage, in FighterState attacker, MoveDef move, int hitIndex)
     {
         var hitbox = hitIndex > 0 ? move.SecondHitbox!.Value : move.Hitbox;
         SetFrame(stage, attacker.S + (attacker.Facing * hitbox.OffsetS), attacker.Y, attacker.DepthLane);
-        var color = SwingPose.Get(move.Id, hitIndex).Color;
+        var color = SwingPose.Get(move, hitIndex).Color;
         var radius = hitbox.Width * 0.75f;
+        if (SpawnEvolved(move, hitbox, hitIndex, color, radius, attacker.Facing))
+        {
+            return;
+        }
+
         switch (move.Id)
         {
             case MoveId.SkillRising:
@@ -285,6 +290,125 @@ public partial class Shockwaves3D : Node3D
                 SpawnFloorRing(color, radius, 0f);
                 break;
         }
+    }
+
+    /// <summary>転職で進化した技のうち、炸裂の仕方が元の技と違うものの演出を出す。元の技と同じでよければ false。</summary>
+    private bool SpawnEvolved(MoveDef move, in HitboxDef hitbox, int hitIndex, Color color, float radius, int facing)
+    {
+        switch (move.Evolution)
+        {
+            // 落ちてきた巨大な剣が突き刺さる衝撃。続く爆発は2段目で見せる。
+            case SkillEvolution.BigBangBlade when hitIndex == 0:
+                SpawnQuake(color, hitbox.Width * 0.6f);
+                SpawnBeam(color, 0f, 2.2f, 8f, 0f, 0.5f);
+                SpawnBeam(Core, 0f, 0.8f, 9f, 0f, 0.4f);
+                return true;
+            case SkillEvolution.BigBangBlade:
+                SpawnNova(color, hitbox.Width * 0.62f);
+                return true;
+            case SkillEvolution.GalaxyNova when hitIndex == 0:
+                SpawnCrossOpening(color, facing);
+                SpawnImplosion(color, move.GravityField!.Value.Radius);
+                return true;
+            case SkillEvolution.GalaxyNova:
+                SpawnNova(color, hitbox.Width * 0.5f);
+                return true;
+            case SkillEvolution.MeteorFall when hitIndex == 1:
+                SpawnNova(color, hitbox.Width * 0.5f);
+                return true;
+            case SkillEvolution.ReflectNova when hitIndex == 1:
+                SpawnNova(color, hitbox.Width * 0.45f);
+                return true;
+            case SkillEvolution.ReflectNova:
+                SpawnFacingRing(Vector3.Up * 1.1f, color, hitbox.Width * 0.5f, 0f);
+                SpawnFacingRing(Vector3.Up * 1.1f, color, hitbox.Width * 0.42f, 0.1f);
+                SpawnBurst(Vector3.Up * 1.1f, color, 2.2f);
+                SpawnFloorRing(color, radius, 0f);
+                return true;
+            case SkillEvolution.DragonRise when hitIndex == 1:
+                SpawnRising(color, radius, facing);
+                SpawnBeam(color, 0f, 2.6f, 8.5f, 0.04f, 0.7f);
+                return true;
+            case SkillEvolution.SonicBurst when hitIndex == 1:
+                SpawnQuake(color, hitbox.Width * 0.5f);
+                return true;
+            case SkillEvolution.OverkillSlash when hitIndex == 1:
+            case SkillEvolution.GravitySlash when hitIndex == 1:
+                SpawnGreatSlash(color, radius, facing);
+                return true;
+            case SkillEvolution.GravitySlash:
+                SpawnFacingRing(Vector3.Up * 1.1f, color, radius * 0.7f, 0f);
+                SpawnFloorRing(color, radius, 0f);
+                SpawnFloorRing(color, radius, 0.12f);
+                return true;
+            case SkillEvolution.FlareKick when hitIndex == 1:
+                SpawnBurst(Vector3.Up * hitbox.OffsetY, color, radius * 0.8f);
+                SpawnFlames(color, hitbox.Width * 0.5f, hitbox.Height, facing);
+                SpawnDistortion(Vector3.Up * hitbox.OffsetY, radius * 1.3f);
+                return true;
+            case SkillEvolution.BlinkSlash:
+                SpawnBurst(Vector3.Up * hitbox.OffsetY, color, radius * 0.55f);
+                SpawnSlash(new Vector3(0f, hitbox.OffsetY, FrontZ), color, 0.5f, hitbox.Width * 0.6f, 0.3f, 0f, 0.36f);
+                SpawnSlash(new Vector3(0f, hitbox.OffsetY, FrontZ), color, -0.6f, hitbox.Width * 0.6f, 0.3f, 0.07f, 0.36f);
+                SpawnFloorRing(color, radius * 0.8f, 0f);
+                return true;
+            case SkillEvolution.DimensionShift:
+                SpawnBurst(Vector3.Up * hitbox.OffsetY, color, radius);
+                SpawnFloorRing(color, radius * 1.2f, 0f);
+                SpawnDistortion(new Vector3(0f, hitbox.OffsetY, FrontZ), radius * 1.9f, 0.34f);
+                return true;
+            case SkillEvolution.ManaStorm:
+                SpawnFlames(color, hitbox.Width * 0.5f, hitbox.Height * 1.2f, facing);
+                SpawnFlames(color.Lerp(Colors.White, 0.4f), hitbox.Width * 0.34f, hitbox.Height * 1.5f, -facing);
+                SpawnBeam(Core, 0f, 0.7f, 7f, 0f, 0.6f);
+                SpawnFloorRing(color, radius * 1.1f, 0.12f);
+                SpawnDistortion(Vector3.Up * 1.6f, radius * 1.3f, 0.4f);
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>地面を走る衝撃波1つ分。棘と光の柱が、その場で弾ける。</summary>
+    public void SpawnShockBurst(Stage3D stage, float s, float floorY, byte depthLane, Color color, float halfWidth, float halfHeight)
+    {
+        SetFrame(stage, s, floorY, depthLane);
+        var hot = color.Lerp(Colors.White, 0.35f);
+        SpawnFloorRing(color, halfWidth * 1.5f, 0f);
+        SpawnDistortion(new Vector3(0f, halfHeight, FrontZ), halfWidth * 1.4f, 0.22f);
+        Emit(new Glow(_spikes, hot, 0.4f)
+        {
+            From = Vector3.Up * 0.03f,
+            To = Vector3.Up * 0.03f,
+            ScaleFrom = new Vector3(halfWidth * 0.4f, halfHeight * 0.5f, halfWidth * 0.4f),
+            ScaleTo = new Vector3(halfWidth * 1.15f, halfHeight * 1.9f, halfWidth * 1.15f),
+        });
+        for (var i = -1; i <= 1; i++)
+        {
+            SpawnBeam(i == 0 ? hot : color, i * halfWidth * 0.55f, halfWidth * 0.38f, halfHeight * (i == 0 ? 2.9f : 2f), Mathf.Abs(i) * 0.03f, 0.42f);
+        }
+
+        SpawnShards(Vector3.Up * 0.2f, color, 5, halfWidth * 1.3f, upperHalfOnly: true);
+    }
+
+    /// <summary>柱が地面を割って出る瞬間の、小さな輪と破片。</summary>
+    public void SpawnEruption(Stage3D stage, float s, float floorY, byte depthLane, Color color, float halfWidth)
+    {
+        SetFrame(stage, s, floorY, depthLane);
+        SpawnFloorRing(color, halfWidth * 1.9f, 0f);
+        SpawnShards(Vector3.Up * 0.15f, color, 4, halfWidth * 2f, upperHalfOnly: true);
+    }
+
+    /// <summary>マークした相手へ届く斬撃。離れた相手の上で、十字の閃光が弾ける。</summary>
+    public void SpawnMarkedSlash(Stage3D stage, float s, float y, byte depthLane, Color color)
+    {
+        SetFrame(stage, s, y, depthLane);
+        var center = new Vector3(0f, 0f, FrontZ);
+        SpawnSlash(center, color, 0.7f, 2.6f, 0.42f, 0f, 0.42f);
+        SpawnSlash(center, color, -0.7f, 2.6f, 0.42f, 0.05f, 0.42f);
+        SpawnSlash(center, Core, 0.7f, 2.1f, 0.16f, 0f, 0.34f);
+        SpawnSlash(center, Core, -0.7f, 2.1f, 0.16f, 0.05f, 0.34f);
+        SpawnFacingRing(center, color, 1.5f, 0f);
     }
 
     /// <summary>飛び道具が爆発した演出を出す。</summary>
@@ -546,6 +670,74 @@ public partial class Shockwaves3D : Node3D
             ScaleTo = new Vector3(radius * 0.7f, 1.4f, radius * 0.7f),
         });
         SpawnShards(center, color, 14, radius, upperHalfOnly: false);
+    }
+
+    /// <summary>周りを丸ごと呑み込む大爆発。何重もの輪と光の柱が、<paramref name="radius"/> の先まで広がる。</summary>
+    private void SpawnNova(Color color, float radius)
+    {
+        var hot = color.Lerp(Colors.White, 0.45f);
+        var center = new Vector3(0f, 1.5f, FrontZ);
+
+        // 加算の面が何枚も重なるので、広い面ほど暗くして、中の敵と輪の形が白飛びで消えないようにする。
+        var dim = color.Darkened(0.5f);
+        SpawnFlash(center, Core, radius * 0.3f, 0.2f);
+        SpawnFlash(center, dim, radius * 0.9f, 0.5f);
+        SpawnDistortion(center, radius * 1.7f, 0.42f);
+        SpawnFacingRing(center, color, radius, 0f);
+        SpawnFacingRing(center, hot, radius * 0.72f, 0.08f);
+        SpawnFacingRing(center, color, radius * 1.2f, 0.18f);
+        SpawnFloorRing(color, radius, 0f);
+        SpawnFloorRing(dim, radius * 1.2f, 0.1f);
+        SpawnFloorRing(dim, radius * 1.45f, 0.22f);
+        Emit(new Glow(_spikes, dim, 0.55f)
+        {
+            From = Vector3.Up * 0.03f,
+            To = Vector3.Up * 0.03f,
+            ScaleFrom = new Vector3(0.8f, 0.5f, 0.8f),
+            ScaleTo = new Vector3(radius * 0.5f, 2.4f, radius * 0.5f),
+        });
+        SpawnBeam(dim, 0f, radius * 0.38f, radius * 1.5f, 0f, 0.65f);
+        SpawnBeam(Core, 0f, radius * 0.08f, radius * 1.7f, 0f, 0.5f);
+        for (var i = 1; i <= 2; i++)
+        {
+            var height = radius * (1.15f - (i * 0.3f));
+            SpawnBeam(hot, i * radius * 0.36f, radius * 0.13f, height, i * 0.07f, 0.5f);
+            SpawnBeam(hot, i * radius * -0.36f, radius * 0.13f, height, i * 0.07f, 0.5f);
+        }
+
+        SpawnShards(center, color, 16, radius * 1.15f, upperHalfOnly: false);
+    }
+
+    /// <summary>重力場が開く瞬間に、外から中心へ縮む輪。</summary>
+    private void SpawnImplosion(Color color, float radius)
+    {
+        for (var i = 0; i < 3; i++)
+        {
+            Emit(new Glow(i == 0 ? _ring : _thinRing, color, 0.6f)
+            {
+                From = Vector3.Up * (FloorY + (i * 0.02f)),
+                To = Vector3.Up * (FloorY + (i * 0.02f)),
+                ScaleFrom = Vector3.One * radius,
+                ScaleTo = Vector3.One * (radius * 0.08f),
+                Delay = i * 0.12f,
+            });
+        }
+
+        SpawnDistortion(new Vector3(0f, 1f, FrontZ), radius * 0.6f, 0.5f);
+    }
+
+    /// <summary>横一文字の大きな斬撃。閃光の筋が前へ走り、破片が散る。</summary>
+    private void SpawnGreatSlash(Color color, float radius, int facing)
+    {
+        var center = new Vector3(0f, 1.2f, FrontZ);
+        SpawnSlash(center, color, facing * 0.16f, radius * 1.15f, 0.8f, 0f, 0.5f);
+        SpawnSlash(center, Core, facing * 0.16f, radius, 0.3f, 0f, 0.42f);
+        SpawnSlash(center, color, facing * -0.2f, radius * 0.9f, 0.3f, 0.08f, 0.42f);
+        SpawnFlash(center, Core, 1.1f, 0.14f);
+        SpawnFacingRing(center, color, radius * 0.6f, 0f);
+        SpawnFloorRing(color, radius, 0f);
+        SpawnDistortion(center, radius * 1.2f, 0.26f);
+        SpawnShards(center, color, 10, radius * 0.9f, upperHalfOnly: false);
     }
 
     /// <summary>大技炸裂の瞬間だけ背景をリング状に一瞬歪ませる衝撃波。</summary>

@@ -31,11 +31,11 @@ public partial class RestCamp3D : Node3D
 
     private const float FireLightEnergy = 5.2f;
 
-    private static readonly Color FireColor = new("ff9440");
+    internal static readonly Color FireColor = new("ff9440");
     private static readonly Color PromptColor = new("ffe2a0");
     private static readonly Color Log = new("a8784e");
     private static readonly Color LogEnd = new("d3a56c");
-    private static readonly Color CampStone = new("9a917f");
+    internal static readonly Color CampStone = new("9a917f");
     private static readonly Color Canvas = new("b9855a");
 
     private const string FlameCode = """
@@ -95,8 +95,8 @@ public partial class RestCamp3D : Node3D
         Clear();
         Visible = true;
         var paint = SceneryShader.CreateMaterial(stage.Theme, colorDepth: 1.22f);
-        BuildBarrier(this, stage, paint, MinS, -1);
-        BuildBarrier(this, stage, paint, MaxS, 1);
+        AreaBarrier3D.Build(this, stage, paint, MinS, -1, lit: true);
+        AreaBarrier3D.Build(this, stage, paint, MaxS, 1, lit: true);
 
         // 天幕の裏は空けておく。
         BuildBackFence(this, stage, paint, 23.4f, 26.6f);
@@ -178,62 +178,6 @@ public partial class RestCamp3D : Node3D
 
         prompt.Modulate = PromptColor with { A = shown };
         prompt.OutlineModulate = new Color(0.05f, 0.03f, 0.02f, shown * 0.9f);
-    }
-
-    /// <summary>端を塞ぐ囲い。手前から順に、尖らせた丸太の柵・石垣・重なる大岩を、通路の幅いっぱいに並べる。</summary>
-    /// <param name="end">移動範囲の端(s)。</param>
-    /// <param name="outward">外側の向き。</param>
-    /// <param name="lit">内側の松明に火を灯すか。</param>
-    internal static void BuildBarrier(Node3D parent, Stage3D stage, Material paint, float end, int outward, bool lit = true)
-    {
-        var b = CreateWoodBuilder(840 + outward);
-        for (var i = 0; i < 7; i++)
-        {
-            // 内側へ尖った先を向けて、斜めに立てた丸太。
-            var z = 1.35f - (i * 0.8f);
-            var lean = 0.5f + (i % 3 * 0.12f);
-            AddLog(b, new Vector3(1.15f * outward, -0.2f, z + 0.1f), new Vector3((1.15f - lean) * outward, 1.5f + (i % 2 * 0.28f), z - 0.06f), 0.13f, sharp: true);
-        }
-
-        AddLog(b, new Vector3(1.02f * outward, 0.55f, 1.75f), new Vector3(1.02f * outward, 0.62f, -4f), 0.1f, sharp: false);
-        AddLog(b, new Vector3(0.86f * outward, 1.05f, 1.7f), new Vector3(0.86f * outward, 0.98f, -4f), 0.09f, sharp: false);
-        Place(parent, stage, "Barricade", b.Build(), paint, end, 0f);
-
-        ReadOnlySpan<(float Out, float Lateral, float Scale, float Lift)> rocks =
-        [
-            (2.3f, 0.7f, 1.05f, 0f), (2.5f, -1.1f, 1.35f, 0f), (2.4f, -3.1f, 1.5f, 0f), (4f, 0.2f, 1.6f, 0f), (4.2f, -2.2f, 1.95f, 0f),
-            (3.4f, -4.8f, 1.7f, 0f), (5.9f, -0.4f, 2.1f, 0.1f), (6.1f, -3.6f, 2.5f, 0.1f), (8.2f, -1.6f, 2.8f, 0.1f), (8.6f, -5.2f, 2.7f, 0.1f),
-        ];
-        for (var i = 0; i < rocks.Length; i++)
-        {
-            var (distance, lateral, scale, lift) = rocks[i];
-            var rock = Place(parent, stage, "Boulder", BuildRock(520 + (i % 4)), paint, end + (outward * distance), lateral, yaw: (i * 77f) + (outward * 40f), scale: scale);
-            rock.Position += Vector3.Up * lift;
-        }
-
-        Place(parent, stage, "Wall", SceneryMeshes.BuildWall(540 + outward), paint, end + (outward * 1.75f), -3.9f, yaw: 78f * outward, scale: 1.2f);
-        Place(parent, stage, "Rubble", SceneryMeshes.BuildRubble(232), paint, end + (outward * 1.5f), 0.9f, yaw: 30f, scale: 0.9f);
-
-        // 囲いが闇に沈まないよう、内側に松明を1本立てる。
-        var torch = CreateWoodBuilder(845);
-        AddLog(torch, new Vector3(0f, -0.2f, 0f), new Vector3(0f, 1.5f, 0f), 0.07f, sharp: false);
-        torch.Loft(7, new Color("4a3c38"), [new(1.42f, 0.09f, 0.09f), new(1.56f, 0.15f, 0.15f), new(1.6f, 0.1f, 0.1f)]);
-        var post = Place(parent, stage, "Torch", torch.Build(), paint, end - (outward * 0.35f), -2.5f);
-        if (lit)
-        {
-            AddFlame(post, new Vector3(0f, 1.55f, 0f), new Vector3(0.13f, 0.48f, 0.13f), new Color("ff6a18"), new Color("ffc04a"), 1.5f, outward * 2.3f);
-            post.AddChild(new OmniLight3D
-            {
-                Name = "TorchLight", Position = new Vector3(0f, 1.9f, 0.7f), LightColor = FireColor, LightEnergy = 2.2f, LightSpecular = 0.1f, OmniRange = 5.5f, ShadowEnabled = false,
-            });
-        }
-
-        // 岩の向こうの通路にも木を立て、先へ続く道を見せない。
-        for (var i = 0; i < 6; i++)
-        {
-            var tree = i % 2 == 0 ? SceneryMeshes.BuildConifer(130 + i) : SceneryMeshes.BuildTree(110 + i);
-            Place(parent, stage, "BarrierTree", tree, paint, end + (outward * (5.2f + (i * 1.5f))), (i % 3 * -1.7f) - 0.2f, yaw: i * 65f, scale: 1.05f + (i % 3 * 0.15f));
-        }
     }
 
     /// <summary>広場の奥に沿って立てる、低い丸太の柵。</summary>
@@ -397,17 +341,6 @@ public partial class RestCamp3D : Node3D
         var mesh = ViewParts.AddMesh(parent, "Flame", _flameMesh ??= BuildFlame(), material, position);
         mesh.Scale = size;
         mesh.CastShadow = GeometryInstance3D.ShadowCastingSetting.Off;
-    }
-
-    /// <summary>苔のない、角張った岩。大小3つを寄せる。半径は約1m。</summary>
-    private static ArrayMesh BuildRock(int seed)
-    {
-        var b = new LowPolyMeshBuilder(seed) { ValueJitter = 0.13f, Wobble = 0.17f, Surface = SurfaceKind.Rock };
-        b.Icosphere(new Vector3(0f, 0.5f, 0f), new Vector3(1f, 1.05f, 0.9f), CampStone, 1);
-        b.Wobble = 0.1f;
-        b.Icosphere(new Vector3(0.68f, 0.18f, 0.45f), new Vector3(0.48f, 0.5f, 0.42f), CampStone.Lightened(0.12f), 1);
-        b.Icosphere(new Vector3(-0.66f, 0.1f, 0.5f), new Vector3(0.38f, 0.34f, 0.36f), CampStone.Darkened(0.1f), 1);
-        return b.Build();
     }
 
     /// <summary>木々の切れ間に浮かぶ、月と星。</summary>

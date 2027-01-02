@@ -2,7 +2,7 @@ namespace Els.Sim;
 
 /// <summary>
 /// 2つの職業の組み合わせ1つの定義（不変）。コマンドアクションと初期パッシブは最初の職業のままで、ここの補正だけが加わる。
-/// 倍率は 1、加算は 0 が「補正なし」。組み合わせでスキルの性質を変えるときは、ここに項目を足して <see cref="Apply"/> で反映する。
+/// 倍率は 1、加算は 0 が「補正なし」。組み合わせごとのスキルの性質は <see cref="SkillEvolutionTable"/> が持つ。
 /// </summary>
 public sealed record DualClassDef
 {
@@ -27,9 +27,10 @@ public sealed record DualClassDef
     public int BonusMaxHp { get; init; }
     public float DamageTakenMultiplier { get; init; } = 1f;
 
-    /// <summary>カードと恒久強化の補正に、この組み合わせの補正を重ねる。倍率は掛け、加算は足す。</summary>
+    /// <summary>カードと恒久強化の補正に、この組み合わせの補正を重ねる。倍率は掛け、加算は足す。スキルは <see cref="SkillEvolutionTable"/> に従って進化する。</summary>
     public BuildModifiers Apply(in BuildModifiers build) => build with
     {
+        SecondaryWeapon = Secondary,
         DamageMultiplier = build.DamageMultiplier * DamageMultiplier,
         SkillDamageMultiplier = build.SkillDamageMultiplier * SkillDamageMultiplier,
         CooldownMultiplier = build.CooldownMultiplier * CooldownMultiplier,

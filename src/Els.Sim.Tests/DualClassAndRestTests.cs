@@ -57,8 +57,8 @@ public class DualClassAndRestTests
             (after.Build.DamageMultiplier, after.Build.SkillDamageMultiplier, after.Build.CooldownMultiplier, after.Build.MpGainMultiplier,
                 after.Build.BonusMpRegen, after.Build.MoveSpeedMultiplier, after.Build.BonusMaxHp, after.Build.DamageTakenMultiplier));
         Assert.Equal((primary, before.MaxHp + hp, 500 + hp), (after.Weapon, after.MaxHp, state.Fighters[0].Hp));
-        Assert.Equal(before.Skills[3]!.MoveId, after.Skills[3]!.MoveId);
-        Assert.Equal((int)MathF.Round(before.Skills[3]!.CooldownTicks * cooldown), after.Skills[3]!.CooldownTicks);
+        Assert.Equal(before.Skills[1]!.MoveId, after.Skills[1]!.MoveId);
+        Assert.Equal((int)MathF.Round(before.Skills[1]!.CooldownTicks * cooldown), after.Skills[1]!.CooldownTicks);
     }
 
     [Fact]
@@ -98,6 +98,9 @@ public class DualClassAndRestTests
         Assert.False(RunSim.UseRestUpgradeSkill(rules, state, 1));
         Assert.False(RunSim.UseRestUpgradeSkill(rules, state, -1));
         Assert.False(RunSim.UseRestUpgradeSkill(rules, state, SkillTable.SlotCount));
+
+        // ナイトの3枠目は、スキルを習得するまで空いている。
+        Assert.False(RunSim.UseRestUpgradeSkill(rules, state, 2));
         Assert.Equal(checksum, state.ComputeChecksum());
     }
 

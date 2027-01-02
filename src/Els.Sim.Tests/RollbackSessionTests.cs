@@ -100,6 +100,7 @@ public class RollbackSessionTests
         { MatchMode.Pvp, 2, 0, 5 },
         { MatchMode.Pvp, 4, 2, 20 },
         { MatchMode.CoopDungeon, 2, 2, 8 },
+        { MatchMode.CoopDungeon, 3, 2, 12 },
         { MatchMode.CoopDungeon, 4, 2, 20 },
         { MatchMode.CoopDungeon, 4, 0, 30 },
     };
@@ -148,6 +149,7 @@ public class RollbackSessionTests
     [InlineData(MatchMode.Pvp, 2)]
     [InlineData(MatchMode.Pvp, 4)]
     [InlineData(MatchMode.CoopDungeon, 2)]
+    [InlineData(MatchMode.CoopDungeon, 3)]
     [InlineData(MatchMode.CoopDungeon, 4)]
     public void AllPeers_StayInSync_OverLossyReorderedNetwork(MatchMode mode, int players)
     {

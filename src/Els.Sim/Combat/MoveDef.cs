@@ -5,6 +5,9 @@ public sealed record MoveDef
 {
     public required MoveId Id { get; init; }
     public required string Name { get; init; }
+
+    /// <summary>転職による進化の種類。<see cref="SkillEvolution.None"/> なら未転職の基本の技。演出の出し分けに使う。</summary>
+    public SkillEvolution Evolution { get; init; }
     public required int TotalTicks { get; init; }
 
     /// <summary>通常攻撃・強攻撃として出すときに消費するMP。足りなければMPは減らず、飛び道具が出ないだけでモーションは取る。0 なら消費しない。スキルの消費は <see cref="SkillDef.MpCost"/> が持つ。</summary>
@@ -75,8 +78,14 @@ public sealed record MoveDef
     /// <summary>2段目の判定。<see cref="Hitbox"/> が消えた後に出て、同じ相手へもう一度当たる。</summary>
     public HitboxDef? SecondHitbox { get; init; }
 
-    /// <summary>発射する飛び道具。当たったときの効果は <see cref="Hitbox"/> から引く。null なら発射しない。</summary>
+    /// <summary>近接の判定が出ている間、同じ相手へ当て直す間隔のティック数（多段ヒット）。0 なら1段につき1回だけ当たる。</summary>
+    public int MeleeHitIntervalTicks { get; init; }
+
+    /// <summary>発射する飛び道具。当たったときの効果は <see cref="ProjectileHitbox"/> から引く。null なら発射しない。</summary>
     public ProjectileSpawnDef? Projectile { get; init; }
+
+    /// <summary>飛び道具が当たったときの効果。</summary>
+    public HitboxDef ProjectileHitbox => Projectile?.Hitbox ?? Hitbox;
 
     /// <summary>飛び道具を発射する技でも、<see cref="Hitbox"/> を近接の判定としても出すか。</summary>
     public bool KeepsMeleeHitbox { get; init; }
@@ -100,6 +109,12 @@ public sealed record MoveDef
     /// <summary>発動から溜め続けられる最大のティック数。超えると自動で放つ。</summary>
     public int MaxChargeTicks { get; init; }
 
+    /// <summary>
+    /// 発動した瞬間の水平速度を保ったまま溜めるか。溜まるほど滑らかに遅くなり、最大まで溜めると完全に止まる。
+    /// 途中で放てば、残った速度のまま発射し、その後は通常の技と同じように減速する。
+    /// </summary>
+    public bool PreserveChargeInertia { get; init; }
+
     /// <summary>溜めている間、上下キーで1ティックに変わる発射角度と、その上限（度、45 以下）。</summary>
     public float AimStepDeg { get; init; }
     public float MaxAimDeg { get; init; }
@@ -113,6 +128,27 @@ public sealed record MoveDef
     /// <summary>発動した瞬間に、範囲内の味方（自身を含む）のMP回収量を増やすティック数と、その半径。0 なら付けない。</summary>
     public int AllyMpGainBuffTicks { get; init; }
     public float AllyMpGainBuffRadius { get; init; }
+
+    /// <summary>発動した瞬間に、範囲内の味方（自身を含む）の与ダメージを増やすティック数。範囲は <see cref="AllyMpGainBuffRadius"/>。0 なら付けない。</summary>
+    public int AllyAttackBuffTicks { get; init; }
+
+    /// <summary>発動した瞬間に、範囲内の味方（自身を含む）が回復するHPの、最大HPに対する割合。範囲は <see cref="AllyMpGainBuffRadius"/>。</summary>
+    public float AllyHealRatio { get; init; }
+
+    /// <summary>1段目の判定が出た瞬間に、自身の与ダメージを増やすティック数。0 なら付けない。</summary>
+    public int SelfAttackBuffTicks { get; init; }
+
+    /// <summary>発動した瞬間に、巨大な幻影の剣を纏うティック数。0 なら纏わない。</summary>
+    public int PhantomBladeTicks { get; init; }
+
+    /// <summary>敵を引き寄せる重力場。null なら作らない。</summary>
+    public GravityFieldDef? GravityField { get; init; }
+
+    /// <summary>1段目の間、前方のこの距離(m)までの敵全員へ当ててマークし、2段目でマークした全員へ必ず当てる。0 ならマークしない。</summary>
+    public float MarkRange { get; init; }
+
+    /// <summary>発動した瞬間に、範囲内の味方へ効果を付けるか。</summary>
+    public bool HasAllyBuff => AllyMpGainBuffTicks > 0 || AllyAttackBuffTicks > 0 || AllyHealRatio > 0f;
 
     /// <summary>スキルか。通常攻撃からキャンセルして出せ、スキル自身は別のスキルでキャンセルできない。</summary>
     public bool IsSkill { get; init; }
@@ -134,11 +170,28 @@ public sealed record MoveDef
         SuperArmorStartTick > 0 && moveTick >= SuperArmorStartTick && moveTick <= SuperArmorEndTick;
 
     /// <summary>そのティックに出ている近接の判定を返す。</summary>
-    /// <param name="hitIndex">何段目の判定か（0始まり）。</param>
+    /// <param name="hitIndex">何回目の当たりか（0始まり）。多段ヒットの技では、<see cref="Hitbox"/> の全回数の後に <see cref="SecondHitbox"/> が続く。</param>
     public bool TryGetHitboxAt(int moveTick, out HitboxDef hitbox, out int hitIndex)
     {
-        hitIndex = SecondHitbox is { } second && second.IsActiveAt(moveTick) ? 1 : 0;
-        hitbox = hitIndex == 1 ? SecondHitbox!.Value : Hitbox;
-        return HasMeleeHitbox && hitbox.IsActiveAt(moveTick);
+        var isSecond = SecondHitbox is { } second && second.IsActiveAt(moveTick);
+        hitbox = isSecond ? SecondHitbox!.Value : Hitbox;
+        hitIndex = isSecond ? FirstHitCount : 0;
+        if (!HasMeleeHitbox || !hitbox.IsActiveAt(moveTick))
+        {
+            return false;
+        }
+
+        if (MeleeHitIntervalTicks > 0)
+        {
+            hitIndex += (moveTick - hitbox.StartTick) / MeleeHitIntervalTicks;
+        }
+
+        return true;
     }
+
+    /// <summary><see cref="Hitbox"/> が同じ相手に当たる最大の回数。</summary>
+    public int FirstHitCount => MeleeHitIntervalTicks > 0 ? ((Hitbox.EndTick - Hitbox.StartTick) / MeleeHitIntervalTicks) + 1 : 1;
+
+    /// <summary><see cref="TryGetHitboxAt"/> の当たりが、<see cref="SecondHitbox"/> によるものか。</summary>
+    public bool IsSecondHit(int hitIndex) => SecondHitbox is not null && hitIndex >= FirstHitCount;
 }

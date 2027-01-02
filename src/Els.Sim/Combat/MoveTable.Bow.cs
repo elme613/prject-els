@@ -334,7 +334,7 @@ public sealed partial class MoveTable
             IsSkill = true, SuperArmorStartTick = 1, SuperArmorEndTick = 36,
 
             // ボタンを押している間は引き絞ったまま止まり、上下キーで狙いを変える。離すと次のティックに放つ。
-            ChargeHoldTick = 13, MaxChargeTicks = 90, AimStepDeg = 1.5f, MaxAimDeg = 45f,
+            ChargeHoldTick = 13, MaxChargeTicks = 90, AimStepDeg = 1.5f, MaxAimDeg = 45f, PreserveChargeInertia = true,
             Hitbox = new HitboxDef
             {
                 StartTick = 14, EndTick = 18,

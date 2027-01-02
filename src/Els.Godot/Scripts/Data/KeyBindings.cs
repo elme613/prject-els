@@ -31,6 +31,9 @@ public sealed class KeyBindings
         new("skill_4", "スキル 4", [Key.P], [Key.F]),
     ];
 
+    /// <summary>カードやルートなどのメニューの選択に使うキー。選んだ拍子に技が出ないよう、戦闘操作には割り当てさせない。</summary>
+    private static readonly Key[] MenuKeys = [Key.Key1, Key.Key2, Key.Key3];
+
     private readonly Dictionary<StringName, Key[]> _wasdKeys = CreateDefaults(wasdScheme: true);
     private readonly Dictionary<StringName, Key[]> _arrowKeys = CreateDefaults(wasdScheme: false);
 
@@ -62,9 +65,14 @@ public sealed class KeyBindings
     }
 
     /// <summary>操作方式を切り替える。変更したキーは方式ごとに残る。</summary>
-    public void ToggleScheme()
+    public void SetScheme(bool wasdScheme)
     {
-        WasdScheme = !WasdScheme;
+        if (WasdScheme == wasdScheme)
+        {
+            return;
+        }
+
+        WasdScheme = wasdScheme;
         Commit();
     }
 
@@ -125,8 +133,8 @@ public sealed class KeyBindings
         return OS.GetKeycodeString(printed == Key.None ? physicalKey : printed);
     }
 
-    /// <summary>この設定では変えられない機能（ミュート・リセット・デバッグ・オプションなど）が使っているキーか。</summary>
-    private static bool IsReserved(Key key) => InputMap.GetActions().Any(action =>
+    /// <summary>この設定では変えられない機能（メニューの選択・ミュート・リセット・デバッグ・オプションなど）が使っているキーか。</summary>
+    private static bool IsReserved(Key key) => MenuKeys.Contains(key) || InputMap.GetActions().Any(action =>
         !action.ToString().StartsWith("ui_", StringComparison.Ordinal)
         && !action.ToString().StartsWith("spatial_editor", StringComparison.Ordinal)
         && Array.TrueForAll(Entries, entry => entry.Action != action)

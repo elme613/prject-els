@@ -21,7 +21,13 @@ internal static class EnemyMeshes
     private static readonly Color Iron = new("8f99a3");
     private static readonly Color Gold = new("e8b84a");
     private static readonly Color Ink = new("3a2a2c");
-    private static readonly Color GoblinSkin = new("9ac15f");
+    private static readonly Color GoblinSkin = new("86b34e");
+
+    /// <summary>服や頭に混ざる、革と金具の色。</summary>
+    private static readonly Dictionary<Color, PartKind> Materials = new() { [Leather] = PartKind.Leather, [Iron] = PartKind.Metal, [Gold] = PartKind.Metal };
+
+    /// <summary><see cref="CreateMinion"/> で作れる見た目の数。</summary>
+    public const int MinionVariants = 3;
 
     /// <param name="variant">0 = 赤いキノコ兵、1 = 角兜のゴブリン騎士、2 = 紫のキノコ兵。</param>
     public static EnemyBody CreateMinion(int variant)
@@ -58,21 +64,22 @@ internal static class EnemyMeshes
             Torso = BuildTorso(tunic, cloak, 600 + variant),
             Head = goblin ? BuildGoblinHead() : BuildMushroomHead(cap, 610 + variant),
             Eyes = BuildEyes(goblin),
-            UpperArm = BuildSegment(UpperArm, 0.062f, 0.055f, tunic.Darkened(0.12f), 620),
-            LowerArm = BuildSegment(LowerArm, 0.055f, 0.06f, goblin ? Iron : skin, 621),
-            Hand = BuildHand(goblin ? Leather : skin),
-            Thigh = BuildSegment(Thigh, 0.075f, 0.065f, Leather, 622),
-            Shin = BuildSegment(Shin, 0.066f, 0.07f, Leather.Lightened(0.1f), 623),
-            FootMesh = BuildFoot(goblin ? Iron : Leather.Darkened(0.15f)),
+            UpperArm = BuildSegment(UpperArm, 0.062f, 0.055f, tunic.Darkened(0.12f), 620, PartKind.Felt),
+            LowerArm = BuildSegment(LowerArm, 0.055f, 0.06f, goblin ? Iron : skin, 621, goblin ? PartKind.Metal : PartKind.Skin),
+            Hand = BuildHand(goblin ? Leather : skin, goblin ? PartKind.Leather : PartKind.Skin),
+            Thigh = BuildSegment(Thigh, 0.075f, 0.065f, Leather, 622, PartKind.Leather),
+            Shin = BuildSegment(Shin, 0.066f, 0.07f, Leather.Lightened(0.1f), 623, PartKind.Leather),
+            FootMesh = BuildFoot(goblin ? Iron : Leather.Darkened(0.15f), goblin ? PartKind.Metal : PartKind.Gloss),
             Weapon = goblin ? BuildSword() : BuildClub(),
             EyeColor = goblin ? new Color("ffe04a") : new Color("fff6d8"),
         };
     }
 
     /// <summary>付け根から -Y へ伸びる、少し太さの変わる筒。</summary>
-    public static ArrayMesh BuildSegment(float length, float top, float bottom, Color color, int seed)
+    /// <param name="part"><see cref="PartKind.Plain"/> なら、石らしく角を残す。</param>
+    public static ArrayMesh BuildSegment(float length, float top, float bottom, Color color, int seed, PartKind part = PartKind.Plain)
     {
-        var b = new LowPolyMeshBuilder(seed);
+        var b = part == PartKind.Plain ? new LowPolyMeshBuilder(seed) : LowPolyMeshBuilder.CreateSoft(seed, part);
         b.Loft(6, color, [new(top * 0.5f, top * 0.7f, top * 0.7f), new(0f, top, top), new(-length, bottom, bottom), new(-length - (bottom * 0.4f), bottom * 0.7f, bottom * 0.7f)]);
         return b.Build();
     }
@@ -82,6 +89,8 @@ internal static class EnemyMeshes
     public static void AddCloak(LowPolyMeshBuilder b, Color color, ReadOnlySpan<(float Y, float Rx, float Rz)> rows, float hemJitter)
     {
         const int points = 9;
+        var part = b.Part;
+        b.Part = PartKind.Felt;
         var rings = new List<Vector3[]>();
         for (var row = 0; row < rows.Length; row++)
         {
@@ -100,11 +109,12 @@ internal static class EnemyMeshes
         }
 
         b.Loft(rings, band => band % 2 == 0 ? color : color.Darkened(0.08f), closed: false);
+        b.Part = part;
     }
 
     private static ArrayMesh BuildTorso(Color tunic, Color cloak, int seed)
     {
-        var b = new LowPolyMeshBuilder(seed);
+        var b = LowPolyMeshBuilder.CreateSoft(seed, PartKind.Felt, materials: Materials);
         b.Loft(
             8, tunic,
             [
@@ -123,11 +133,13 @@ internal static class EnemyMeshes
     /// <summary>白い水玉の傘をかぶった、丸い頬のキノコ頭。</summary>
     private static ArrayMesh BuildMushroomHead(Color cap, int seed)
     {
-        var b = new LowPolyMeshBuilder(seed);
+        var b = LowPolyMeshBuilder.CreateSoft(seed, PartKind.Skin);
         b.Ellipsoid(new Vector3(0f, 0.86f, 0f), new Vector3(0.25f, 0.2f, 0.235f), Cream, 10, 6);
         foreach (var side in (ReadOnlySpan<int>)[-1, 1])
         {
+            b.Part = PartKind.Gloss;
             b.Ellipsoid(new Vector3(side * 0.1f, 0.875f, -0.213f), new Vector3(0.042f, 0.058f, 0.03f), Ink, 8, 5);
+            b.Part = PartKind.Felt;
             b.Ellipsoid(new Vector3(side * 0.175f, 0.81f, -0.178f), new Vector3(0.036f, 0.022f, 0.02f), new Color("f2a08c"), 6, 4);
 
             // への字に怒った眉。
@@ -137,6 +149,8 @@ internal static class EnemyMeshes
         }
 
         b.Box(new Vector3(0f, 0.795f, -0.228f), new Vector3(0.07f, 0.02f, 0.02f), Ink);
+
+        // ここから傘。
         b.At(new Vector3(0f, 0f, 0.02f), new Vector3(-3f, 0f, 0f));
         b.Loft(
             12, cap,
@@ -161,11 +175,18 @@ internal static class EnemyMeshes
     /// <summary>角付きの鉄兜をかぶった、耳の長いゴブリン頭。</summary>
     private static ArrayMesh BuildGoblinHead()
     {
-        var b = new LowPolyMeshBuilder(613);
+        var b = LowPolyMeshBuilder.CreateSoft(613, PartKind.Skin, materials: Materials);
         b.Ellipsoid(new Vector3(0f, 0.88f, 0f), new Vector3(0.25f, 0.21f, 0.235f), GoblinSkin, 10, 6);
         b.Loft(6, GoblinSkin.Darkened(0.06f), [new(0.79f, 0.05f, 0.04f, 0f, -0.22f), new(0.84f, 0.045f, 0.05f, 0f, -0.255f), new(0.9f, 0.025f, 0.025f, 0f, -0.225f)]);
         foreach (var side in (ReadOnlySpan<int>)[-1, 1])
         {
+            // 黄色い目を引き立てる、暗いくま。
+            b.Part = PartKind.Gloss;
+            b.At(new Vector3(side * 0.105f, 0.892f, -0.205f), new Vector3(0f, side * -20f, side * 16f));
+            b.Ellipsoid(Vector3.Zero, new Vector3(0.066f, 0.044f, 0.025f), Ink, 8, 5);
+            b.AtOrigin();
+            b.Part = PartKind.Skin;
+
             // 横へ伸びる尖った耳。
             Vector3[] root = [new(side * 0.22f, 0.93f, 0.02f), new(side * 0.21f, 0.86f, -0.035f), new(side * 0.21f, 0.8f, 0.02f), new(side * 0.2f, 0.86f, 0.06f)];
             var tip = new Vector3(side * 0.46f, 0.96f, 0.06f);
@@ -175,12 +196,13 @@ internal static class EnemyMeshes
             }
 
             // 前へ反り返る角。
+            b.Part = PartKind.Gloss;
             var horn = new List<Vector3[]>();
             for (var i = 0; i < 5; i++)
             {
                 var t = i / 4f;
                 var center = new Vector3(side * (0.2f + (0.13f * Mathf.Sin(t * 1.9f))), 1.05f + (0.27f * t), -0.02f - (0.07f * t * t));
-                horn.Add(CreateRing(center, 0.052f * (1f - (t * 0.93f)), 6));
+                horn.Add(CreateRing(center, 0.052f * (1f - (t * 0.93f)), 12));
             }
 
             b.Loft(horn, band => band == 0 ? Gold : new Color("f1e4c2"));
@@ -188,6 +210,7 @@ internal static class EnemyMeshes
             b.At(new Vector3(side * 0.045f, 0.768f, -0.215f), new Vector3(-12f, 0f, 0f));
             b.Loft(4, Colors.White, [new(0f, 0.016f, 0.012f), new(0.05f, 0.002f, 0.002f)]);
             b.AtOrigin();
+            b.Part = PartKind.Skin;
         }
 
         // 兜の鉢・縁・鼻当て。
@@ -204,7 +227,7 @@ internal static class EnemyMeshes
     /// <summary>キノコ兵は瞳のハイライト、ゴブリンは黄色い目そのもの。</summary>
     private static ArrayMesh BuildEyes(bool goblin)
     {
-        var b = new LowPolyMeshBuilder(614);
+        var b = LowPolyMeshBuilder.CreateSoft(614, PartKind.Plain);
         foreach (var side in (ReadOnlySpan<int>)[-1, 1])
         {
             if (goblin)
@@ -221,16 +244,16 @@ internal static class EnemyMeshes
         return b.Build();
     }
 
-    private static ArrayMesh BuildHand(Color color)
+    private static ArrayMesh BuildHand(Color color, PartKind part)
     {
-        var b = new LowPolyMeshBuilder(624);
+        var b = LowPolyMeshBuilder.CreateSoft(624, part);
         b.Icosphere(new Vector3(0f, -0.03f, 0f), Vector3.One * 0.074f, color, 1);
         return b.Build();
     }
 
-    private static ArrayMesh BuildFoot(Color color)
+    private static ArrayMesh BuildFoot(Color color, PartKind part)
     {
-        var b = new LowPolyMeshBuilder(625);
+        var b = LowPolyMeshBuilder.CreateSoft(625, part);
         b.Loft(8, color, [new(0f, 0.085f, 0.13f, 0f, -0.035f), new(0.05f, 0.092f, 0.135f, 0f, -0.035f), new(0.105f, 0.066f, 0.075f, 0f, 0.005f)], 0.85f);
         return b.Build();
     }
@@ -238,7 +261,7 @@ internal static class EnemyMeshes
     /// <summary>鋲を打った、先の太いこん棒。</summary>
     private static ArrayMesh BuildClub()
     {
-        var b = new LowPolyMeshBuilder(630) { ValueJitter = 0.1f };
+        var b = LowPolyMeshBuilder.CreateSoft(630, PartKind.Wood, materials: Materials);
         var wood = new Color("a06d40");
         b.Loft(
             7, wood,
@@ -258,7 +281,7 @@ internal static class EnemyMeshes
     /// <summary>刃こぼれした木剣。</summary>
     private static ArrayMesh BuildSword()
     {
-        var b = new LowPolyMeshBuilder(631) { ValueJitter = 0.1f };
+        var b = LowPolyMeshBuilder.CreateSoft(631, PartKind.Wood, materials: Materials);
         var wood = new Color("d3a568");
         b.Loft(6, Leather, [new(0.12f, 0.03f, 0.03f), new(-0.09f, 0.034f, 0.034f)]);
         b.Icosphere(new Vector3(0f, 0.14f, 0f), Vector3.One * 0.042f, Gold, 0);

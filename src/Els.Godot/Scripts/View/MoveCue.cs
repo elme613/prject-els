@@ -55,9 +55,9 @@ internal static class MoveCue
             : 0f;
 
     /// <summary>当たりの重さ（ティック数）。閃光と画面の揺れの大きさに使う。</summary>
-    /// <param name="hitIndex">何段目の当たりか（0始まり）。</param>
+    /// <param name="hitIndex">何回目の当たりか（0始まり）。多段ヒットの技では、<see cref="MoveDef.TryGetHitboxAt"/> の数え方に従う。</param>
     public static int GetHitWeight(MoveDef move, int hitIndex) =>
-        move.SecondHitbox is { } second && hitIndex > 0 ? second.EffectiveTargetHitstopTicks
+        move.SecondHitbox is { } second && move.IsSecondHit(hitIndex) ? second.EffectiveTargetHitstopTicks
         : move.SecondHitbox is null ? move.Hitbox.EffectiveTargetHitstopTicks
         : Mathf.Min(move.Hitbox.EffectiveTargetHitstopTicks, MaxOpeningHitWeight);
 

@@ -25,10 +25,13 @@ public class ShopTests
         Assert.True(state.Run.IsInShop);
     }
 
-    private static ShopItemDef[] GetStock(RunRules rules, RunSnapshot state) => ShopCatalog.GetStock(state.Run, rules.Weapon);
+    private static ShopItemDef[] GetStock(RunRules rules, RunSnapshot state) => ShopCatalog.GetStock(state.Run, rules);
 
+    /// <summary>4枠すべてに先頭のスキルを入れ、残りのスキルを未習得として並べた品揃え。弓と杖には未習得がない。</summary>
     private static ShopItemDef[] Roll(int chapter, uint seed, WeaponKind weapon, UpgradeStackCounts owned = default, params byte[] levels) =>
-        ShopCatalog.GetStock(seed, 2, chapter, weapon, owned, levels.Length == 0 ? new byte[SkillTable.SlotCount] : levels);
+        ShopCatalog.GetStock(
+            seed, 2, chapter, weapon, owned, levels.Length == 0 ? new byte[SkillTable.SlotCount] : levels,
+            RunSkillSlots.FromTable(SkillTable.ForWeapon(weapon)), (1u << SkillTable.ForWeapon(weapon).Pool.Count) - 16);
 
     [Theory]
     [InlineData(0, ShopTimeOfDay.Day)]
@@ -42,15 +45,17 @@ public class ShopTests
     [InlineData(1, 1, 100)]
     [InlineData(2, 1, 60)]
     [InlineData(3, 2, 150)]
-    public void Stock_HasFiveItems_PricedByTimeOfDay(int chapter, int skillLevels, int percent)
+    public void Stock_FillsEveryShelf_PricedByTimeOfDay(int chapter, int skillLevels, int percent)
     {
         foreach (var weapon in Enum.GetValues<WeaponKind>())
         {
             for (var seed = 0u; seed < 200; seed++)
             {
                 var stock = Roll(chapter, seed, weapon);
-                Assert.Equal(Enumerable.Range(0, ShopCatalog.SlotCount), stock.Select(i => i.Slot));
-                Assert.All(stock, i =>
+                var hasLockedSkill = weapon == WeaponKind.Greatsword;
+                Assert.Equal(Enumerable.Range(0, hasLockedSkill ? ShopCatalog.SlotCount : ShopCatalog.SkillUnlockSlot), stock.Select(i => i.Slot));
+                Assert.Equal(hasLockedSkill, stock.Any(i => i.Kind == ShopItemKind.SkillUnlock));
+                Assert.All(stock.Where(i => i.Kind != ShopItemKind.SkillUnlock), i =>
                 {
                     Assert.Equal(i.OriginalPrice * percent, i.Price * 100);
                     Assert.Equal(percent < 100, i.IsDiscounted);
@@ -158,6 +163,9 @@ public class ShopTests
                         break;
                     case ShopItemKind.SkillUpgrade:
                         Assert.Equal(item.SkillLevels, state.Run.GetSkillLevel(item.SkillSlot));
+                        break;
+                    case ShopItemKind.SkillUnlock:
+                        Assert.Equal((true, item.SkillIndex, item.SkillLevels), (state.Run.IsSkillUnlocked(item.SkillIndex), state.Run.SkillSlots[2], state.Run.GetSkillLevel(2)));
                         break;
                     default:
                         var spec = rules.GetSpecs(state.Run)[RunRules.Player];

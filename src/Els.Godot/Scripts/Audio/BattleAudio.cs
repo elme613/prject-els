@@ -334,8 +334,15 @@ public partial class BattleAudio : Node
     }
 
     /// <summary>飛び道具を放った音を鳴らす。</summary>
-    public void PlayShot(ProjectileKind kind) =>
-        Play(kind <= ProjectileKind.PhoenixArrow ? SoundId.BowShot : SoundId.MagicCast);
+    public void PlayShot(ProjectileKind kind) => Play(kind switch
+    {
+        <= ProjectileKind.PhoenixArrow or ProjectileKind.LanceArrow or ProjectileKind.ThunderArrow
+            or ProjectileKind.MeteorArrow or ProjectileKind.HellPhoenix => SoundId.BowShot,
+        ProjectileKind.SwordShot or ProjectileKind.HomingSlash or ProjectileKind.FallingSword => SoundId.SwingLight,
+        ProjectileKind.CrescentWave or ProjectileKind.GiantSword => SoundId.SwingHeavy,
+        ProjectileKind.GeyserWave or ProjectileKind.SwordPillar or ProjectileKind.ShockwaveBurst or ProjectileKind.FlamePillar => SoundId.Explosion,
+        _ => SoundId.MagicCast,
+    });
 
     public void PlayExplosion() => Play(SoundId.Explosion);
 

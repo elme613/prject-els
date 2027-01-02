@@ -670,6 +670,95 @@ public class WeaponAndProjectileTests
         Assert.Single(tap.Live);
     }
 
+    [Fact]
+    public void RailStinger_KeepsDashInertia_ThenSlowsToAFullStopAtMaxCharge()
+    {
+        var b = new Battle(WeaponKind.Bow).DashRight().Hold(Right, 5);
+        var speed = b.Player.VelS;
+        Assert.Equal(b.Spec.DashSpeed, speed);
+        var from = b.Player.S;
+        b.Hold(Skill1);
+        Assert.Equal((MoveId.BowSkillRailStinger, speed), (b.Player.ActiveMove, b.Player.VelS));
+
+        // 溜めた割合だけ、毎ティック同じ幅で遅くなる。
+        var max = Moves[MoveId.BowSkillRailStinger].MaxChargeTicks;
+        for (var charge = 1; charge < max; charge++)
+        {
+            b.Hold(Skill1);
+            Assert.Equal(charge, b.Player.ChargeTicks);
+            Assert.Equal(speed * (max - charge) / max, b.Player.VelS, 0.001f);
+            Assert.Empty(b.Live);
+        }
+
+        b.Hold(Skill1);
+        Assert.Equal((max, 0f), (b.Player.ChargeTicks, b.Player.VelS));
+        Assert.Single(b.Live);
+        Assert.InRange(b.Player.S - from, 5f, 7f);
+        var stopped = b.Player.S;
+        b.Until(x => x.Player.ActiveMove == MoveId.None, Skill1);
+        Assert.Equal(stopped, b.Player.S);
+    }
+
+    [Fact]
+    public void RailStinger_ReleasedEarly_FiresWithTheRemainingInertia_ThenBrakes()
+    {
+        var b = new Battle(WeaponKind.Bow).DashRight().Hold(Right, 5).Hold(Skill1).Hold(Skill1, 45);
+        var remaining = b.Player.VelS;
+        Assert.Equal(b.Spec.DashSpeed * 0.5f, remaining, 0.001f);
+        b.Hold(None);
+        Assert.Single(b.Live);
+        Assert.Equal(remaining, b.Player.VelS);
+        b.Hold(None);
+        Assert.Equal(remaining - (b.Spec.AttackFriction / 60f), b.Player.VelS, 0.001f);
+        b.Until(x => x.Player.VelS == 0f, limit: 5);
+        Assert.Equal(MoveId.BowSkillRailStinger, b.Player.ActiveMove);
+
+        // すぐ離せば、ほとんど遅くならずに撃つ。
+        var tap = new Battle(WeaponKind.Bow).DashRight().Hold(Right, 5).Hold(Skill1).Hold(None, 13);
+        Assert.Single(tap.Live);
+        Assert.Equal(tap.Spec.DashSpeed, tap.Player.VelS);
+    }
+
+    [Fact]
+    public void RailStinger_CarriesWalkAndDashAttackSpeed_AndStaysPutFromStanding()
+    {
+        var walk = new Battle(WeaponKind.Bow).Hold(Left, 5);
+        Assert.Equal(-walk.Spec.WalkSpeed, walk.Player.VelS);
+        Assert.Equal(-walk.Spec.WalkSpeed, walk.Hold(Skill1).Player.VelS);
+
+        var attack = new Battle(WeaponKind.Bow).DashRight().Hold(Right, 3).Hold(Right | AttackZ).Until(x => x.Player.MoveTick >= 8);
+        var speed = attack.Player.VelS;
+        Assert.Equal(MoveId.BowDashZ, attack.Player.ActiveMove);
+        Assert.True(speed > 0f);
+        Assert.Equal(speed, attack.Hold(Skill1).Player.VelS);
+
+        var stand = new Battle(WeaponKind.Bow).Hold(Skill1, 60);
+        Assert.Equal((20f, 0f), (stand.Player.S, stand.Player.VelS));
+    }
+
+    [Theory]
+    [InlineData(WeaponKind.Greatsword)]
+    [InlineData(WeaponKind.Bow)]
+    [InlineData(WeaponKind.Staff)]
+    public void RailStinger_KeepsInertia_AfterEvolving(WeaponKind secondary)
+    {
+        var spec = FighterSpec.ForWeapon(WeaponKind.Bow).ApplyBuild(new BuildModifiers { SecondaryWeapon = secondary });
+        Assert.NotEqual(SkillEvolution.None, spec.Moves[MoveId.BowSkillRailStinger].Evolution);
+        Assert.True(spec.Moves[MoveId.BowSkillRailStinger].PreserveChargeInertia);
+        Assert.Equal([MoveId.BowSkillRailStinger], Enum.GetValues<MoveId>().Where(id => id != MoveId.None && Moves[id].PreserveChargeInertia));
+    }
+
+    [Fact]
+    public void RailStinger_StopsAtTheEdgeOfAPlatform()
+    {
+        var map = new LineMap(0f, 60f, 0f, [new PlatformDef(10f, 22f, 2.3f)]);
+        var b = new Battle(map, WeaponKind.Bow, 17f, []);
+        b.Player.Y = 2.3f;
+        b.DashRight().Hold(Right, 5).Hold(Skill1).Hold(Skill1, 95);
+        Assert.Equal((2.3f, true, MoveId.BowSkillRailStinger), (b.Player.Y, b.Player.Grounded, b.Player.ActiveMove));
+        Assert.InRange(b.Player.S, 21.5f, 22f);
+    }
+
     // ---- 杖: テレポート・マナピラー・集中モード ----
 
     [Theory]
@@ -1164,8 +1253,8 @@ public class WeaponAndProjectileTests
         }
 
         b.AssertSame(a.Save());
-        // MagicMissile は今どの技も使っていない。GeyserWave は初期配置にない追加スキルの弾。
-        Assert.Empty(Enum.GetValues<ProjectileKind>().Except(kinds)
+        // MagicMissile は今どの技も使っていない。GeyserWave は初期配置にない追加スキルの弾。SwordShot 以降は転職で進化したスキルの弾。
+        Assert.Empty(Enum.GetValues<ProjectileKind>().TakeWhile(kind => kind < ProjectileKind.SwordShot).Except(kinds)
             .Except([ProjectileKind.MagicMissile, ProjectileKind.GeyserWave]));
 
         // 技ごとの動作は個別のテストで見ているので、ここでは大半の技が混ざっていればよい。
@@ -1216,7 +1305,7 @@ public class WeaponAndProjectileTests
     {
         var rules = new DungeonRules(FlatMap, FighterSpec.ForWeapon(WeaponKind.Bow));
         var fighters = new FighterState[DungeonRules.FighterCount];
-        var ai = new EnemyAiState[DungeonRules.MinionCount];
+        var ai = new EnemyAiState[DungeonRules.SoloMinionCount];
         var events = new FighterEvents[DungeonRules.FighterCount];
         var projectiles = new ProjectileState[CombatWorld.MaxProjectiles];
         DungeonSim.Start(rules, 8f, fighters, ai, out var boss, out var world, out var dungeon);

@@ -1,3 +1,5 @@
+using System.Numerics;
+
 namespace Els.Sim;
 
 /// <summary>
@@ -12,6 +14,7 @@ public static class RunSim
     {
         state.World = new WorldState();
         state.Run = new RunState { Seed = seed, WorldId = rules.World.Id, Chapter = 1, Stage = 1, RerollsLeft = rules.StartingRerolls };
+        SetSkills(ref state.Run, rules.StartingSkills);
         var map = rules.GetActiveMap(state.Run);
         Array.Fill(state.Fighters, FighterState.CreateVanished(map, map.MaxS));
         state.Fighters[RunRules.Player] = FighterState.CreateGrounded(map, map.MinS, rules.GetSpecs(state.Run)[RunRules.Player]);
@@ -85,20 +88,29 @@ public static class RunSim
         AdvancePhase(rules, state);
     }
 
-    /// <summary>並んでいるカードを1枚取り、突破したステージの次（行き先の選択・大型ボス・次のチャプター・エリアボス）へ進む。</summary>
+    /// <summary>並んでいるカードかスキルを1つ取り、突破したステージの次（行き先の選択・大型ボス・次のチャプター・エリアボス）へ進む。</summary>
     /// <param name="slot">カードの位置（0〜2）。</param>
-    /// <returns>カードを選ぶ場面でないか、その位置にカードがなければ false で、何も変えない。</returns>
+    /// <returns>カードを選ぶ場面でないか、その位置に何も並んでいなければ false で、何も変えない。</returns>
     public static bool ChooseDraft(RunRules rules, RunSnapshot state, int slot)
     {
         ref var run = ref state.Run;
-        var card = run.GetDraftCard(slot);
-        if (!run.IsAwaitingDraft || card == UpgradeId.None)
+        if (!run.IsAwaitingDraft || !run.HasDraftChoice(slot))
         {
             return false;
         }
 
-        run.Draft0 = run.Draft1 = run.Draft2 = UpgradeId.None;
-        GrantCard(rules, state, card);
+        var card = run.GetDraftCard(slot);
+        var skill = run.GetDraftSkill(slot);
+        run.ClearDraft();
+        if (skill is { } skillIndex)
+        {
+            LearnSkill(ref run, skillIndex);
+        }
+        else
+        {
+            GrantCard(rules, state, card);
+        }
+
         AdvanceAfterStage(rules, state);
         return true;
     }
@@ -135,7 +147,10 @@ public static class RunSim
         return true;
     }
 
-    /// <summary>休憩マップのアクション。2つ目の職業を決める（選び直しもできる）。最大HPが増えた分は回復する。</summary>
+    /// <summary>
+    /// 休憩マップのアクション。2つ目の職業を決める（選び直しもできる）。最大HPが増えた分は回復する。
+    /// 選んだ職業のスキルが、未習得としてカード選択とショップに並ぶようになる。選び直すと、前の2つ目の職業のスキルは失う。
+    /// </summary>
     /// <returns>アクションを使えないか、すでにその職業なら false で、何も変えない。</returns>
     public static bool UseRestClassChange(RunRules rules, RunSnapshot state, WeaponKind secondary)
     {
@@ -146,12 +161,17 @@ public static class RunSim
         }
 
         var previousMaxHp = rules.GetSpecs(run)[RunRules.Player].MaxHp;
+        ForgetSubClassSkills(ref run, rules.PrimarySkillPool.Count);
         run.SecondaryClass = (byte)((int)secondary + 1);
         run.RestActionUsed = true;
 
         ref var player = ref state.Fighters[RunRules.Player];
         var spec = rules.GetSpecs(run)[RunRules.Player];
         player.Hp = Math.Min(player.Hp + Math.Max(spec.MaxHp - previousMaxHp, 0), spec.MaxHp);
+
+        // 転職前のスキルで得た強化は、別の職業へ持ち越さない。
+        player.PhantomBladeTimer = 0;
+        player.AttackBuffTimer = 0;
         return true;
     }
 
@@ -174,6 +194,43 @@ public static class RunSim
         return true;
     }
 
+    /// <summary>
+    /// 習得済みのスキルを枠に入れる。別の枠にあれば入れ替え、どの枠にもなければ元のスキルと置き換える。強化レベルと再使用待ちは
+    /// 枠に残るが、空き枠へ移すときだけは一緒に移す（元の枠が空くので、強化が失われたり、待ちが消えたりしないようにする）。
+    /// </summary>
+    /// <param name="slot">スキル枠（0〜3）。</param>
+    /// <param name="skillIndex">スキル一覧（<see cref="RunRules.GetSkillPool"/>）での番号。</param>
+    /// <returns>枠がないか、未習得か、すでにその枠にあれば false で、何も変えない。</returns>
+    public static bool EquipSkill(RunRules rules, RunSnapshot state, int slot, int skillIndex)
+    {
+        ref var run = ref state.Run;
+        if (slot is < 0 or >= SkillTable.SlotCount
+            || skillIndex < 0 || skillIndex >= rules.GetSkillPool(run).Count
+            || !run.IsSkillUnlocked(skillIndex)
+            || run.SkillSlots[slot] == skillIndex)
+        {
+            return false;
+        }
+
+        var from = run.SkillSlots.IndexOf(skillIndex);
+        if (from < 0)
+        {
+            run.SkillSlots = run.SkillSlots.With(slot, skillIndex);
+            return true;
+        }
+
+        if (run.SkillSlots[slot] == RunSkillSlots.Empty)
+        {
+            SwapSlotState(ref run, ref state.Fighters[RunRules.Player], from, slot);
+        }
+
+        run.SkillSlots = run.SkillSlots.Swap(from, slot);
+        return true;
+    }
+
+    /// <summary>ランの外の準備エリア用。未習得の制限をなくし、出撃前に選んだ配置のスキルをすべて使えるようにする。</summary>
+    public static void EquipAllSkills(SkillTable skills, RunSnapshot state) => SetSkills(ref state.Run, RunSkillSlots.FromTable(skills));
+
     /// <summary>ショップの商品を1つ買い、価格の分だけ <see cref="RunState.Coins"/> を減らして、効果をその場で反映する。</summary>
     /// <param name="slot">棚の位置（<see cref="ShopItemDef.Slot"/>）。</param>
     /// <returns>
@@ -183,7 +240,7 @@ public static class RunSim
     {
         ref var run = ref state.Run;
         if (!run.IsInShop
-            || Array.Find(ShopCatalog.GetStock(run, rules.Weapon), i => i.Slot == slot) is not { } item
+            || Array.Find(ShopCatalog.GetStock(run, rules), i => i.Slot == slot) is not { } item
             || run.IsShopItemPurchased(slot)
             || run.Coins < item.Price
             || !ShopCatalog.IsUseful(item, rules.GetSpecs(run)[RunRules.Player], state.Fighters[RunRules.Player]))
@@ -198,6 +255,9 @@ public static class RunSim
                 break;
             case ShopItemKind.SkillUpgrade:
                 RaiseSkillLevel(ref run, item.SkillSlot, item.SkillLevels);
+                break;
+            case ShopItemKind.SkillUnlock:
+                LearnSkill(ref run, item.SkillIndex, item.SkillLevels);
                 break;
             default:
                 state.Fighters[RunRules.Player].RefillResources(rules.GetSpecs(run)[RunRules.Player]);
@@ -253,7 +313,7 @@ public static class RunSim
         }
 
         run.Rank = default;
-        run.Draft0 = run.Draft1 = run.Draft2 = UpgradeId.None;
+        run.ClearDraft();
         EnterStage(rules, state, chapter, stage, isAreaBoss);
         for (var floor = run.Floor + 1; floor <= RunRules.FloorCount; floor++)
         {
@@ -290,7 +350,7 @@ public static class RunSim
 
         run.RerollsLeft--;
         run.RerollsUsed++;
-        RollDraft(rules, ref run);
+        rules.RollDraft(ref run);
         return true;
     }
 
@@ -387,7 +447,7 @@ public static class RunSim
         }
     }
 
-    /// <summary>WIPEOUT 演出の後、カードの選択へ移る。全カードを上限まで取っていれば、選択を飛ばして次へ進む。</summary>
+    /// <summary>WIPEOUT 演出の後、カードの選択へ移る。全カードを上限まで取り、全スキルを習得していれば、選択を飛ばして次へ進む。</summary>
     private static void LeaveClearedStage(RunRules rules, RunSnapshot state)
     {
         ref var run = ref state.Run;
@@ -398,7 +458,7 @@ public static class RunSim
         }
 
         SetPhase(ref run, RunPhase.Intermission, RunSubPhase.Draft);
-        RollDraft(rules, ref run);
+        rules.RollDraft(ref run);
     }
 
     /// <summary>終えたステージの番号に応じて、行き先の選択・大型ボス・次のチャプター・エリアボスのいずれかへ進む。</summary>
@@ -435,9 +495,60 @@ public static class RunSim
         }
     }
 
-    private static void RaiseSkillLevel(ref RunState run, int slot, int levels)
+    /// <summary>枠の中身を <paramref name="slots"/> にし、そこに入っているスキルだけを習得済みにする。</summary>
+    private static void SetSkills(ref RunState run, RunSkillSlots slots)
     {
-        var level = (byte)Math.Min(run.GetSkillLevel(slot) + levels, RunState.MaxSkillUpgradeLevel);
+        run.SkillSlots = slots;
+        run.UnlockedSkillsMask = slots.SkillsMask;
+    }
+
+    /// <summary>スキルを習得する。空き枠があれば先頭の枠に入れ、その枠の強化レベルを <paramref name="levels"/> 上げる。</summary>
+    private static void LearnSkill(ref RunState run, int skillIndex, int levels = 0)
+    {
+        run.UnlockedSkillsMask |= (ushort)(1 << skillIndex);
+        if (run.SkillSlots.FirstEmptySlot is var slot and >= 0)
+        {
+            run.SkillSlots = run.SkillSlots.With(slot, skillIndex);
+            RaiseSkillLevel(ref run, slot, levels);
+        }
+    }
+
+    /// <summary>
+    /// 2つ目の職業のスキルを、習得済みからも枠からも外す。空いた枠には、習得済みで装備していない最初の職業のスキルを先頭から入れ、
+    /// 足りなければ空き枠にする。強化レベルは枠に残すので、次に入るスキルへ引き継がれる。
+    /// </summary>
+    private static void ForgetSubClassSkills(ref RunState run, int primaryCount)
+    {
+        run.UnlockedSkillsMask &= (ushort)((1 << primaryCount) - 1);
+        for (var slot = 0; slot < SkillTable.SlotCount; slot++)
+        {
+            if (run.SkillSlots[slot] < primaryCount)
+            {
+                continue;
+            }
+
+            var spare = run.UnlockedSkillsMask & ~run.SkillSlots.SkillsMask;
+            run.SkillSlots = run.SkillSlots.With(slot, spare == 0 ? RunSkillSlots.Empty : BitOperations.TrailingZeroCount(spare));
+        }
+    }
+
+    /// <summary>空き枠へスキルを移すとき、枠の強化レベルと再使用待ちを入れ替える。ショップの中なら、品揃えの基準も入れ替える。</summary>
+    private static void SwapSlotState(ref RunState run, ref FighterState player, int a, int b)
+    {
+        var (level, cooldown) = (run.GetSkillLevel(a), player.GetSkillCooldown(a));
+        SetSkillLevel(ref run, a, run.GetSkillLevel(b));
+        SetSkillLevel(ref run, b, level);
+        player.SetSkillCooldown(a, player.GetSkillCooldown(b));
+        player.SetSkillCooldown(b, cooldown);
+        run.SwapShopEntrySlots(a, b);
+    }
+
+    private static void RaiseSkillLevel(ref RunState run, int slot, int levels) =>
+        SetSkillLevel(ref run, slot, Math.Min(run.GetSkillLevel(slot) + levels, RunState.MaxSkillUpgradeLevel));
+
+    private static void SetSkillLevel(ref RunState run, int slot, int value)
+    {
+        var level = (byte)value;
         switch (slot)
         {
             case 0: run.SkillLevel0 = level; break;
@@ -471,13 +582,6 @@ public static class RunSim
         run.Phase = phase;
         run.SubPhase = subPhase;
         run.PhaseTicks = 0;
-    }
-
-    /// <summary>種・ステージ・引き直した回数から、その場の3枚を決める。</summary>
-    private static void RollDraft(RunRules rules, ref RunState run)
-    {
-        var seed = UpgradeCatalog.Mix(run.Seed + UpgradeCatalog.Mix((uint)((run.Floor << 8) | run.RerollsUsed)));
-        UpgradeCatalog.RollDraft(seed, rules.Weapon, run.Cards, out run.Draft0, out run.Draft1, out run.Draft2);
     }
 
     /// <summary>今のレーンから枝が伸びている、次のステージのノードだけを行き先に並べる。</summary>
@@ -565,7 +669,8 @@ public static class RunSim
         run.EnemiesAlive = rules.World.GetMinionCount(chapter, stage, run.Node);
         for (var i = 0; i < run.EnemiesAlive; i++)
         {
-            SpawnEnemy(state, specs, map, RunRules.FirstMinion + i, layout.Minions[i].S, layout.Minions[i].Y);
+            var (s, height) = rules.World.GetMinionSpawn(chapter, stage, run.Node, i);
+            SpawnEnemy(state, specs, map, RunRules.FirstMinion + i, s, height);
             state.MinionAi[i] = EnemyAiState.Create(i);
         }
 
@@ -599,7 +704,8 @@ public static class RunSim
             SkillCd3 = player.SkillCd3,
             MpGainBuffTimer = player.MpGainBuffTimer,
             TeleportBuffTimer = player.TeleportBuffTimer,
-            GiantSwordTimer = player.GiantSwordTimer,
+            PhantomBladeTimer = player.PhantomBladeTimer,
+            AttackBuffTimer = player.AttackBuffTimer,
         };
 
     /// <summary>プレイヤーのいる左を向いた敵を、地面からの高さ <paramref name="height"/> 以下で最も高い床の上に出す。</summary>

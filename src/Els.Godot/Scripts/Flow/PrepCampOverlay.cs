@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using Els.Game.Character;
 using Els.Game.Data;
 using Els.Game.View;
@@ -279,13 +280,16 @@ public partial class PrepCampOverlay : CanvasLayer
         }
 
         MenuUi.Clear(_skillList);
-        MenuUi.AddParagraph(_skillList, Save.Weapon switch
-        {
-            WeaponKind.Bow => "弓で離れて戦う遠距離職。空中でも素早く撃て、貫通する矢で敵をまとめて射抜く。",
-            WeaponKind.Staff => "杖でMPを溜めて大火力を放つ魔法職。瞬間移動で間合いを自在に操る。",
-            _ => "大剣で広い範囲を薙ぎ払う近接職。重い一撃とスーパーアーマーで正面から押し切る。",
-        }, 15, new Color("dfe7f2"));
+        MenuUi.AddParagraph(_skillList, ViewParts.DescribeWeapon(Save.Weapon), 15, new Color("dfe7f2"));
         var skills = Loadouts.TableFor(Save.Weapon);
+        var starters = RunRules.GetStartingSkills(FighterSpec.ForWeapon(Save.Weapon));
+        if (starters.HasEmptySlot)
+        {
+            var names = Enumerable.Range(0, SkillTable.SlotCount).Where(slot => starters[slot] != RunSkillSlots.Empty)
+                .Select(slot => $"「{MoveTable.Default[skills.Pool[starters[slot]].MoveId].Name}」");
+            MenuUi.AddParagraph(_skillList, $"出撃時に使えるのは{string.Concat(names)}だけです。残りのスキルは、ランの突破報酬やショップで習得します。", 14, MenuUi.Gold);
+        }
+
         for (var i = 0; i < SkillTable.SlotCount; i++)
         {
             if (skills[i] is not { } skill)

@@ -68,7 +68,7 @@ internal readonly record struct ActionPose(WeaponHold Hold)
         // 跳んで蹴る技は、着地したらすぐに両足を着く。
         var hitbox = hitIndex > 0 ? move.SecondHitbox!.Value : move.Hitbox;
         var hops = move.Id is MoveId.BowZ4 or MoveId.BowDashZ or MoveId.BowSkillAssaultKickFinish;
-        var end = hops ? SwingPose.Get(move.Id, hitIndex).GetSwingEnd(hitbox) : hitbox.EndTick + 1f;
+        var end = hops ? SwingPose.Get(move, hitIndex).GetSwingEnd(hitbox) : hitbox.EndTick + 1f;
         var settle = Mathf.SmoothStep(0f, 1f, Mathf.Clamp((time - end) / SettleTicks, 0f, 1f));
         return action with { Body = BodyPose.Lerp(body, BodyPose.Idle, settle), Twist = action.Twist * (1f - settle) };
     }
@@ -77,6 +77,9 @@ internal readonly record struct ActionPose(WeaponHold Hold)
     {
         switch (move.Id)
         {
+            // グラビティスラッシュ。引き寄せた敵の中で、刃を寝かせたまま回り続ける。
+            case MoveId.SkillMegaSlash when move.Evolution == SkillEvolution.GravitySlash && hitIndex == 0:
+                return default(ActionPose) with { Spin = Turn(progress) * 3f };
             case MoveId.WakeupAttack:
                 return default(ActionPose) with { Spin = Turn(progress) };
             case MoveId.DashJumpXZ:

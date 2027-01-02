@@ -32,7 +32,8 @@ public sealed record FighterSpec
         DownDamageReduction = EnemyDownDamageReduction,
         VanishesOnDefeat = true,
         Skills = SkillTable.Boss,
-        MaxHp = 900,
+        MaxHp = 2700,
+        KnockbackScale = 0.5f,
         WalkSpeed = 3f,
         DashSpeed = 6.5f,
         HurtboxWidth = 1.15f,
@@ -46,7 +47,7 @@ public sealed record FighterSpec
     {
         Moves = MoveTable.Default.WithBossScale(1.35f, 1.3f),
         Skills = SkillTable.LargeBoss,
-        MaxHp = 1350,
+        MaxHp = 6750,
         HurtboxWidth = 1.55f,
         HurtboxHeight = 2.65f,
         PushboxWidth = 1.35f,
@@ -59,7 +60,7 @@ public sealed record FighterSpec
         IsImmovable = true,
         Moves = MoveTable.Default.WithBossScale(1.5f, 1.8f, immovable: true),
         Skills = SkillTable.Empty,
-        MaxHp = 2200,
+        MaxHp = 22000,
         WalkSpeed = 0f,
         DashSpeed = 0f,
         HurtboxWidth = 2.6f,
@@ -245,6 +246,9 @@ public sealed record FighterSpec
     public float MpGainOnHitReceived { get; init; } = 4f;
 
     public int MaxHp { get; init; } = 1000;
+
+    /// <summary>攻撃を受けたときの、ノックバックと打ち上げの初速に掛ける倍率。</summary>
+    public float KnockbackScale { get; init; } = 1f;
 
     /// <summary>撃破されて倒れてから復帰するまでのティック数と、復帰直後の無敵。</summary>
     public int RespawnFrames { get; init; } = 120;

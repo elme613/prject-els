@@ -183,7 +183,7 @@ public static class DungeonSim
         in WorldState world,
         Span<InputFrame> inputs)
     {
-        for (var i = 0; i < DungeonRules.MinionCount; i++)
+        for (var i = 0; i < rules.MinionCount; i++)
         {
             var index = rules.FirstMinionIndex + i;
             ref readonly var minion = ref fighters[index];
@@ -277,7 +277,7 @@ public static class DungeonSim
         dungeon.ActiveMinS = map.MinS;
         dungeon.ActiveMaxS = map.MaxS;
 
-        var spawns = DungeonRules.GetMinionSpawns(phase);
+        var spawns = rules.GetMinionSpawns(phase);
         for (var i = 0; i < spawns.Length; i++)
         {
             var index = rules.FirstMinionIndex + i;

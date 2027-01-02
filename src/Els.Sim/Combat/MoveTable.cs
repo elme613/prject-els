@@ -40,11 +40,26 @@ public sealed partial class MoveTable
                 throw new ArgumentException($"{move.Id} の飛び道具の定義が不正です: {shot}");
             }
 
+            if (move.GravityField is { } field && (field.StartTick < 1 || field.EndTick < field.StartTick || field.EndTick > move.TotalTicks))
+            {
+                throw new ArgumentException($"{move.Id} の重力場の区間が不正です: {field.StartTick}..{field.EndTick} / {move.TotalTicks}");
+            }
+
+            if (move.MarkRange > 0f && move.SecondHitbox is null)
+            {
+                throw new ArgumentException($"{move.Id} のマークには、マークした相手へ当てる2段目の判定が必要です。");
+            }
+
             if (move.ChargeHoldTick > 0
                 && (move.Projectile is not { } aimed || move.ChargeHoldTick >= aimed.SpawnTick
                     || move.MaxAimDeg + (aimed.SpreadAngleDeg * (aimed.Count - 1) * 0.5f) > 45f))
             {
                 throw new ArgumentException($"{move.Id} の溜めは、発射より前のティックで、角度を ±45° 以内にする必要があります。");
+            }
+
+            if (move.PreserveChargeInertia && (move.ChargeHoldTick <= 0 || move.MaxChargeTicks <= 0))
+            {
+                throw new ArgumentException($"{move.Id} は溜められないので、溜めの間に慣性を保てません。");
             }
 
             _moves[(int)move.Id] = move;
@@ -58,6 +73,22 @@ public sealed partial class MoveTable
     /// <param name="skills">枠ごとのスキル強化を、どの技へ反映するかを決める配置。</param>
     internal MoveTable WithBuild(in BuildModifiers build, SkillTable skills)
     {
+        // 転職で変わる技の性質は、倍率やカードの補正より先に差し替える。
+        var evolved = new Dictionary<MoveId, MoveDef>();
+        if (build.SecondaryWeapon is { } secondary)
+        {
+            foreach (var skill in skills.Pool)
+            {
+                if (skill.FindEvolution(secondary) is { } evolution)
+                {
+                    foreach (var move in evolution.Apply(this))
+                    {
+                        evolved[move.Id] = move;
+                    }
+                }
+            }
+        }
+
         // 当たると自動で派生する技（蹴り上げなど）も、同じスキルとして強化する。
         var upgrades = new Dictionary<MoveId, float>();
         for (var slot = 0; slot < SkillTable.SlotCount; slot++)
@@ -76,7 +107,7 @@ public sealed partial class MoveTable
         {
             if (move is not null)
             {
-                var applied = build.Apply(move);
+                var applied = build.Apply(evolved.GetValueOrDefault(move.Id, move));
                 moves.Add(upgrades.TryGetValue(move.Id, out var scale)
                     ? applied with { DamageMultiplier = applied.DamageMultiplier * scale }
                     : applied);
@@ -687,24 +718,24 @@ public sealed partial class MoveTable
         new MoveDef
         {
             Id = MoveId.SkillTripleGeyser,
-            Name = "トリプルゲイザー",
+            Name = "パワーゲイザー",
             TotalTicks = 56,
             IsSkill = true,
             InvincibleTicks = 56,
             SkillFreezeTicks = 20,
 
-            // 地面に剣を突き立て、前方へ衝撃波を3つ走らせる。
+            // 地面に剣を突き立て、前方へ衝撃波の柱を手前から3本立てる。柱に触れている間は当たり続ける。
             Hitbox = new HitboxDef
             {
                 StartTick = 26, EndTick = 34,
-                Damage = 30, KnockdownValue = 14f,
-                HitstunTicks = 34, HitstopTicks = 5, TargetHitstopTicks = 10, KnockbackS = 3f, LaunchY = 8f,
+                Damage = 18, KnockdownValue = 7f,
+                HitstunTicks = 34, HitstopTicks = 3, TargetHitstopTicks = 5, KnockbackS = 0.6f, LaunchY = 4.5f,
             },
             Projectile = new ProjectileSpawnDef
             {
-                Kind = ProjectileKind.GeyserWave, SpawnTick = 26, Count = 3, IntervalTicks = 10, LifeTicks = 55,
-                OffsetS = 1.2f, OffsetY = 0.55f, VelS = 9.5f, HalfWidth = 0.75f, HalfHeight = 0.95f,
-                Piercing = true,
+                Kind = ProjectileKind.GeyserWave, SpawnTick = 26, Count = 3, IntervalTicks = 7, LifeTicks = 28,
+                OffsetS = 1.5f, OffsetY = 1.6f, SpacingS = 1.8f, HalfWidth = 0.75f, HalfHeight = 1.6f,
+                Piercing = true, MultiHitIntervalTicks = 7,
             },
         },
         new MoveDef
@@ -727,13 +758,13 @@ public sealed partial class MoveTable
         new MoveDef
         {
             Id = MoveId.SkillArmageddonBlade,
-            Name = "アーマゲドンブレード",
+            Name = "パワースラッシュ",
             TotalTicks = 96,
             IsSkill = true,
             InvincibleTicks = 96,
             SkillFreezeTicks = 32,
 
-            // 巨大な剣を呼び出して叩き落とす。
+            // 大きく振りかぶって、前方をまとめて斬り払う。
             StepSpeed = 2.5f,
             StepStartTick = 32,
             StepEndTick = 44,

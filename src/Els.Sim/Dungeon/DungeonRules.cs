@@ -10,8 +10,8 @@ public sealed class DungeonRules
     // --- 複数人では敵の枠が人数分だけ後ろへずれるので、BossIndex などのプロパティを使う ---
     public const int Player = 0;
     public const int FirstMinion = 1;
-    public const int MinionCount = 3;
-    public const int Boss = FirstMinion + MinionCount;
+    public const int SoloMinionCount = 3;
+    public const int Boss = FirstMinion + SoloMinionCount;
     public const int FighterCount = Boss + 1;
 
     // --- エリアの範囲と、次の戦闘が始まる位置 ---
@@ -32,12 +32,21 @@ public sealed class DungeonRules
     /// <summary>撃破された敵が、倒れてから消えるまでのティック数。</summary>
     public const int VanishTicks = 45;
 
-    /// <summary>雑魚の配置（s, 高さ）。高さは、その位置で乗れる最も高い床へ合わせる。</summary>
+    /// <summary>複数人で挑むとき、敵の数とHPに掛ける、1人あたりの倍率。</summary>
+    public const float CoopScalePerPlayer = 1.5f;
+
+    /// <summary>複数人のとき、エリアの左端から、雑魚を置き始める位置までの距離。入ってきたプレイヤーの立つ場所を空けておく。</summary>
+    private const float Wave1Entrance = 9.5f;
+    private const float Wave2Entrance = 5f;
+
+    /// <summary>1人用の雑魚の配置（s, 高さ）。高さは、その位置で乗れる最も高い床へ合わせる。</summary>
     private static readonly (float S, float Y)[] Wave1Spawns = [(13.5f, 0f), (17.5f, 0f)];
     private static readonly (float S, float Y)[] Wave2Spawns = [(30f, 0f), (35.5f, 0f), (25.5f, 2.3f)];
 
     private readonly FighterSpec[] _specs;
     private readonly LineMap[] _lockedMaps;
+    private readonly (float S, float Y)[] _wave1Spawns;
+    private readonly (float S, float Y)[] _wave2Spawns;
 
     /// <summary>1人用の構成を作る。</summary>
     /// <param name="map">ロックのない、ステージ全体の地形。</param>
@@ -58,16 +67,28 @@ public sealed class DungeonRules
 
         Map = map;
         PlayerCount = playerSpecs.Length;
+        MinionCount = GetMaxMinionCount(PlayerCount);
+        _wave1Spawns = PlayerCount == 1
+            ? Wave1Spawns
+            : SpreadSpawns(Area1MinS + Wave1Entrance, Area1MaxS, ScaleByPlayers(Wave1Spawns.Length, PlayerCount));
+        _wave2Spawns = PlayerCount == 1
+            ? Wave2Spawns
+            : SpreadSpawns(Area2MinS + Wave2Entrance, Area2MaxS, ScaleByPlayers(Wave2Spawns.Length, PlayerCount));
 
         // プレイヤーは敗北画面の間や、仲間が戦っている間、倒れたまま起き上がらない。
         _specs = new FighterSpec[TotalFighterCount];
-        Array.Fill(_specs, FighterSpec.EnemyDefault with { VanishesOnDefeat = true, RespawnFrames = VanishTicks });
+        Array.Fill(_specs, FighterSpec.EnemyDefault with
+        {
+            MaxHp = ScaleByPlayers(FighterSpec.EnemyDefault.MaxHp, PlayerCount),
+            VanishesOnDefeat = true,
+            RespawnFrames = VanishTicks,
+        });
         for (var i = 0; i < playerSpecs.Length; i++)
         {
             _specs[i] = playerSpecs[i] with { VanishesOnDefeat = true };
         }
 
-        _specs[BossIndex] = FighterSpec.BossDefault;
+        _specs[BossIndex] = FighterSpec.BossDefault with { MaxHp = ScaleByPlayers(FighterSpec.BossDefault.MaxHp, PlayerCount) };
 
         // ステップ中に確保しないよう、起こり得る範囲をすべて先に作っておく。
         _lockedMaps =
@@ -86,6 +107,9 @@ public sealed class DungeonRules
     /// <summary>プレイヤーの人数。プレイヤーの枠は 0 から始まる。</summary>
     public int PlayerCount { get; }
 
+    /// <summary>雑魚の枠の数。最も多いウェーブの数に合わせるので、人数が多いほど増える。</summary>
+    public int MinionCount { get; }
+
     /// <summary>最初の雑魚の枠。1人用では <see cref="FirstMinion"/> と同じ。</summary>
     public int FirstMinionIndex => PlayerCount;
 
@@ -97,6 +121,12 @@ public sealed class DungeonRules
 
     /// <summary>各枠の性能。並びはプレイヤー・雑魚・ボス。</summary>
     public ReadOnlySpan<FighterSpec> Specs => _specs;
+
+    /// <summary>敵の数とHPに掛ける倍率。1人なら 1、複数人なら 人数 × <see cref="CoopScalePerPlayer"/>。</summary>
+    public static float GetEnemyScale(int playerCount) => playerCount > 1 ? playerCount * CoopScalePerPlayer : 1f;
+
+    /// <summary>その人数で必要になる、雑魚の枠の数。</summary>
+    public static int GetMaxMinionCount(int playerCount) => ScaleByPlayers(SoloMinionCount, playerCount);
 
     /// <summary>今のエリアロックを反映した地形。</summary>
     public LineMap GetActiveMap(in DungeonState state)
@@ -123,12 +153,27 @@ public sealed class DungeonRules
         _ => throw new ArgumentOutOfRangeException(nameof(phase), phase, null),
     };
 
-    internal static ReadOnlySpan<(float S, float Y)> GetMinionSpawns(DungeonPhase phase) => phase switch
+    internal ReadOnlySpan<(float S, float Y)> GetMinionSpawns(DungeonPhase phase) => phase switch
     {
-        DungeonPhase.Wave1 => Wave1Spawns,
-        DungeonPhase.Wave2 => Wave2Spawns,
+        DungeonPhase.Wave1 => _wave1Spawns,
+        DungeonPhase.Wave2 => _wave2Spawns,
         _ => [],
     };
+
+    private static int ScaleByPlayers(int value, int playerCount) =>
+        (int)MathF.Round(value * GetEnemyScale(playerCount), MidpointRounding.AwayFromZero);
+
+    /// <summary>範囲を人数分に等分し、それぞれの中央へ1体ずつ置く。3体に1体は、1段目の足場があればその上へ出す。</summary>
+    private static (float S, float Y)[] SpreadSpawns(float minS, float maxS, int count)
+    {
+        var spawns = new (float S, float Y)[count];
+        for (var i = 0; i < count; i++)
+        {
+            spawns[i] = (minS + ((i + 0.5f) * (maxS - minS) / count), i % 3 == 2 ? PlatformGenerator.Tier1Height : 0f);
+        }
+
+        return spawns;
+    }
 
     /// <summary>クリアタイム・最大コンボ・被ダメージを各3点で採点し、合計で評価を決める。</summary>
     public static DungeonRank CalculateRank(int elapsedTicks, int maxCombo, int damageTaken)

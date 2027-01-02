@@ -20,7 +20,7 @@ public partial class OptionsHud : CanvasLayer
     /// <summary>右寄せにして、画面中央のキャラクターを隠さない幅にする。着せ替えた姿をその場で確かめられる。</summary>
     private const float PanelWidth = 580f;
     private const float PanelMargin = 12f;
-    private const float PageHeight = 452f;
+    private const float PageHeight = 500f;
     private const float KeyTitleWidth = 98f;
     private const float KeyLabelWidth = 88f;
 
@@ -62,6 +62,7 @@ public partial class OptionsHud : CanvasLayer
     private HFlowContainer _jumpButtons = null!;
     private HBoxContainer _footer = null!;
     private Label _keyHeading = null!;
+    private CheckButton _arrowScheme = null!;
     private Label _hint = null!;
 
     /// <summary>新しいキーの入力を待っている操作。待っていなければ null。</summary>
@@ -331,6 +332,7 @@ public partial class OptionsHud : CanvasLayer
     private void RefreshKeys()
     {
         _keyHeading.Text = $"操作設定（{_bindings.SchemeName}）";
+        ShowSwitch(_arrowScheme, !_bindings.WasdScheme);
         foreach (var (action, row) in _keyRows)
         {
             var waiting = action == _waitingAction;
@@ -384,6 +386,12 @@ public partial class OptionsHud : CanvasLayer
     {
         _keyHeading = AddLabel(parent, "操作設定", 17);
         _keyHeading.Modulate = HeadingColor;
+        _arrowScheme = AddSwitch(
+            parent, "十字キー方式（移動: 十字キー / 攻撃: Z・X）", "OFF : WASD 方式（移動: WASD / 攻撃: J・K）　変更したキーは方式ごとに残る", on =>
+            {
+                StopWaiting(IdleHint);
+                _bindings.SetScheme(wasdScheme: !on);
+            });
         var grid = new GridContainer { Columns = 2 };
         grid.AddThemeConstantOverride("h_separation", 16);
         grid.AddThemeConstantOverride("v_separation", 6);

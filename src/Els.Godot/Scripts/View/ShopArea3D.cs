@@ -59,8 +59,8 @@ public partial class ShopArea3D : Node3D
         Visible = true;
         var paint = SceneryShader.CreateMaterial(stage.Theme, colorDepth: 1.22f);
         var lit = time != ShopTimeOfDay.Day;
-        RestCamp3D.BuildBarrier(this, stage, paint, RestCamp3D.MinS, -1, lit);
-        RestCamp3D.BuildBarrier(this, stage, paint, RestCamp3D.MaxS, 1, lit);
+        AreaBarrier3D.Build(this, stage, paint, RestCamp3D.MinS, -1, lit);
+        AreaBarrier3D.Build(this, stage, paint, RestCamp3D.MaxS, 1, lit);
         RestCamp3D.BuildBackFence(this, stage, paint, StallS - 2.9f, StallS + 1.6f);
         BuildStall(stage, paint, time);
         BuildKeeper(stage, paint);

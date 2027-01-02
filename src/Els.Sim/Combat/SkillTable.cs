@@ -8,8 +8,8 @@ public sealed class SkillTable
 {
     public const int SlotCount = 4;
 
-    /// <summary>一覧に持てるスキルの最大数（配置の詰め方に合わせる）。</summary>
-    public const int MaxPoolCount = 8;
+    /// <summary>一覧に持てるスキルの最大数。転職で2つ目の職業のスキルが加わった一覧も、これに収める（<see cref="RunSkillSlots"/> の詰め方に合わせる）。</summary>
+    public const int MaxPoolCount = 16;
 
     public static readonly SkillTable Empty = new([]);
 
@@ -24,12 +24,12 @@ public sealed class SkillTable
             Description = "跳び上がって急降下し、着地の衝撃波で吹き飛ばす。空中でも出せる。", },
         new SkillDef { Slot = 3, MoveId = MoveId.SkillGrandCross, DisplayName = "GRAND CROSS", MpCost = 200f, CooldownTicks = 720, Description = "1段目で浮かせて溜め、2段目の叩き割りで高く浮かせる大技。", },
         new SkillDef { Slot = 4, MoveId = MoveId.SkillMegaSlash, DisplayName = "MEGA SLASH", MpCost = 100f, CooldownTicks = 420, Description = "暗転のあと大剣を大きく横に振り抜く、範囲の広い一撃。", },
-        new SkillDef { Slot = 5, MoveId = MoveId.SkillTripleGeyser, DisplayName = "TRIPLE GEYSER", MpCost = 120f, CooldownTicks = 540, Description = "地面に剣を突き立て、前方へ3つの衝撃波を走らせる。", },
+        new SkillDef { Slot = 5, MoveId = MoveId.SkillTripleGeyser, DisplayName = "POWER GEYSER", MpCost = 120f, CooldownTicks = 540, Description = "地面に剣を突き立て、前方に衝撃波の柱を3本立てる。柱は多段ヒットする。", },
         new SkillDef
         {
             Slot = 6, MoveId = MoveId.SkillCounter, DisplayName = "COUNTER", MpCost = 50f, CooldownTicks = 0,
             Description = "発生7f・持続30fのカウンターの構えを取る。近接攻撃を受けると相手をのけぞらせて切り上げ、飛び道具は斜め上へ反射する。暗転スキルは受けられない。", },
-        new SkillDef { Slot = 7, MoveId = MoveId.SkillArmageddonBlade, DisplayName = "ARMAGEDDON BLADE", MpCost = 200f, CooldownTicks = 720, Description = "巨大な剣を叩き落とす、範囲と威力に優れた大技。", },
+        new SkillDef { Slot = 7, MoveId = MoveId.SkillArmageddonBlade, DisplayName = "POWER SLASH", MpCost = 200f, CooldownTicks = 720, Description = "大きく振りかぶって放つ、範囲と威力に優れた大振りの斬撃。", },
     ]);
 
     /// <summary>弓のスキル。</summary>
@@ -70,7 +70,7 @@ public sealed class SkillTable
     ]);
 
     private readonly SkillDef[] _pool;
-    private readonly SkillDef?[] _slots = new SkillDef?[SlotCount];
+    private readonly SkillDef?[] _slots;
 
     public SkillTable(IEnumerable<SkillDef> skills)
         : this([.. skills], slotIndices: null)
@@ -78,13 +78,8 @@ public sealed class SkillTable
     }
 
     private SkillTable(SkillDef[] pool, int[]? slotIndices)
+        : this(pool, new SkillDef?[SlotCount])
     {
-        if (pool.Length > MaxPoolCount)
-        {
-            throw new ArgumentException($"スキル一覧は最大{MaxPoolCount}件までです: {pool.Length}");
-        }
-
-        _pool = pool;
         for (var slot = 0; slot < SlotCount; slot++)
         {
             var index = slotIndices?[slot] ?? slot;
@@ -94,6 +89,11 @@ public sealed class SkillTable
 
     private SkillTable(SkillDef[] pool, SkillDef?[] slots)
     {
+        if (pool.Length > MaxPoolCount)
+        {
+            throw new ArgumentException($"スキル一覧は最大{MaxPoolCount}件までです: {pool.Length}");
+        }
+
         _pool = pool;
         _slots = slots;
     }
@@ -106,6 +106,13 @@ public sealed class SkillTable
         WeaponKind.Staff => Staff,
         _ => throw new ArgumentOutOfRangeException(nameof(weapon), weapon, null),
     };
+
+    /// <summary>そのスキルを持つ職業の武器。プレイヤーのスキルでなければ null。</summary>
+    public static WeaponKind? FindWeapon(MoveId skill) =>
+        Default.IndexOf(skill) >= 0 ? WeaponKind.Greatsword
+        : Bow.IndexOf(skill) >= 0 ? WeaponKind.Bow
+        : Staff.IndexOf(skill) >= 0 ? WeaponKind.Staff
+        : null;
 
     /// <summary>選べるスキルの一覧。<see cref="SkillDef.Slot"/> は一覧での番号を表す。</summary>
     public IReadOnlyList<SkillDef> Pool => _pool;
@@ -138,16 +145,63 @@ public sealed class SkillTable
         return new SkillTable(_pool, indices);
     }
 
-    /// <summary>枠への配置はそのままに、ビルド補正と枠ごとの強化で再使用待ちだけを変えた表を作る。</summary>
+    /// <summary>ラン中の配置に合わせて枠へ入れるスキルを選んだ表。空き枠は null になる。</summary>
+    public SkillTable Rearranged(RunSkillSlots slots)
+    {
+        var indices = new int[SlotCount];
+        for (var slot = 0; slot < SlotCount; slot++)
+        {
+            indices[slot] = slots[slot];
+        }
+
+        return new SkillTable(_pool, indices);
+    }
+
+    /// <summary>2つ目の職業のスキルを一覧の後ろに加えた表。元のスキルの番号と、枠への配置は変わらない。</summary>
+    public SkillTable WithSubClass(SkillTable subClass) => new(
+        [.. _pool, .. subClass._pool.Select((skill, i) => skill with { Slot = _pool.Length + i, IsSubClass = true })], _slots);
+
+    /// <summary>そのスキルの、一覧での番号。なければ -1。</summary>
+    public int IndexOf(MoveId id)
+    {
+        for (var i = 0; i < _pool.Length; i++)
+        {
+            if (_pool[i].MoveId == id)
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    /// <summary>そのスキルが入っている枠。どの枠にもなければ -1。</summary>
+    public int FindSlot(MoveId id)
+    {
+        for (var slot = 0; slot < SlotCount; slot++)
+        {
+            if (_slots[slot]?.MoveId == id)
+            {
+                return slot;
+            }
+        }
+
+        return -1;
+    }
+
+    /// <summary>枠への配置はそのままに、転職で進化した名前と説明、ビルド補正と枠ごとの強化による再使用待ちを反映した表を作る。</summary>
     internal SkillTable WithBuild(BuildModifiers build)
     {
         return new SkillTable(Array.ConvertAll(_pool, Scale), Array.ConvertAll(_slots, s => s is null ? null : Scale(s)));
 
         SkillDef Scale(SkillDef skill)
         {
-            var slot = Array.FindIndex(_slots, s => s?.MoveId == skill.MoveId);
+            var slot = FindSlot(skill.MoveId);
             var upgrade = slot < 0 ? 1f : 1f - (BuildModifiers.SkillUpgradeCooldownPerLevel * build.GetSkillLevel(slot));
-            return skill with { CooldownTicks = (int)MathF.Round(skill.CooldownTicks * build.CooldownMultiplier * upgrade) };
+            var scaled = skill with { CooldownTicks = (int)MathF.Round(skill.CooldownTicks * build.CooldownMultiplier * upgrade) };
+            return build.SecondaryWeapon is { } secondary && skill.FindEvolution(secondary) is { } evolution
+                ? scaled with { DisplayName = evolution.DisplayName, Description = evolution.Description }
+                : scaled;
         }
     }
 

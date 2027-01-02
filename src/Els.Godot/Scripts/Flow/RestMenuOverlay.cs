@@ -18,6 +18,9 @@ public partial class RestMenuOverlay : CanvasLayer
 
     private static readonly Vector2 ChoiceSize = new(284f, 268f);
     private static readonly Vector2 SkillSize = new(214f, 292f);
+
+    /// <summary>転職のカード。職業の補正の下に、装備中のスキルの進化先を並べる。</summary>
+    private static readonly Vector2 ClassSize = new(300f, 458f);
     private static readonly Color HealColor = new("5fce80");
     private static readonly Color ClassColor = new("5f9df0");
     private static readonly Color SkillColor = new("f0a040");
@@ -150,7 +153,7 @@ public partial class RestMenuOverlay : CanvasLayer
 
         var (title, guide) = page switch
         {
-            Page.ClassChange => ("転職", $"{ViewParts.GetWeaponName(_spec.Weapon)}と組み合わせる職業を選んでください（武器とスキルはそのまま）"),
+            Page.ClassChange => ("転職", $"{ViewParts.GetWeaponName(_spec.Weapon)}と組み合わせる職業を選んでください（武器はそのまま）{GetSubClassNote()}"),
             Page.SkillUpgrade => ("スキルの強化", "強化するスキルを1つ選んでください"),
             _ => ("焚き火メニュー", _run.CanUseRestAction ? "この休憩マップで、1つだけ選べます" : "休憩行動済み ─ カカシで試し撃ちするか、次のステージへ進みましょう"),
         };
@@ -233,21 +236,80 @@ public partial class RestMenuOverlay : CanvasLayer
         AddBody(upgrade, $"装備中のスキル1つを強化\n{GetUpgradeText(1)}");
     }
 
+    /// <summary>転職でスキルの一覧がどう変わるかの案内。</summary>
+    private string GetSubClassNote() => _run.SecondaryWeapon is { } current && current != _spec.Weapon
+        ? $"\n選び直すと、習得した{ViewParts.GetWeaponName(current)}のスキルは失われます"
+        : "\n別の職業を選ぶと、その職業のスキルも突破報酬やショップで習得できるようになります";
+
     private void AddClassCard(Control parent, WeaponKind secondary)
     {
         var def = DualClassCatalog.Get(_spec.Weapon, secondary);
+        var evolutions = GetEvolutions(secondary);
         var card = AddChoice(
-            parent, ChoiceSize + new Vector2(0f, 34f), ClassColor, _run.SecondaryWeapon == secondary ? "現在装備中" : null, () => ClassChosen?.Invoke(secondary));
+            parent, ClassSize, ClassColor, _run.SecondaryWeapon == secondary ? "現在装備中" : null, () => ClassChosen?.Invoke(secondary),
+            string.Join("\n\n", evolutions.ConvertAll(e => $"{e.Evolution.Name}（{e.Evolution.DisplayName}）\n{e.Evolution.Description}")));
         AddCentered(card, $"{ViewParts.GetWeaponName(_spec.Weapon)} ＋ {ViewParts.GetWeaponName(secondary)}", 16, MenuUi.Hint);
         AddCentered(card, "▼", 13, ClassColor.Lightened(0.3f));
         AddCentered(card, def.DisplayName, 23, MenuUi.Gold, 6);
         card.AddChild(new HSeparator { MouseFilter = Control.MouseFilterEnum.Ignore });
-        foreach (var (name, value) in DescribeClass(def))
+        foreach (var (name, value) in ViewParts.DescribeDualClass(def))
         {
             AddStat(card, name, value);
         }
 
+        if (secondary != _spec.Weapon)
+        {
+            AddStat(card, "習得できるスキル", $"+{SkillTable.ForWeapon(secondary).Pool.Count}");
+        }
+
         AddFiller(card);
+        if (evolutions.Count == 0)
+        {
+            return;
+        }
+
+        card.AddChild(new HSeparator { MouseFilter = Control.MouseFilterEnum.Ignore });
+        AddCentered(card, "スキルの進化", 14, ClassColor.Lightened(0.45f));
+        foreach (var (current, evolution) in evolutions)
+        {
+            AddEvolution(card, current, evolution);
+        }
+    }
+
+    /// <summary>装備中のスキルが、<paramref name="secondary"/> への転職で何に進化するか。</summary>
+    private List<(MoveDef Current, SkillEvolutionDef Evolution)> GetEvolutions(WeaponKind secondary)
+    {
+        List<(MoveDef, SkillEvolutionDef)> evolutions = [];
+        for (var i = 0; i < SkillTable.SlotCount; i++)
+        {
+            if (_spec.Skills[i] is { } skill && skill.FindEvolution(secondary) is { } evolution)
+            {
+                evolutions.Add((_spec.Moves[skill.MoveId], evolution));
+            }
+        }
+
+        return evolutions;
+    }
+
+    /// <summary>アイコンの横に、今の名前を小さく、進化後の名前を大きく並べる。</summary>
+    private static void AddEvolution(Control parent, MoveDef current, SkillEvolutionDef evolution)
+    {
+        var row = MenuUi.AddRow(parent);
+        row.MouseFilter = Control.MouseFilterEnum.Ignore;
+        row.AddChild(new TextureRect
+        {
+            Texture = SkillIcons.GetIcon(evolution.MoveId),
+            CustomMinimumSize = new Vector2(34f, 34f),
+            ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+            StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+            SizeFlagsVertical = Control.SizeFlags.ShrinkCenter,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        });
+        var names = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, MouseFilter = Control.MouseFilterEnum.Ignore };
+        names.AddThemeConstantOverride("separation", -3);
+        row.AddChild(names);
+        MenuUi.AddLabel(names, current.Evolution == evolution.Id ? "進化済み" : $"{current.Name} →", 11, MenuUi.Hint);
+        MenuUi.AddLabel(names, evolution.Name, 15, MenuUi.Gold);
     }
 
     private void AddSkillCard(Control parent, int slot)
@@ -284,39 +346,14 @@ public partial class RestMenuOverlay : CanvasLayer
     private static string GetUpgradeText(int levels) =>
         $"与ダメ +{BuildModifiers.SkillUpgradeDamagePerLevel * levels * 100f:0}% / CD -{BuildModifiers.SkillUpgradeCooldownPerLevel * levels * 100f:0}%";
 
-    /// <summary>職業の組み合わせで加わる補正のうち、効果のあるものだけを並べる。</summary>
-    private static IEnumerable<(string Name, string Value)> DescribeClass(DualClassDef def)
-    {
-        if (def.BonusMaxHp != 0)
-        {
-            yield return ("最大HP", $"+{def.BonusMaxHp}");
-        }
-
-        foreach (var (name, scale) in ((string, float)[])
-        [
-            ("与ダメージ", def.DamageMultiplier), ("スキルダメージ", def.SkillDamageMultiplier), ("スキルCD", def.CooldownMultiplier),
-            ("MP獲得量", def.MpGainMultiplier), ("移動速度", def.MoveSpeedMultiplier), ("被ダメージ", def.DamageTakenMultiplier),
-        ])
-        {
-            if (scale != 1f)
-            {
-                yield return (name, $"{(scale - 1f) * 100f:+0;-0}%");
-            }
-        }
-
-        if (def.BonusMpRegen != 0f)
-        {
-            yield return ("MP自然回復", $"+{def.BonusMpRegen:0.#}/秒");
-        }
-    }
-
     /// <summary>選べるカードを1枚足し、中身を縦に並べる入れ物を返す。</summary>
     /// <param name="blocked">選べない理由。null なら選べる。</param>
-    private VBoxContainer AddChoice(Control parent, Vector2 size, Color color, string? blocked, Action choose)
+    /// <param name="tooltip">カーソルを合わせたときに出す、詳しい説明。</param>
+    private VBoxContainer AddChoice(Control parent, Vector2 size, Color color, string? blocked, Action choose, string tooltip = "")
     {
         var number = _choices.Count + 1;
         _choices.Add(blocked is null ? choose : null);
-        var button = new Button { Name = $"Choice{number}", CustomMinimumSize = size, FocusMode = Control.FocusModeEnum.None, Disabled = blocked is not null };
+        var button = new Button { Name = $"Choice{number}", CustomMinimumSize = size, FocusMode = Control.FocusModeEnum.None, Disabled = blocked is not null, TooltipText = tooltip };
         foreach (var (state, light) in (ReadOnlySpan<(string, float)>)[("normal", 0f), ("hover", 0.1f), ("pressed", 0.02f)])
         {
             var style = MenuUi.CreateStyle(color.Darkened(0.76f).Lightened(light) with { A = 0.98f }, color.Lightened(light * 3f), 3, 14);

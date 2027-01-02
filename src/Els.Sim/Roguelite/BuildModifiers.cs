@@ -94,6 +94,9 @@ public readonly record struct BuildModifiers
     public int TeleportBuffTicks { get; init; }
     public float TeleportDamageMultiplier { get; init; } = 1f;
 
+    /// <summary>転職で選んだ2つ目の職業の武器。スキルが <see cref="SkillEvolutionTable"/> に従って進化する。null なら未転職。</summary>
+    public WeaponKind? SecondaryWeapon { get; init; }
+
     // --- スキル枠ごとの強化レベル（0〜RunState.MaxSkillUpgradeLevel） ---
     public byte SkillLevel0 { get; init; }
     public byte SkillLevel1 { get; init; }
@@ -178,7 +181,8 @@ public readonly record struct BuildModifiers
         DamageMultiplier
         * move.DamageMultiplier
         * (inAir ? AirDamageMultiplier : 1f)
-        * (attacker.TeleportBuffTimer > 0 ? TeleportDamageMultiplier : 1f);
+        * (attacker.TeleportBuffTimer > 0 ? TeleportDamageMultiplier : 1f)
+        * (attacker.AttackBuffTimer > 0 ? FighterState.AttackBuffScale : 1f);
 
     /// <summary>補正を反映した技。技の動きや判定が変わらなければ、元の定義をそのまま返す。</summary>
     internal MoveDef Apply(MoveDef move)
@@ -236,7 +240,7 @@ public readonly record struct BuildModifiers
             shot = shot with { Piercing = true };
         }
 
-        if (BonusArrowRange > 0f && shot.Kind != ProjectileKind.RainArrow)
+        if (BonusArrowRange > 0f && !IsFallingArrow(shot.Kind))
         {
             shot = shot with { LifeTicks = ExtendLife(shot, BonusArrowRange) };
         }
@@ -281,7 +285,11 @@ public readonly record struct BuildModifiers
         shot.LifeTicks + (int)MathF.Ceiling(range * FighterSim.TicksPerSecond / shot.VelS);
 
     private static bool IsArrow(ProjectileKind kind) => kind
-        is ProjectileKind.Arrow or ProjectileKind.PowerArrow or ProjectileKind.RainArrow or ProjectileKind.PhoenixArrow;
+        is ProjectileKind.Arrow or ProjectileKind.PowerArrow or ProjectileKind.RainArrow or ProjectileKind.PhoenixArrow
+        or ProjectileKind.LanceArrow or ProjectileKind.ThunderArrow or ProjectileKind.MeteorArrow or ProjectileKind.HellPhoenix;
+
+    /// <summary>真下へ降らせるので、射程を伸ばさない矢か。</summary>
+    private static bool IsFallingArrow(ProjectileKind kind) => kind is ProjectileKind.RainArrow or ProjectileKind.MeteorArrow;
 
     /// <summary>大剣のX系の技か。X派生の打ち上げと、X連携の締めも含む。</summary>
     private static bool IsGreatswordHeavy(MoveId id) => id

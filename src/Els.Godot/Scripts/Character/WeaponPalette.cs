@@ -52,11 +52,16 @@ internal sealed record WeaponPalette(Color Body, Color Tip, Color Edge, Color Tr
         var placed = b.Transform;
         b.Transform = placed * new Transform3D(new Basis(side, up, side.Cross(up)), root);
         b.Glowing = true;
+
+        // 結晶は、面の角を立てたままにする。
+        var (detail, crease) = (b.Detail, b.Crease);
+        (b.Detail, b.Crease) = this == Crystal ? (1, 0f) : (detail, crease);
         ReadOnlySpan<Ring> rings = this == Crystal
             ? [new(-radius, radius * 0.6f, radius * 0.6f), new(length * 0.3f, radius, radius), new(length * 0.68f, radius * 0.85f, radius * 0.85f, Color: Edge), new(length, 0.001f, 0.001f)]
             : [new(-radius, radius * 0.7f, radius * 0.7f), new(length * 0.3f, radius, radius), new(length * 0.62f, radius * 0.5f, radius * 0.5f, radius * 0.5f, Color: Edge), new(length, 0.001f, 0.001f, radius * -0.3f)];
         b.Loft(5, GetBody(t), rings);
         b.Glowing = false;
+        (b.Detail, b.Crease) = (detail, crease);
         b.Transform = placed;
     }
 }

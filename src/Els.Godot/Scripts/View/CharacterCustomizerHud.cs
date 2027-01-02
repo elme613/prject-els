@@ -98,7 +98,6 @@ public partial class CharacterCustomizerHud : VBoxContainer
         {
             var button = OptionsHud.AddButton(row, ViewParts.GetWeaponName(weapon), () => WeaponSelected?.Invoke(weapon));
             button.ToggleMode = true;
-            button.TooltipText = $"{(int)weapon + 1} キー";
             button.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
             button.AddThemeColorOverride("font_pressed_color", new Color("ffd166"));
             button.AddThemeColorOverride("font_hover_pressed_color", new Color("ffd166"));

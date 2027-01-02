@@ -78,6 +78,116 @@ internal readonly record struct SwingPose(float From, float To, float RollDegree
     /// <summary>斬撃の弧を描くか。矢や魔法を放つだけの技では描かない。</summary>
     public bool ShowsArc { get; init; } = true;
 
+    /// <summary>弧を描く最大の半径(m)。判定が剣の届く距離より広い技（爆発など）で、弧まで大きくしないために使う。</summary>
+    public float MaxArcReach { get; init; } = float.MaxValue;
+
+    /// <summary>
+    /// 技の振り方。転職で進化した技は、元の技の動きを引き継いで色を変え、斬り方の違う技だけは動きも差し替える。
+    /// </summary>
+    /// <param name="hitIndex">何段目の振りか（0始まり）。</param>
+    public static SwingPose Get(MoveDef move, int hitIndex = 0)
+    {
+        var pose = Get(move.Id, hitIndex);
+        if (EvolvedColor(move.Evolution) is not { } color)
+        {
+            return pose;
+        }
+
+        pose = pose with { Color = color };
+        return (move.Evolution, hitIndex) switch
+        {
+            // --- 大剣 ---
+            (SkillEvolution.ArmageddonBlade, _) => pose with { To = 48f, SwordScale = 2.6f, ArcInner = 0.02f, SlashFadeTicks = 14f, Halo = 0.32f },
+
+            // 剣を掲げて呼び寄せ、落ちてくる巨大な剣と一緒に振り下ろす。爆発の間は、下ろした構えのまま踏ん張る。
+            (SkillEvolution.BigBangBlade, 0) => pose with { To = 50f, MaxArcReach = 2.6f },
+            (SkillEvolution.BigBangBlade, _) => pose.Hold(50f),
+
+            // 切っ先を前へ向け、剣が飛び切るまで号令の構えを保つ。
+            (SkillEvolution.BladeRain, _) => pose with { From = 130f, To = 2f, LeanDegrees = -18f, SwordScale = 1.2f, ShowsArc = false },
+            (SkillEvolution.GiganticSlash, 1) => pose with { To = 40f, SwordScale = 2.6f, Halo = 0.34f },
+            (SkillEvolution.GalaxyNova, 1) => pose with { MaxArcReach = 4.2f },
+            (SkillEvolution.MeteorFall, 1) => pose.Hold(pose.To),
+            (SkillEvolution.DragonRise, 1) => pose with { SwordScale = 2.5f, Halo = 0.32f },
+
+            // 振り下ろした刃を、そのまま逆へ斬り返す。
+            (SkillEvolution.OverkillSlash, 1) => pose with
+            {
+                From = -150f, To = 165f, RollDegrees = 20f, LeanDegrees = 18f, WindupPull = Shoulder, SwordScale = 2.4f, Halo = 0.3f,
+            },
+
+            // 刃を寝かせ、判定が続く間ずっと体ごと回る（回転は ActionPose が決める）。
+            (SkillEvolution.GravitySlash, 0) => pose with { RollDegrees = 82f, To = 10f, LeanDegrees = -6f, SwingTicks = 15, Snap = 1.2f },
+            (SkillEvolution.ReflectNova, 0) => pose with { MaxArcReach = 2.6f },
+            (SkillEvolution.ReflectNova, 1) => pose.Hold(pose.To),
+            (SkillEvolution.SwordWave, _) => pose with { From = 175f, SwordScale = 2f, Halo = 0.26f },
+            (SkillEvolution.BladeDance, _) => pose with { RollDegrees = 62f, To = 0f, LeanDegrees = -24f },
+            (SkillEvolution.RevengeBlade, _) => pose with { SwordScale = 1.7f, ArcInner = 0.08f, Halo = 0.24f },
+
+            // --- 弓・杖 ---
+            (SkillEvolution.FlareKick, 1) => pose with { MaxArcReach = 2.4f },
+            (SkillEvolution.BlinkSlash, _) => new SwingPose(200f, -20f, 72f, -8f, color) { SwingTicks = 5, ArcInner = 0.2f, ArcSpan = 4.4f, Halo = 0.2f },
+            _ => pose,
+        };
+    }
+
+    /// <summary>転職で進化した技の色。進化していなければ null。</summary>
+    private static Color? EvolvedColor(SkillEvolution evolution) => evolution switch
+    {
+        SkillEvolution.SonicBurst => new("ffd86a"),
+        SkillEvolution.FlameRush => new("ff6a2a"),
+        SkillEvolution.GaleRush => new("7dffc0"),
+        SkillEvolution.DragonRise => new("ffb52e"),
+        SkillEvolution.VolcanicRise => new("ff5a24"),
+        SkillEvolution.SkyPiercer => new("8fe4ff"),
+        SkillEvolution.GigantBreak => new("ffa53a"),
+        SkillEvolution.MeteorFall => new("b45aff"),
+        SkillEvolution.StardustBreak => new("ffe27a"),
+        SkillEvolution.GiganticSlash => new("ffc24a"),
+        SkillEvolution.GalaxyNova => new("9a5aff"),
+        SkillEvolution.SwordBuster => new("5affc8"),
+        SkillEvolution.OverkillSlash => new("ff4a3a"),
+        SkillEvolution.GravitySlash => new("a25aff"),
+        SkillEvolution.SonicWave => new("7df0ff"),
+        SkillEvolution.SwordWave => new("ffd86a"),
+        SkillEvolution.InfinitySword => new("9fb4ff"),
+        SkillEvolution.BladeDance => new("7dffd0"),
+        SkillEvolution.RevengeBlade => new("ff5a4a"),
+        SkillEvolution.ReflectNova => new("7ac8ff"),
+        SkillEvolution.ShadowCounter => new("9a6aff"),
+        SkillEvolution.ArmageddonBlade => new("ff6a2a"),
+        SkillEvolution.BigBangBlade => new("ff8a2a"),
+        SkillEvolution.BladeRain => new("8fd0ff"),
+        SkillEvolution.BusterLance => new("ffd06a"),
+        SkillEvolution.LightningStinger => new("7ab4ff"),
+        SkillEvolution.HyperRailgun => new("5affe8"),
+        SkillEvolution.BreakDrive => new("ffb04a"),
+        SkillEvolution.FlareKick => new("ff7a2a"),
+        SkillEvolution.TwinAssault => new("b8ff6a"),
+        SkillEvolution.SwordRain => new("ffd98a"),
+        SkillEvolution.MeteorArrow => new("ff7a3a"),
+        SkillEvolution.StardustRain => new("fff08a"),
+        SkillEvolution.PhoenixBlade => new("ffa02a"),
+        SkillEvolution.HellPhoenix => new("b84aff"),
+        SkillEvolution.GodPhoenix => new("ffd84a"),
+        SkillEvolution.BlinkSlash => new("e0c0ff"),
+        SkillEvolution.DimensionShift => new("7a5aff"),
+        SkillEvolution.PhantomStep => new("8affc8"),
+        SkillEvolution.WarcryPillar => new("ff6a4a"),
+        SkillEvolution.ManaSanctuary => new("7ad8ff"),
+        SkillEvolution.ManaStorm => new("7dffb8"),
+        SkillEvolution.GigantMeteor => new("ff8a2a"),
+        SkillEvolution.MeteorSwarm => new("ff4a1f"),
+        SkillEvolution.ShootingStar => new("ffe27a"),
+        SkillEvolution.FlareBlade => new("ff7a3a"),
+        SkillEvolution.SuperNova => new("e05aff"),
+        SkillEvolution.HomingFlare => new("d080ff"),
+        _ => null,
+    };
+
+    /// <summary>振らずに、<paramref name="degrees"/> の角度で構えたまま動かない姿勢。</summary>
+    private SwingPose Hold(float degrees) => this with { From = degrees, To = degrees, WindupLean = -1f, ShowsArc = false };
+
     /// <param name="hitIndex">何段目の振りか（0始まり）。</param>
     public static SwingPose Get(MoveId id, int hitIndex = 0) => id switch
     {
@@ -132,7 +242,7 @@ internal readonly record struct SwingPose(float From, float To, float RollDegree
         MoveId.SkillMegaSlash => Big(new(190f, -10f, 0f, -20f, new Color("ffd940")), 2f, 0.05f) with { WindupLean = 0.5f, HeldArc = 1f, SlashFadeTicks = 10f, Halo = 0.22f },
         MoveId.SkillTripleGeyser => Big(new(150f, 20f, 0f, -50f, new Color("ff8a2a")), 1.5f, 0.1f) with { HeldArc = 0.8f, Halo = 0.15f },
         MoveId.SkillCounter => Big(new(-160f, 160f, 14f, 20f, new Color("cfe8ff")), 1.25f, 0.2f) with { WindupPull = Shoulder, Snap = 2.4f },
-        MoveId.SkillArmageddonBlade => Big(new(120f, 40f, 0f, -60f, new Color("ff5a2a")), 2.6f, 0.02f) with { WindupLean = 0.7f, HeldArc = 1f, SlashFadeTicks = 14f, Halo = 0.32f },
+        MoveId.SkillArmageddonBlade => Big(new(160f, 50f, 0f, -50f, new Color("ff7a3a")), 1.9f, 0.05f) with { WindupLean = 0.7f, HeldArc = 1f, SlashFadeTicks = 10f, Halo = 0.2f },
 
         MoveId.EnemySlash => new(140f, -10f, 24f, -16f, EnemySwing) { SwingTicks = 4 },
         MoveId.EnemyHeavySa => Big(new(142f, 0f, 10f, -34f, HeavyFinish), 1.35f, 0.14f) with { WindupPull = 0.7f },
@@ -258,7 +368,7 @@ internal readonly record struct SwingPose(float From, float To, float RollDegree
         var angle = GetAngle(progress);
         var from = Mathf.DegToRad(From);
         var span = Mathf.Min(Mathf.Abs(angle - from), ArcSpan) * fade;
-        var reach = GetReach(hitbox);
+        var reach = Mathf.Min(GetReach(hitbox), MaxArcReach);
         slash.Basis = new Basis(Vector3.Forward, Mathf.DegToRad(RollDegrees));
         slash.Draw(angle, angle + (Mathf.Sign(from - angle) * span), reach * ArcInner, reach, Color, progress >= 0f ? fade : 0f, Halo);
     }

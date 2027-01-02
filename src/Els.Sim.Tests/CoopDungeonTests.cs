@@ -20,7 +20,7 @@ public class CoopDungeonTests
         public readonly DungeonRules Rules;
         public readonly FighterState[] Fighters;
         public readonly FighterEvents[] Events;
-        public readonly EnemyAiState[] Ai = new EnemyAiState[DungeonRules.MinionCount];
+        public readonly EnemyAiState[] Ai;
         public readonly ProjectileState[] Projectiles = new ProjectileState[64];
         public BossAiState BossAi;
         public WorldState World;
@@ -36,6 +36,7 @@ public class CoopDungeonTests
             Rules = new DungeonRules(StageMap, specs);
             Fighters = new FighterState[Rules.TotalFighterCount];
             Events = new FighterEvents[Rules.TotalFighterCount];
+            Ai = new EnemyAiState[Rules.MinionCount];
             DungeonSim.Start(Rules, playerS, Fighters, Ai, out BossAi, out World, out State);
         }
 
@@ -119,7 +120,12 @@ public class CoopDungeonTests
     public void Layout_PlacesEnemiesAfterPlayers(int players)
     {
         var rules = new Party(players).Rules;
-        Assert.Equal((players, players, players + 3, players + 4), (rules.PlayerCount, rules.FirstMinionIndex, rules.BossIndex, rules.TotalFighterCount));
+        var minions = players switch { 1 => 3, 2 => 9, 3 => 14, _ => 18 };
+        Assert.Equal((minions, minions), (rules.MinionCount, DungeonRules.GetMaxMinionCount(players)));
+        Assert.Equal(
+            (players, players, players + minions, players + minions + 1),
+            (rules.PlayerCount, rules.FirstMinionIndex, rules.BossIndex, rules.TotalFighterCount));
+        Assert.True(rules.TotalFighterCount <= CombatWorld.MaxFighters);
         Assert.Equal(rules.TotalFighterCount, rules.Specs.Length);
         for (var i = 0; i < rules.TotalFighterCount; i++)
         {
@@ -136,6 +142,44 @@ public class CoopDungeonTests
         Assert.Equal(
             (DungeonRules.FirstMinion, DungeonRules.Boss, DungeonRules.FighterCount),
             (rules.FirstMinionIndex, rules.BossIndex, rules.TotalFighterCount));
+    }
+
+    /// <summary>複数人では、敵の数とHPが 人数 × 1.5 倍になる。1人なら元のまま。</summary>
+    [Theory]
+    [InlineData(1, 1f, 2, 3)]
+    [InlineData(2, 3f, 6, 9)]
+    [InlineData(3, 4.5f, 9, 14)]
+    [InlineData(4, 6f, 12, 18)]
+    public void Enemies_ScaleWithPlayerCount(int players, float scale, int wave1, int wave2)
+    {
+        Assert.Equal(scale, DungeonRules.GetEnemyScale(players));
+        var p = new Party(players);
+        var minionHp = (int)(FighterSpec.EnemyDefault.MaxHp * scale);
+        var bossHp = (int)(FighterSpec.BossDefault.MaxHp * scale);
+        AssertWave(wave1, DungeonRules.Area1MinS, DungeonRules.Area1MaxS);
+
+        p.DefeatWave().UntilPhase(DungeonPhase.GoToWave2);
+        p.Players[0].S = DungeonRules.Wave2TriggerS;
+        p.UntilPhase(DungeonPhase.Wave2);
+        AssertWave(wave2, DungeonRules.Area2MinS, DungeonRules.Area2MaxS);
+
+        p.DefeatWave().UntilPhase(DungeonPhase.GoToBoss);
+        p.Players[0].S = DungeonRules.BossTriggerS;
+        p.UntilPhase(DungeonPhase.BossFight);
+        Assert.Equal((bossHp, bossHp, 1), (p.Boss.Hp, p.Rules.Specs[p.Rules.BossIndex].MaxHp, p.State.WaveEnemiesAlive));
+
+        // 同じ高さの敵と体が重ならず、範囲の中で偏らずに並ぶ。
+        void AssertWave(int count, float minS, float maxS)
+        {
+            var minions = p.Fighters.Skip(p.Rules.FirstMinionIndex).Take(p.Rules.MinionCount).Where(f => !f.IsVanished).ToArray();
+            Assert.Equal((count, count), (minions.Length, p.State.WaveEnemiesAlive));
+            Assert.All(minions, f => Assert.Equal(minionHp, f.Hp));
+            Assert.All(minions, f => Assert.InRange(f.S, minS, maxS));
+            var sorted = minions.Select(f => f.S).Order().ToArray();
+            var gaps = sorted.Zip(sorted.Skip(1), (a, b) => b - a).ToArray();
+            Assert.All(gaps, gap => Assert.True(gap > FighterSpec.EnemyDefault.PushboxWidth, $"敵が重なっています: {gap}"));
+            Assert.True(players == 1 || gaps.Max() - gaps.Min() < 0.01f);
+        }
     }
 
     [Fact]
@@ -168,7 +212,7 @@ public class CoopDungeonTests
             Assert.Equal((FighterState.PlayerTeam, Spec.MaxHp), (p.Players[i].Team, p.Players[i].Hp));
         }
 
-        Assert.Equal(2, p.State.WaveEnemiesAlive);
+        Assert.Equal(players * 3, p.State.WaveEnemiesAlive);
         Assert.True(p.Boss.IsVanished);
     }
 
@@ -193,7 +237,7 @@ public class CoopDungeonTests
         var p = new Party(2) { AiEnabled = true };
         (p.Players[0].S, p.Players[1].S) = (firstS, secondS);
         p.Ai[0].Alerted = true;
-        Assert.Equal(13.5f, p.Minion.S);
+        p.Minion.S = 13.5f;
         Assert.Equal(expected, p.Hold(1).Minion.PrevButtons);
     }
 
@@ -252,8 +296,10 @@ public class CoopDungeonTests
         (p.Players[0].S, p.Players[1].S) = (20f, 33f);
         p.UntilPhase(DungeonPhase.Wave2);
 
-        // 配置は 30 / 35.5 / 25.5。
-        Assert.Equal([1, -1, -1], p.Fighters.Skip(2).Take(3).Select(f => f.Facing));
+        // 左のプレイヤーは次のエリアへ入る前の位置 (20) にいるので、2人の中間の 26.5 を境に向きが変わる。
+        var minions = p.Fighters.Skip(p.Rules.FirstMinionIndex).Take(p.Rules.MinionCount).ToArray();
+        Assert.Equal(minions.Select(f => f.S < 26.5f || f.S >= 33f ? -1 : 1), minions.Select(f => f.Facing));
+        Assert.Equal([-1, 1], minions.Select(f => f.Facing).Distinct());
     }
 
     [Fact]
@@ -314,7 +360,7 @@ public class CoopDungeonTests
             Facing = -1, Locomotion = Loco.Attack, ActiveMove = MoveId.EnemyHeavySa, MoveTick = 1, AttackInstanceId = 50, HitstopTimer = 0,
         };
         p.Hold(60);
-        var damage = p.Rules.Specs[2].Moves[MoveId.EnemyHeavySa].Hitbox.Damage;
+        var damage = p.Rules.Specs[p.Rules.FirstMinionIndex].Moves[MoveId.EnemyHeavySa].Hitbox.Damage;
         Assert.Equal((Spec.MaxHp - damage, Spec.MaxHp - damage), (p.Players[0].Hp, p.Players[1].Hp));
         Assert.Equal(damage * 2, p.State.DamageTaken);
     }
@@ -408,6 +454,20 @@ public class CoopDungeonTests
                 party.Step(inputs);
             }
         }
+    }
+
+    [Fact]
+    public void HitHistory_KeepsEveryEnemyOfFullParty()
+    {
+        var rules = new Party(DungeonRules.MaxPlayers).Rules;
+        var enemies = Enumerable.Range(rules.FirstMinionIndex, rules.TotalFighterCount - rules.FirstMinionIndex).ToArray();
+        var history = new HitHistory();
+        foreach (var enemy in enemies)
+        {
+            history.Add(new HitRecord(enemy, 1, 0));
+        }
+
+        Assert.All(enemies, enemy => Assert.True(history.Contains(new HitRecord(enemy, 1, 0))));
     }
 
     [Fact]

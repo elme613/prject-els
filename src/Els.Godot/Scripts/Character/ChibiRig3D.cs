@@ -78,6 +78,13 @@ public partial class ChibiRig3D : Node3D
     private MeshInstance3D _leftShoe = null!;
     private MeshInstance3D _rightShoe = null!;
 
+    /// <summary>開いた手と、武器を握った手のメッシュ。左手、右手の順。</summary>
+    private readonly ArrayMesh[] _openHands = new ArrayMesh[2];
+    private readonly ArrayMesh[] _fists = new ArrayMesh[2];
+    private int _weaponSide;
+    private bool _twoHanded;
+    private bool _gripping;
+
     private FaceExpression? _shownExpression;
     private float _untilBlink = 3f;
     private float _breath;
@@ -138,19 +145,22 @@ public partial class ChibiRig3D : Node3D
 
         _torsoMesh.Mesh = ChibiBodyMeshes.BuildTorso(appearance);
         _skirtMesh.Mesh = ChibiBodyMeshes.BuildSkirt(appearance);
-        foreach (var (side, arm, leg, hand, shoe) in (ReadOnlySpan<(int, TwoBoneLimb, TwoBoneLimb, MeshInstance3D, MeshInstance3D)>)
-            [(-1, _leftArm, _leftLeg, _leftHand, _leftShoe), (1, _rightArm, _rightLeg, _rightHand, _rightShoe)])
+        foreach (var (side, arm, leg, shoe) in (ReadOnlySpan<(int, TwoBoneLimb, TwoBoneLimb, MeshInstance3D)>)
+            [(-1, _leftArm, _leftLeg, _leftShoe), (1, _rightArm, _rightLeg, _rightShoe)])
         {
             arm.Upper.Mesh = ChibiBodyMeshes.BuildUpperArm(appearance, side);
             arm.Joint.Mesh = ChibiBodyMeshes.BuildElbow(appearance, side);
             arm.Lower.Mesh = ChibiBodyMeshes.BuildLowerArm(appearance, side);
-            hand.Mesh = ChibiBodyMeshes.BuildHand(appearance, side);
+            var index = side < 0 ? 0 : 1;
+            _openHands[index] = ChibiBodyMeshes.BuildHand(appearance, side);
+            _fists[index] = ChibiBodyMeshes.BuildFist(appearance, side) ?? _openHands[index];
             leg.Upper.Mesh = ChibiBodyMeshes.BuildUpperLeg(appearance, side);
             leg.Joint.Mesh = ChibiBodyMeshes.BuildKnee(appearance, side);
             leg.Lower.Mesh = ChibiBodyMeshes.BuildLowerLeg(appearance, side);
             shoe.Mesh = ChibiBodyMeshes.BuildShoe(appearance, side);
         }
 
+        ShowHands();
         _headMesh.Mesh = ChibiHeadMeshes.BuildHead(appearance);
         _facePlate.Mesh = ChibiHeadMeshes.BuildFacePlate(appearance.SkinColor);
         _hairLeft.Mesh = ChibiHeadMeshes.BuildTail(appearance, -1);
@@ -163,6 +173,44 @@ public partial class ChibiRig3D : Node3D
         var shown = _shownExpression ?? FaceExpression.Normal;
         _shownExpression = null;
         ShowExpression(shown);
+    }
+
+    /// <summary>武器を握る手を決める。</summary>
+    /// <param name="side">普段から武器を持つ手。左手は -1、右手は 1。</param>
+    /// <param name="twoHanded">技の間は、もう片方の手でも武器を握るか。</param>
+    internal void SetWeaponGrip(int side, bool twoHanded)
+    {
+        (_weaponSide, _twoHanded) = (side, twoHanded);
+        ShowHands();
+    }
+
+    private void ShowHands()
+    {
+        _leftHand.Mesh = (IsHolding(-1) ? _fists : _openHands)[0];
+        _rightHand.Mesh = (IsHolding(1) ? _fists : _openHands)[1];
+    }
+
+    private bool IsHolding(int side) => side == _weaponSide || (_gripping && _twoHanded);
+
+    /// <summary>武器を握る手を前腕の軸まわりにひねり、柄が手のひらを横切る向きに合わせる。手のひらの中心は動かない。</summary>
+    /// <param name="axis">柄の向き（リグの座標）。</param>
+    internal void AlignGrip(Vector3 axis)
+    {
+        foreach (var side in (ReadOnlySpan<int>)[-1, 1])
+        {
+            if (!IsHolding(side))
+            {
+                continue;
+            }
+
+            var hand = side < 0 ? _leftHand : _rightHand;
+            var local = (GetHand(side).Basis.Inverse() * axis).Normalized();
+
+            // 柄は表裏を問わないので、ひねりの少ないほうへ回す。柄が前腕と平行に近いときは、向きが定まらないのでひねらない。
+            var (x, z) = local.X < 0f ? (-local.X, -local.Z) : (local.X, local.Z);
+            var weight = Mathf.SmoothStep(0.15f, 0.5f, new Vector2(x, z).Length());
+            hand.Basis *= new Basis(Vector3.Up, Mathf.Atan2(-z, x) * weight);
+        }
     }
 
     /// <summary>位置を飛ばしたときに、髪の揺れとまばたきを初期化する。</summary>
@@ -189,6 +237,12 @@ public partial class ChibiRig3D : Node3D
         _head.Transform = new Transform3D(
             Basis.FromEuler(new Vector3(pose.HeadPitch - pose.TorsoPitch + (follow * 0.03f), pose.HeadYaw - pose.TorsoTwist, 0f)),
             new Vector3(0f, NeckY + (breath * 0.002f), 0f));
+
+        if (_gripping != pose.Gripping)
+        {
+            _gripping = pose.Gripping;
+            ShowHands();
+        }
 
         var toTorso = (_hip.Transform * _torso.Transform).AffineInverse();
         var palm = pose.Gripping ? ChibiBodyMeshes.GetPalmDistance(Appearance.Glove) : 0f;
@@ -259,6 +313,22 @@ public partial class ChibiRig3D : Node3D
         var open = palm > 0f ? Mathf.Max(raised, 0.7f) : raised;
         var pole = new Vector3(side * Mathf.Lerp(0.4f, 0.9f, open), -0.35f, Mathf.Lerp(0.85f, 0.15f, open));
         hand.Transform = arm.Reach(arm.RootPosition + offset, pole);
+
+        // 肘が曲がると、手のひらは肩と目標を結ぶ線から外れる。前腕の実際の向きから手首を置き直し、手のひらを柄の中心へ寄せる。
+        // 肩に近すぎて届かない目標では、かえって離れることがあるので、近づいたときだけ採用する。
+        for (var i = 0; palm > 0f && i < 4; i++)
+        {
+            var miss = target - (hand.Transform * (Vector3.Down * palm));
+            var next = offset + (miss * 0.7f);
+            var moved = arm.Reach(arm.RootPosition + next, pole);
+            if ((moved * (Vector3.Down * palm)).DistanceSquaredTo(target) >= miss.LengthSquared())
+            {
+                hand.Transform = arm.Reach(arm.RootPosition + offset, pole);
+                break;
+            }
+
+            (offset, hand.Transform) = (next, moved);
+        }
     }
 
     private void PlaceFoot(TwoBoneLimb leg, MeshInstance3D shoe, Vector3 foot, float pitch, float toeOut, int side)

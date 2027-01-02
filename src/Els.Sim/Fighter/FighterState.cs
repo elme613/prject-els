@@ -18,6 +18,12 @@ public record struct FighterState
     /// <summary><see cref="MpGainBuffTimer"/> が残っている間の、MP回収量の倍率。</summary>
     public const float MpGainBuffScale = 2f;
 
+    /// <summary>幻影の剣を纏っている間の、近接攻撃の与ダメージの倍率。</summary>
+    public const float PhantomBladeDamageScale = 1.3f;
+
+    /// <summary><see cref="AttackBuffTimer"/> が残っている間の、与ダメージの倍率。</summary>
+    public const float AttackBuffScale = 1.25f;
+
     /// <summary>コアが露出している間の、被ダメージの倍率。</summary>
     public const float CoreExposedDamageScale = 1.5f;
 
@@ -182,8 +188,21 @@ public record struct FighterState
     /// <summary>カウンターが成立して切り上げへ移ったか。成立するまで判定は出ない。</summary>
     public bool CounterTriggered;
 
-    /// <summary>アーマゲドンブレードの巨大な剣が残る残りティック（30秒）。見た目だけに効く。</summary>
-    public int GiantSwordTimer;
+    /// <summary>アルマゲドンブレードの巨大な幻影の剣が残る残りティック。近接の判定の大きさと与ダメージが増える。</summary>
+    public int PhantomBladeTimer;
+
+    /// <summary>与ダメージが <see cref="AttackBuffScale"/> 倍になる残りティック（リベンジブレード・ウォークライピラー）。</summary>
+    public int AttackBuffTimer;
+
+    /// <summary>今の技の重力場（<see cref="MoveDef.GravityField"/>）を作ってからのティック数。0 なら重力場はない。</summary>
+    public int GravityFieldTicks;
+
+    /// <summary>重力場の中心（<see cref="GravityFieldTicks"/> &gt; 0 の間だけ有効）。作った場所から動かない。</summary>
+    public float GravityFieldS;
+    public float GravityFieldY;
+
+    /// <summary>今の技でマークしたファイターの番号のビット集合（<see cref="MoveDef.MarkRange"/>）。技が終わるか、2段目を当てると消える。</summary>
+    public uint MarkedTargets;
 
     /// <summary>
     /// 杖を持って地上で立ち止まっているティック数。<see cref="FighterSpec.MeditationStartTicks"/> に達すると集中モードに入り、
@@ -196,6 +215,12 @@ public record struct FighterState
 
     /// <summary>コアが露出している残りティック。0 より大きい間は、被ダメージが <see cref="CoreExposedDamageScale"/> 倍になる。</summary>
     public int CoreExposedTimer;
+
+    /// <summary>巨大な幻影の剣を纏っているか。</summary>
+    public readonly bool HasPhantomBlade => PhantomBladeTimer > 0;
+
+    /// <summary>そのファイターを、今の技でマークしているか。</summary>
+    public readonly bool HasMarked(int fighterIndex) => (MarkedTargets & (1u << fighterIndex)) != 0;
 
     /// <summary>コアが露出しているか（エリアボスのギミックを避けた後の攻め時）。</summary>
     public readonly bool IsCoreExposed => CoreExposedTimer > 0;

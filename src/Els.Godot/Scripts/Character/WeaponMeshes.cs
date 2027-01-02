@@ -22,8 +22,8 @@ internal static class WeaponMeshes
     {
         var palette = WeaponPalette.For(skin);
         var trim = palette?.Trim ?? Gold;
-        var b = new LowPolyMeshBuilder(81) { ValueJitter = 0.05f };
-        const int Segments = 16;
+        var b = LowPolyMeshBuilder.CreateSoft(81, PartKind.Wood);
+        const int Segments = 32;
         Span<Ring> rings = stackalloc Ring[Segments + 1];
         for (var i = 0; i <= Segments; i++)
         {
@@ -39,9 +39,11 @@ internal static class WeaponMeshes
         b.Glowing = palette is { BodyGlows: true };
         b.Loft(6, Wood, rings);
         b.Glowing = false;
+        b.Part = PartKind.Gloss;
         b.Icosphere(new Vector3(0f, 0f, -0.045f), new Vector3(0.036f, 0.045f, 0.03f), palette?.Gem ?? new Color("ff7fa8"));
         foreach (var side in (ReadOnlySpan<int>)[-1, 1])
         {
+            b.Part = PartKind.Gloss;
             b.Icosphere(new Vector3(0f, side * 0.485f, 0.115f), Vector3.One * 0.03f, palette?.Gem ?? Gold);
             for (var i = 0; i < 3; i++)
             {
@@ -51,6 +53,7 @@ internal static class WeaponMeshes
             }
 
             // 握りの上下から前へ跳ねる、小さな白い羽。
+            b.Part = PartKind.Felt;
             for (var feather = 0; feather < 3; feather++)
             {
                 var root = new Vector3(0f, side * (0.1f + (feather * 0.045f)), 0.01f);
@@ -65,7 +68,7 @@ internal static class WeaponMeshes
     /// <summary>原点から +Y へ長さ1の弦。両端に合わせて伸縮させて使う。</summary>
     public static ArrayMesh BuildBowString(WeaponSkin skin = WeaponSkin.Default)
     {
-        var b = new LowPolyMeshBuilder(82);
+        var b = LowPolyMeshBuilder.CreateSoft(82, PartKind.Felt);
         b.Box(new Vector3(0f, 0.5f, 0f), new Vector3(0.012f, 1f, 0.012f), WeaponPalette.For(skin)?.Edge ?? new Color("fffbe8"));
         return b.Build();
     }
@@ -74,10 +77,12 @@ internal static class WeaponMeshes
     public static ArrayMesh BuildArrow(Color head, Color fletching)
     {
         // 縦に積んだ部品を前へ倒し、+Y を -Z に向ける。
-        var b = new LowPolyMeshBuilder(83) { ValueJitter = 0.04f };
+        var b = new LowPolyMeshBuilder(83) { ValueJitter = 0.04f, Part = PartKind.Wood };
         b.At(Vector3.Zero, new Vector3(-90f, 0f, 0f));
         b.Loft(5, new Color("d9a566"), [new(0f, 0.011f, 0.011f), new(0.5f, 0.011f, 0.011f)]);
+        b.Part = PartKind.Metal;
         b.Loft(4, head, [new(0.48f, 0.036f, 0.036f), new(0.62f, 0.001f, 0.001f)]);
+        b.Part = PartKind.Felt;
         for (var i = 0; i < 3; i++)
         {
             var (sin, cos) = Mathf.SinCos(Mathf.Tau * i / 3f);
@@ -93,13 +98,15 @@ internal static class WeaponMeshes
     {
         var palette = WeaponPalette.For(skin);
         var trim = palette?.Trim ?? Gold;
-        var b = new LowPolyMeshBuilder(84) { ValueJitter = 0.045f };
+        var b = LowPolyMeshBuilder.CreateSoft(84, PartKind.Wood);
         b.Loft(6, palette?.Body ?? new Color("a9683f"),
         [
             new(-0.33f, 0.026f, 0.026f), new(0.02f, 0.02f, 0.02f), new(0.05f, 0.028f, 0.028f, Color: palette?.Grip ?? new Color("ff9cc0")),
             new(0.23f, 0.028f, 0.028f), new(0.26f, 0.02f, 0.02f), new(0.4f, 0.023f, 0.023f),
         ]);
+        b.Part = PartKind.Metal;
         b.Loft(6, trim, [new(-0.375f, 0.055f, 0.055f), new(-0.345f, 0.04f, 0.04f), new(-0.3f, 0.028f, 0.028f)]);
+        b.Part = PartKind.Gloss;
         b.Icosphere(new Vector3(0f, 0.425f, 0f), Vector3.One * 0.036f, palette?.Gem ?? Gold);
         return b.Build();
     }
@@ -108,7 +115,7 @@ internal static class WeaponMeshes
     public static ArrayMesh BuildStaffHead(WeaponSkin skin = WeaponSkin.Default)
     {
         var palette = WeaponPalette.For(skin);
-        var b = new LowPolyMeshBuilder(85) { ValueJitter = 0.04f };
+        var b = LowPolyMeshBuilder.CreateSoft(85, PartKind.Metal);
         Span<Vector2> star = stackalloc Vector2[10];
         for (var i = 0; i < star.Length; i++)
         {
@@ -125,6 +132,7 @@ internal static class WeaponMeshes
         }
 
         b.AtOrigin();
+        b.Part = PartKind.Gloss;
         b.Glowing = palette is not null;
         b.Icosphere(new Vector3(0f, StaffHeadY, 0f), Vector3.One * 0.068f, palette?.Gem ?? new Color("7fe4ff"));
         b.Glowing = false;
@@ -136,6 +144,7 @@ internal static class WeaponMeshes
             palette.AddSpike(b, new Vector3(0f, StaffHeadY, 0f) + (outward * 0.07f), outward, i == 2 ? 0.07f : 0.13f, 0.024f, 0.35f + (i % 2 * 0.3f));
         }
 
+        b.Part = PartKind.Felt;
         foreach (var side in (ReadOnlySpan<int>)[-1, 1])
         {
             for (var i = 0; i < 2; i++)
@@ -153,7 +162,7 @@ internal static class WeaponMeshes
     /// <summary>-Z へ飛ぶ、翼を広げた炎の鳥。高さ・幅の半分がおよそ1。</summary>
     public static ArrayMesh BuildPhoenix()
     {
-        var b = new LowPolyMeshBuilder(86) { ValueJitter = 0.08f, HueJitter = 0.025f };
+        var b = new LowPolyMeshBuilder(86) { ValueJitter = 0.08f, HueJitter = 0.025f, Glowing = true };
         var flame = new Color("ff7a24");
         var bright = new Color("ffd04a");
         b.Ellipsoid(Vector3.Zero, new Vector3(0.2f, 0.22f, 0.55f), flame, 7, 5);
@@ -191,7 +200,7 @@ internal static class WeaponMeshes
     /// <summary>後ろへ炎がなびく、半径1の火球。</summary>
     public static ArrayMesh BuildFireball(Color core, Color flame)
     {
-        var b = new LowPolyMeshBuilder(87) { ValueJitter = 0.1f, HueJitter = 0.02f };
+        var b = new LowPolyMeshBuilder(87) { ValueJitter = 0.1f, HueJitter = 0.02f, Glowing = true };
         b.Icosphere(Vector3.Zero, Vector3.One * 0.8f, core);
         for (var i = 0; i < 7; i++)
         {
@@ -218,6 +227,7 @@ internal static class WeaponMeshes
             var y = 1f - ((i + 0.5f) * 2f / 9f);
             var (sin, cos) = Mathf.SinCos(i * 2.39996f);
             var ring = Mathf.Sqrt(1f - (y * y));
+            b.Glowing = true;
             b.Icosphere(new Vector3(cos * ring, y, sin * ring) * 0.8f, Vector3.One * 0.26f, new Color("ffae3a"), 0);
         }
 
@@ -227,7 +237,7 @@ internal static class WeaponMeshes
     /// <summary>とがった星形の魔法弾。長さの半分が1。</summary>
     public static ArrayMesh BuildMissile()
     {
-        var b = new LowPolyMeshBuilder(89) { ValueJitter = 0.06f };
+        var b = new LowPolyMeshBuilder(89) { ValueJitter = 0.06f, Glowing = true };
         b.At(Vector3.Zero, new Vector3(-90f, 0f, 0f));
         b.Loft(5, new Color("b48bff"), [new(-1f, 0.01f, 0.01f), new(0.1f, 0.5f, 0.5f, Color: new Color("f0dcff")), new(0.9f, 0.01f, 0.01f)]);
         return b.Build();
@@ -236,7 +246,7 @@ internal static class WeaponMeshes
     /// <summary>半径1の魔力球。</summary>
     public static ArrayMesh BuildFlare()
     {
-        var b = new LowPolyMeshBuilder(90) { ValueJitter = 0.1f, HueJitter = 0.045f };
+        var b = new LowPolyMeshBuilder(90) { ValueJitter = 0.1f, HueJitter = 0.045f, Glowing = true };
         b.Icosphere(Vector3.Zero, Vector3.One * 0.78f, new Color("c77bff"), 2);
         for (var i = 0; i < 6; i++)
         {

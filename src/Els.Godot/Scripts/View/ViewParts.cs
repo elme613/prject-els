@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using Els.Sim;
 using Godot;
@@ -58,6 +59,40 @@ internal static class ViewParts
         WeaponKind.Staff => "メイジ",
         _ => "ナイト",
     };
+
+    /// <summary>職業の持ち味の、1行の説明。</summary>
+    public static string DescribeWeapon(WeaponKind weapon) => weapon switch
+    {
+        WeaponKind.Bow => "弓で離れて戦う遠距離職。空中でも素早く撃て、貫通する矢で敵をまとめて射抜く。",
+        WeaponKind.Staff => "杖でMPを溜めて大火力を放つ魔法職。瞬間移動で間合いを自在に操る。",
+        _ => "大剣で広い範囲を薙ぎ払う近接職。重い一撃とスーパーアーマーで正面から押し切る。",
+    };
+
+    /// <summary>職業の組み合わせで加わる補正のうち、効果のあるものだけを並べる。</summary>
+    public static IEnumerable<(string Name, string Value)> DescribeDualClass(DualClassDef def)
+    {
+        if (def.BonusMaxHp != 0)
+        {
+            yield return ("最大HP", $"+{def.BonusMaxHp}");
+        }
+
+        foreach (var (name, scale) in ((string, float)[])
+        [
+            ("与ダメージ", def.DamageMultiplier), ("スキルダメージ", def.SkillDamageMultiplier), ("スキルCD", def.CooldownMultiplier),
+            ("MP獲得量", def.MpGainMultiplier), ("移動速度", def.MoveSpeedMultiplier), ("被ダメージ", def.DamageTakenMultiplier),
+        ])
+        {
+            if (scale != 1f)
+            {
+                yield return (name, $"{(scale - 1f) * 100f:+0;-0}%");
+            }
+        }
+
+        if (def.BonusMpRegen != 0f)
+        {
+            yield return ("MP自然回復", $"+{def.BonusMpRegen:0.#}/秒");
+        }
+    }
 
     /// <summary>強化カードの希少度の色。Common は銀、Rare は青、Epic は金がかった紫。</summary>
     public static Color GetRarityColor(UpgradeRarity rarity) => rarity switch

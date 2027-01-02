@@ -150,10 +150,10 @@ public class WakeupCounterTests
     }
 
     [Fact]
-    public void GiantSword_HitboxGrows()
+    public void PhantomBlade_HitboxGrows()
     {
         var normal = FighterState.CreateGrounded(Map, 10f, Spec) with { ActiveMove = MoveId.Z1, MoveTick = 10 };
-        var giant = normal with { GiantSwordTimer = 1800 };
+        var giant = normal with { PhantomBladeTimer = 900 };
         Assert.True(CombatBox.TryGetHitbox(normal, Spec, out var a));
         Assert.True(CombatBox.TryGetHitbox(giant, Spec, out var b));
         Assert.True(b.Width > a.Width * 2f);
@@ -161,13 +161,14 @@ public class WakeupCounterTests
     }
 
     [Fact]
-    public void ArmageddonBlade_GiantSwordLasts30Seconds()
+    public void PowerSlash_WithoutClassChange_HasNoPhantomBlade()
     {
         var spec = Spec with { Skills = SkillLoadout.Default.WithSlot(0, 7).ApplyTo(SkillTable.Default) };
         var p1 = FighterState.CreateGrounded(Map, 10f, spec) with { Mp = 400f };
         var w = new World(p1, Enemy(30f), spec1: spec);
         w.Step(Skill1);
         Assert.Equal(MoveId.SkillArmageddonBlade, w.Fighters[0].ActiveMove);
-        Assert.True(w.Fighters[0].GiantSwordTimer > 29 * 60);
+        Assert.Equal(("パワースラッシュ", "POWER SLASH"), (spec.Moves[MoveId.SkillArmageddonBlade].Name, spec.Skills[0]!.DisplayName));
+        Assert.Equal(0, w.Fighters[0].PhantomBladeTimer);
     }
 }

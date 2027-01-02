@@ -106,6 +106,9 @@ public partial class FighterView3D : Node3D
     private Node3D _sword = null!;
     private MeshInstance3D _swordHilt = null!;
     private MeshInstance3D _swordBlade = null!;
+
+    /// <summary>アルマゲドンブレードの効果中と、巨大化した剣で斬る間だけ、大剣に重ねて見せる光の剣。</summary>
+    private PhantomBlade3D _phantomBlade = null!;
     private Node3D _bow = null!;
     private MeshInstance3D _bowMesh = null!;
     private MeshInstance3D _bowUpperString = null!;
@@ -172,11 +175,17 @@ public partial class FighterView3D : Node3D
     private float _swordRollDegrees;
     private float _swordScale = 1f;
 
-    /// <summary>アーマゲドンブレードの巨大な剣が残っているか。</summary>
-    private bool _giantSword;
+    /// <summary>幻影の剣の、大剣を1としたときの倍率。提げている間は控えめにし、振る間は広がった判定の先端まで伸ばす。</summary>
+    private const float HeldPhantomScale = 2.7f;
+    private const float MaxPhantomScale = 5.4f;
+    private float _phantomScale = HeldPhantomScale;
 
-    /// <summary>アーマゲドンブレード発動時の剣の倍率（判定の届く距離1.5 × 技の倍率2.6）。</summary>
-    private const float GiantSwordScale = 3.9f;
+    /// <summary>幻影の剣が切れる前に、明滅させて知らせるティック数。</summary>
+    private const int PhantomWarningTicks = 120;
+    private static readonly Color PhantomColor = new("ffb63a");
+
+    /// <summary>今振っている技が、剣を巨大化させて斬る段か。</summary>
+    private bool _swingsPhantom;
 
     /// <summary>技の構えを続ける残り秒数。0 なら片手に提げている。</summary>
     private float _drawnRemaining;
@@ -198,7 +207,11 @@ public partial class FighterView3D : Node3D
     /// <summary>スキルの溜めの進み具合（0〜1）。溜めていなければ 0。</summary>
     public float Charge { get; private set; }
 
+    /// <summary>今、手に持って見せている武器。別の職業のスキルを出している間だけ、そのスキルの武器になる。</summary>
     public WeaponKind Weapon { get; private set; }
+
+    /// <summary><see cref="SetWeapon"/> で決めた、自分の職業の武器。</summary>
+    private WeaponKind _ownWeapon;
 
     public bool BoxesVisible
     {
@@ -230,6 +243,8 @@ public partial class FighterView3D : Node3D
         _pose.AddChild(_sword);
         _swordHilt = AddMesh(_sword, "Hilt", ChibiBodyMeshes.BuildSwordHilt(), _steel, Vector3.Zero);
         _swordBlade = AddMesh(_sword, "Blade", ChibiBodyMeshes.BuildSwordBlade(), _steel, Vector3.Zero);
+        _phantomBlade = new PhantomBlade3D { Name = "PhantomBlade" };
+        _sword.AddChild(_phantomBlade);
         _bladeGlowMaterial.VertexColorUseAsAlbedo = false;
         _bladeGlowMaterial.Grow = true;
         _bladeGlowMaterial.GrowAmount = 0.02f;
@@ -284,6 +299,21 @@ public partial class FighterView3D : Node3D
     /// <summary>武器のモデルを持ち替える。出している途中の動きは打ち切る。</summary>
     public void SetWeapon(WeaponKind weapon)
     {
+        _ownWeapon = weapon;
+        ShowWeapon(weapon);
+        _drawnRemaining = 0f;
+        _bladeGlow = 0f;
+        _action = default;
+        _acting = false;
+
+        // 一時停止中のオプション画面で持ち替えても、すぐ手に持った姿で見えるようにする。
+        SnapHeldWeapon();
+        UpdateRig(0f);
+    }
+
+    /// <summary>手に持って見せる武器だけを差し替える。体の動きは打ち切らない。</summary>
+    private void ShowWeapon(WeaponKind weapon)
+    {
         _glowPart.MaterialOverlay = null;
         Weapon = weapon;
         _glowPart = weapon switch
@@ -295,14 +325,24 @@ public partial class FighterView3D : Node3D
         _sword.Visible = weapon == WeaponKind.Greatsword;
         _bow.Visible = weapon == WeaponKind.Bow;
         _staff.Visible = weapon == WeaponKind.Staff;
-        _drawnRemaining = 0f;
-        _bladeGlow = 0f;
-        _action = default;
-        _acting = false;
+        _rig.SetWeaponGrip(HeldWeaponPose.GetSide(weapon), twoHanded: weapon != WeaponKind.Staff);
 
-        // 一時停止中のオプション画面で持ち替えても、すぐ手に持った姿で見えるようにする。
-        SnapHeldWeapon();
-        UpdateRig(0f);
+        // 前の武器の向きと大きさからは繋がらないので、提げた形へ直接移す。手の位置は滑らかに戻す。
+        _heldRotation = GetHeldRotation();
+        _heldScale = GetHeldScale();
+    }
+
+    /// <summary>
+    /// 出している技に合う武器を見せる。別の職業のスキルの間はその職業の武器に持ち替え、構えを解いたら自分の武器へ戻す。
+    /// 武器を提げたまま足で戦う技では持ち替えない。
+    /// </summary>
+    private void UpdateShownWeapon(MoveId activeMove)
+    {
+        var weapon = _acting && _action.Hold != WeaponHold.Carried && SkillTable.FindWeapon(activeMove) is { } skillWeapon ? skillWeapon : _ownWeapon;
+        if (weapon != Weapon && (_acting || _drawnRemaining <= 0f))
+        {
+            ShowWeapon(weapon);
+        }
     }
 
     private void AddBow()
@@ -393,6 +433,10 @@ public partial class FighterView3D : Node3D
         _acting = false;
         _locomotion = state.Locomotion;
         _grounded = state.Grounded;
+        _swingsPhantom = false;
+        _phantomScale = HeldPhantomScale;
+        _phantomBlade.Clear();
+        ShowWeapon(_ownWeapon);
         SnapHeldWeapon();
         Charge = 0f;
         _chargeView.Clear();
@@ -457,12 +501,13 @@ public partial class FighterView3D : Node3D
 
     public void Render(in FighterState previous, in FighterState current, float alpha, Stage3D stage, FighterSpec spec, float delta)
     {
-        _giantSword = current.GiantSwordTimer > 0;
         var s = Mathf.Lerp(previous.S, current.S, alpha);
         var y = Mathf.Lerp(previous.Y, current.Y, alpha);
 
         UpdatePose(current, spec, delta);
         UpdateSwing(previous, current, alpha, spec, delta);
+        UpdateShownWeapon(current.ActiveMove);
+        UpdatePhantomBlade(current, delta);
         UpdateGlow(current, delta);
         UpdateCharge(current, spec, delta);
         UpdateAimGuide(previous, current, alpha, spec, delta);
@@ -519,6 +564,20 @@ public partial class FighterView3D : Node3D
         // SA・無敵の球体オーラは出さない。SAは赤い輪郭線だけで示す。
         _aura.Render(SuperArmorColor, 0f, delta);
         _meditationAura.Render(MeditationColor, state.IsMeditating ? 0.6f : 0f, delta);
+    }
+
+    /// <summary>幻影の剣を、効果が続く間だけ大剣に重ねる。切れる前は明滅させる。</summary>
+    private void UpdatePhantomBlade(in FighterState state, float delta)
+    {
+        if (!_acting)
+        {
+            _swingsPhantom = false;
+            _phantomScale = Mathf.Lerp(_phantomScale, HeldPhantomScale, Damp(LowerSharpness, delta));
+        }
+
+        var fading = !_swingsPhantom && state.PhantomBladeTimer is > 0 and < PhantomWarningTicks;
+        var strength = fading ? 0.6f + (0.4f * Mathf.Sin(state.PhantomBladeTimer * 0.45f)) : 1f;
+        _phantomBlade.Render(_swingsPhantom || state.HasPhantomBlade, strength, _swingsPhantom ? _swing.Color : PhantomColor, delta);
     }
 
     /// <summary>レールスティンガーを引き絞っている間だけ、矢の飛ぶ向きを線で示す。</summary>
@@ -653,7 +712,7 @@ public partial class FighterView3D : Node3D
         // 1段目の判定が消えたら、2段目の構えへ移る。
         var secondSwing = move.SecondHitbox is not null && time > move.Hitbox.EndTick;
         var hitbox = secondSwing ? move.SecondHitbox!.Value : move.Hitbox;
-        _swing = SwingPose.Get(current.ActiveMove, secondSwing ? 1 : 0);
+        _swing = SwingPose.Get(move, secondSwing ? 1 : 0);
         var progress = _swing.GetProgress(hitbox, time, secondSwing ? move.Hitbox.EndTick : 0f);
         _swordAngle = _swing.GetAngle(progress);
         _swordRollDegrees = _swing.RollDegrees;
@@ -661,7 +720,7 @@ public partial class FighterView3D : Node3D
         if (secondSwing)
         {
             // 1段目を振り切った位置から、頭上を通して大上段へ担ぎ直す。
-            var opening = SwingPose.Get(current.ActiveMove);
+            var opening = SwingPose.Get(move);
             var recover = Mathf.SmoothStep(0f, 1f, Mathf.Clamp((time - move.Hitbox.EndTick) / RecoverTicks, 0f, 1f));
             _swordAngle = Mathf.Lerp(opening.GetAngle(1f), _swordAngle, recover);
             _swordRollDegrees = Mathf.Lerp(opening.RollDegrees, _swordRollDegrees, recover);
@@ -683,14 +742,20 @@ public partial class FighterView3D : Node3D
 
         // 刃先と弧の届く距離を、攻撃判定の先端に合わせる。X系とスキルはさらに大きく描いて重さを見せる。
         _swordScale = Mathf.Clamp(SwingPose.GetReach(hitbox) - SwingHandRadius, 1f, 1.5f) * _swing.SwordScale;
-        if (_giantSword)
+
+        // 幻影の剣は、広がった判定の先端まで伸ばす。斬撃の弧も同じ大きさで描く。
+        var arcHitbox = current.HasPhantomBlade ? CombatBox.ApplyPhantomBlade(hitbox) : hitbox;
+        _swingsPhantom = secondSwing && move.Evolution == SkillEvolution.GiganticSlash;
+        if (_swingsPhantom || current.HasPhantomBlade)
         {
-            // アーマゲドンブレードの剣の大きさのまま振る。
-            _swordScale = Mathf.Max(_swordScale, GiantSwordScale);
+            _phantomScale = Mathf.Clamp(SwingPose.GetReach(arcHitbox) - SwingHandRadius, HeldPhantomScale, MaxPhantomScale);
         }
+
         if (_swing.ShowsArc)
         {
-            _swing.DrawArc(_slash, hitbox, time, progress, hitbox.IsActiveAt(current.MoveTick));
+            // 判定は切っ先より先まで届くが、弧まで伸ばすと剣から離れて見えるので、幻影の剣の切っ先で止める。
+            var arc = current.HasPhantomBlade ? _swing with { MaxArcReach = Mathf.Min(_swing.MaxArcReach, SwingHandRadius + _phantomScale) } : _swing;
+            arc.DrawArc(_slash, arcHitbox, time, progress, hitbox.IsActiveAt(current.MoveTick));
         }
         else
         {
@@ -702,7 +767,7 @@ public partial class FighterView3D : Node3D
         if (showsCross)
         {
             // 溜めている間は1段目の残光を細く残し、溜まるにつれて再び燃え上がらせる。
-            var opening = SwingPose.Get(current.ActiveMove);
+            var opening = SwingPose.Get(move);
             var ember = Charge > 0f ? 0.3f + (0.4f * Charge) : opening.HeldArc;
             (opening with { HeldArc = ember }).DrawArc(_afterSlash, move.Hitbox, time, 1f, hitActive: true);
         }
@@ -737,6 +802,8 @@ public partial class FighterView3D : Node3D
                 },
                 delta);
 
+            _rig.AlignGrip(HeldWeapon.Basis.Y);
+
             // 提げ直すときに飛ばないよう、今の手と武器の向きを覚えておく。
             _leftHandOffset = _rig.GetRestingHand(-1) - resting.LeftHand;
             _rightHandOffset = _rig.GetRestingHand(1) - resting.RightHand;
@@ -753,6 +820,7 @@ public partial class FighterView3D : Node3D
         _rig.ApplyPose(
             resting with { LeftHand = resting.LeftHand + _leftHandOffset, RightHand = resting.RightHand + _rightHandOffset }, delta);
         PlaceHeldWeapon();
+        _rig.AlignGrip(HeldWeapon.Basis.Y);
     }
 
     private Node3D HeldWeapon => Weapon switch
@@ -766,7 +834,7 @@ public partial class FighterView3D : Node3D
     {
         WeaponKind.Bow => HeldBowScale,
         WeaponKind.Staff => 1f,
-        _ => _giantSword ? GiantSwordScale : HeldSwordScale,
+        _ => HeldSwordScale,
     };
 
     /// <summary>提げた武器の向き。走っている間は、腕の振りと腰の弾みに合わせて揺らす。</summary>
@@ -813,7 +881,9 @@ public partial class FighterView3D : Node3D
         };
         if (_grounded || _flipRemaining <= 0f)
         {
-            basis = LiftOffGround(basis, palm, tip * _heldScale, butt * _heldScale);
+            // 幻影の剣を纏っている間は、その切っ先が床へ埋まらない角度まで起こす。
+            var reach = Weapon == WeaponKind.Greatsword ? Mathf.Lerp(_heldScale, Mathf.Max(_phantomScale, _heldScale), _phantomBlade.Power) : _heldScale;
+            basis = LiftOffGround(basis, palm, tip * reach, butt * _heldScale);
         }
 
         HeldWeapon.Transform = new Transform3D(basis.Scaled(Vector3.One * _heldScale), palm - (basis.Y * (gripY * _heldScale)));
@@ -931,6 +1001,10 @@ public partial class FighterView3D : Node3D
         _swordHilt.Transform = new Transform3D(Basis.FromScale(Vector3.One * hilt), Vector3.Up * ChibiBodyMeshes.SwordGripY);
         _swordBlade.Transform = new Transform3D(
             Basis.FromScale(Vector3.One * ((guard - ChibiBodyMeshes.SwordTipY) / GuardToTip)), Vector3.Up * guard);
+
+        // 幻影の剣は、大剣と同じ鍔から生やし、全体の倍率によらず決めた長さまで伸ばす。
+        var phantomTip = ChibiBodyMeshes.SwordGripY - ((GripToGuard + GuardToTip) * _phantomScale / scale);
+        _phantomBlade.Transform = new Transform3D(Basis.FromScale(Vector3.One * ((guard - phantomTip) / GuardToTip)), Vector3.Up * guard);
     }
 
     /// <summary>状態ごとの姿勢に走りの動きと着地の沈み込みを重ね、床に着けた足をリグの座標へ直す。</summary>

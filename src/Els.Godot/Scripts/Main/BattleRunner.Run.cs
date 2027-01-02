@@ -157,6 +157,7 @@ public partial class BattleRunner
         ShowBoss(NodeKind.EliteBoss);
         ResetStage();
         CloseRunOverlays();
+        _skillWindow.ClearRun();
         BattleHud.InRun = false;
         BattleHud.SecondaryWeapon = null;
         BattleHud.Dungeon.RunFloor = null;
@@ -220,12 +221,22 @@ public partial class BattleRunner
 
         BattleHud.SecondaryWeapon = run.Run.SecondaryWeapon;
         BattleHud.Setup(_specs[_localPlayer]);
+
+        // 準備エリアはランの外なので、保存済みの配置をそのまま変えられるようにしておく。
+        if (!_inPrepCamp)
+        {
+            _skillWindow.SetRun(run.Run, _specs[RunRules.Player]);
+        }
     }
 
-    /// <summary>スキル配置の変更を、取ったカードはそのままにして進行中のランへ反映する。</summary>
-    private void RebuildRunRules(RunSnapshot run)
+    /// <summary>スキル配置ウインドウで選んだ習得済みのスキルを、ランの枠に入れる。</summary>
+    private void EquipRunSkill(int slot, int skillIndex)
     {
-        _runRules = new RunRules(Stage.Map, _spec, _runRules.Meta);
+        if (_run is not { } run || _inPrepCamp || !RunSim.EquipSkill(_runRules, run, slot, skillIndex))
+        {
+            return;
+        }
+
         ApplyRunSpecs(run);
         RefreshRestMenu(run);
         RefreshShopMenu(run);
@@ -338,7 +349,7 @@ public partial class BattleRunner
     {
         if (run.Run.IsAwaitingDraft)
         {
-            _draft.Open(run.Run);
+            _draft.Open(run.Run, _specs[RunRules.Player]);
         }
         else if (run.Run.IsAwaitingRoute)
         {
@@ -601,7 +612,7 @@ public partial class BattleRunner
         }
         else
         {
-            _draft.Open(run.Run);
+            _draft.Open(run.Run, _specs[RunRules.Player]);
         }
     }
 
@@ -609,7 +620,7 @@ public partial class BattleRunner
     {
         if (_run is { } run && RunSim.RerollDraft(_runRules, run))
         {
-            _draft.Open(run.Run);
+            _draft.Open(run.Run, _specs[RunRules.Player]);
         }
     }
 
