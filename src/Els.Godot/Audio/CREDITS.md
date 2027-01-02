@@ -31,5 +31,10 @@ ElevenLabs の無料プランで生成した音は商用利用できず、公開
 
 | ファイル | 出典 |
 |---|---|
-| `stage_bgm.mp3`（道中） | Google Flow Music で生成（`gflow-cli`） |
-| `boss_bgm.mp3`（ボス戦） | Google Flow Music で生成（`gflow-cli`） |
+| `stage_bgm.mp3`（道中・朝） | Google Flow Music で生成（`gflow-cli`） |
+| `stage_dusk_bgm.mp3`（道中・黄昏） | Google Flow Music で生成（`gflow-cli`） |
+| `stage_night_bgm.mp3`（道中・月光） | Google Flow Music で生成（`gflow-cli`） |
+| `rest_bgm.mp3`（休憩エリア） | Google Flow Music で生成（`gflow-cli`） |
+| `elite_boss_bgm.mp3`（精鋭ボス戦） | Google Flow Music で生成（`gflow-cli`） |
+| `area_boss_bgm.mp3`（エリアボス戦） | Google Flow Music で生成（`gflow-cli`） |
+| `boss_bgm.mp3`（大型ボス戦・対戦） | Google Flow Music で生成（`gflow-cli`） |

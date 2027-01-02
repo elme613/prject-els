@@ -2,11 +2,12 @@ using Godot;
 
 namespace Els.Game.View;
 
-/// <summary>名前と数値を重ねて描く横長のゲージ。</summary>
+/// <summary>名前と数値を重ねて描く、斜めカットの横長のゲージ。</summary>
 public partial class GaugeBar : Control
 {
     private const int FontSize = 14;
 
+    private readonly SlantedGauge _gauge = new();
     private float _value;
     private float _max = 1f;
     private string _caption = string.Empty;
@@ -26,8 +27,18 @@ public partial class GaugeBar : Control
 
     public Color FillColor { get; init; } = Colors.White;
 
+    /// <summary>右端へ向けて移っていく色。なければ <see cref="FillColor"/> を少し明るくする。</summary>
+    public Color? FillEndColor { get; init; }
+
     /// <summary>この量ごとに目盛り線を引く。0 なら引かない。</summary>
     public float TickInterval { get; init; }
+
+    public override void _Ready()
+    {
+        AddChild(_gauge);
+        _gauge.SetFill(FillColor, FillEndColor ?? FillColor.Lightened(0.3f));
+        ShowRatio();
+    }
 
     public void SetValue(float value, float max)
     {
@@ -39,32 +50,23 @@ public partial class GaugeBar : Control
 
         _value = value;
         _max = max;
+        ShowRatio();
         QueueRedraw();
     }
 
     public override void _Draw()
     {
-        DrawRect(new Rect2(Vector2.Zero, Size), new Color(0.03f, 0.04f, 0.07f, 0.9f));
-        var inner = new Rect2(2f, 2f, Size.X - 4f, Size.Y - 4f);
-        var fill = inner with { Size = new Vector2(inner.Size.X * Mathf.Clamp(_value / _max, 0f, 1f), inner.Size.Y) };
-        DrawRect(fill, FillColor);
-        DrawRect(fill with { Size = new Vector2(fill.Size.X, fill.Size.Y * 0.4f) }, new Color(1f, 1f, 1f, 0.22f));
-        for (var tick = TickInterval; TickInterval > 0f && tick < _max; tick += TickInterval)
-        {
-            var x = inner.Position.X + (inner.Size.X * tick / _max);
-            DrawLine(new Vector2(x, 2f), new Vector2(x, Size.Y - 2f), new Color(0f, 0f, 0f, 0.7f), 2f);
-        }
-
         var font = GetThemeDefaultFont();
-        var baseline = (Size.Y * 0.5f) + (FontSize * 0.36f);
-        DrawText(font, new Vector2(8f, baseline), Caption, HorizontalAlignment.Left);
-        DrawText(font, new Vector2(8f, baseline), $"{_value:0} / {_max:0}", HorizontalAlignment.Right);
+        var margin = SlantedGauge.GetSlant(Size.Y) + 5f;
+        var baseline = new Vector2(margin, (Size.Y * 0.5f) + (FontSize * 0.36f));
+        var width = Size.X - (margin * 2f);
+        HudStyle.DrawText(this, font, baseline, Caption, FontSize, Colors.White);
+        HudStyle.DrawText(this, font, baseline, $"{_value:0} / {_max:0}", FontSize, Colors.White, HorizontalAlignment.Right, width);
     }
 
-    private void DrawText(Font font, Vector2 position, string text, HorizontalAlignment alignment)
+    private void ShowRatio()
     {
-        var width = Size.X - 16f;
-        DrawStringOutline(font, position, text, alignment, width, FontSize, 5, new Color(0f, 0f, 0f, 0.85f));
-        DrawString(font, position, text, alignment, width, FontSize);
+        _gauge.SetRatio(Mathf.Clamp(_value / _max, 0f, 1f));
+        _gauge.SetTick(TickInterval / _max);
     }
 }

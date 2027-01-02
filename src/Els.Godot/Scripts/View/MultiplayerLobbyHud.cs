@@ -513,7 +513,7 @@ public partial class MultiplayerLobbyHud : CanvasLayer
         corner.GrowHorizontal = Control.GrowDirection.Begin;
         corner.GrowVertical = Control.GrowDirection.Begin;
         _toast = AddCornerLabel(corner, 16, HighlightColor);
-        _hint = AddCornerLabel(corner, 13, HintColor with { A = 0.8f });
+        _hint = AddCornerLabel(corner, 13, Colors.White);
         _toast.Visible = false;
     }
 
@@ -521,9 +521,7 @@ public partial class MultiplayerLobbyHud : CanvasLayer
     {
         var label = OptionsHud.AddLabel(parent, "", fontSize);
         label.HorizontalAlignment = HorizontalAlignment.Right;
-        label.Modulate = color;
-        label.AddThemeConstantOverride("outline_size", 5);
-        label.AddThemeColorOverride("font_outline_color", new Color(0f, 0f, 0f, 0.8f));
+        HudStyle.ApplyText(label, fontSize, color);
         return label;
     }
 

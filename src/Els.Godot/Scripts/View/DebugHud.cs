@@ -13,6 +13,7 @@ public partial class DebugHud : CanvasLayer
 
     /// <summary>文字の幅。画面上中央のボスHPバーに重ならない広さにし、長い行は折り返す。</summary>
     private const float TextWidth = 280f;
+    private const float CoinPanelHeight = 42f;
 
     private Label _label = null!;
     private Button _infiniteButton = null!;
@@ -28,6 +29,10 @@ public partial class DebugHud : CanvasLayer
         panel.AddThemeStyleboxOverride("panel", ViewParts.CreatePanelStyle());
         AddChild(panel);
         panel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.TopRight, Control.LayoutPresetMode.Minsize, 12);
+
+        // 右上の角は、ラン中のコイン表示に空けておく。
+        panel.OffsetTop += CoinPanelHeight;
+        panel.OffsetBottom += CoinPanelHeight;
         panel.GrowHorizontal = Control.GrowDirection.Begin;
 
         // 操作部は、行数の変わる文字より上に置いて位置を固定する。

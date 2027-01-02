@@ -13,13 +13,13 @@ public partial class BattleHud : CanvasLayer
     private const float FlashAlpha = 0.34f;
     private const float FlashSharpness = 11f;
 
-    /// <summary>左上のHUDの、画面端からの余白・ゲージの幅・スキル枠の間隔。ボスHPバー（画面中央から左右320px）の左に収める。</summary>
-    private const float StatusMargin = 10f;
-    private const float GaugeWidth = 282f;
-    private const int SlotGap = 6;
+    /// <summary>左上のHUDの、画面端からの余白・ゲージの幅・スキル枠の間隔。横1280でも、画面中央のボスHPバーの左に収める。</summary>
+    private const float StatusMargin = 14f;
+    private const float GaugeWidth = 336f;
+    private const int SlotGap = 8;
+    private const int BadgeGap = 6;
 
-    /// <summary>スキル枠1つの大きさ。4つと間隔で、ちょうどゲージの幅になる。</summary>
-    private static readonly Vector2 SlotSize = new((GaugeWidth - (SlotGap * (SkillTable.SlotCount - 1))) / SkillTable.SlotCount, 66f);
+    private static readonly Vector2 SlotSize = new(64f, 64f);
 
     /// <summary>スキル枠に表示するキーと、操作方式の名前。<see cref="SetKeyLabels"/> で切り替わる。</summary>
     private string[] _slotKeys = ["", "", "", ""];
@@ -37,6 +37,8 @@ public partial class BattleHud : CanvasLayer
     private Label _weaponLabel = null!;
     private HBoxContainer _slotRow = null!;
     private VBoxContainer _build = null!;
+    private PanelContainer _coinPanel = null!;
+    private Label _coins = null!;
 
     /// <summary>ダンジョンの進行・ボスHP・結果の表示。</summary>
     public DungeonHud Dungeon { get; private set; } = null!;
@@ -46,6 +48,9 @@ public partial class BattleHud : CanvasLayer
 
     /// <summary>ラン中か。武器は出撃したときのまま変えられない。変えたら <see cref="Setup"/> を呼び直す。</summary>
     public bool InRun { get; set; }
+
+    /// <summary>休憩マップで選んだ、2つ目の職業の武器。未転職なら null。変えたら <see cref="Setup"/> を呼び直す。</summary>
+    public WeaponKind? SecondaryWeapon { get; set; }
 
     /// <summary>オンラインの試合中か。変えたら <see cref="Setup"/> を呼び直す。</summary>
     public bool InMatch { get; set; }
@@ -62,6 +67,7 @@ public partial class BattleHud : CanvasLayer
         _flash.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
         Match = new MatchHud { Name = "Match" };
         BuildStatusPanel();
+        BuildCoinPanel();
         Dungeon = new DungeonHud { Name = "Dungeon" };
         AddChild(Dungeon);
         AddChild(Match);
@@ -71,7 +77,8 @@ public partial class BattleHud : CanvasLayer
     public void Setup(FighterSpec spec)
     {
         // 試合中は武器も敵AIも変えられないので、切り替えの案内を出さない。
-        _weaponLabel.Text = $"職業 : {ViewParts.GetWeaponName(spec.Weapon)}{(InMatch || InRun ? "" : "   [1]ナイト  [2]アーチャー  [3]メイジ")}";
+        var className = SecondaryWeapon is { } secondary ? DualClassCatalog.Get(spec.Weapon, secondary).DisplayName : ViewParts.GetWeaponName(spec.Weapon);
+        _weaponLabel.Text = $"職業 : {className}{(InMatch || InRun ? "" : "   [1]ナイト  [2]アーチャー  [3]メイジ")}";
         _aiLabel.Visible = !InMatch;
         foreach (var child in _slotRow.GetChildren())
         {
@@ -97,8 +104,9 @@ public partial class BattleHud : CanvasLayer
                 TooltipText = SkillIcons.Tooltip(skill),
                 MpCost = skill.MpCost,
                 CooldownTicks = skill.CooldownTicks,
+                UpgradeLevel = spec.Build.GetSkillLevel(i),
                 Accent = SwingPose.Get(skill.MoveId).Color,
-                FrameColor = SkillIcons.FrameColor(skill),
+                FrameColor = SkillIcons.IsFreezeSkill(skill) ? HudStyle.Champagne : HudStyle.Aqua,
                 CustomMinimumSize = SlotSize,
             };
             _slotRow.AddChild(slot);
@@ -139,12 +147,16 @@ public partial class BattleHud : CanvasLayer
             _mpGainBadge.Text = $"MP回収 ×{FighterState.MpGainBuffScale:0}  {seconds}秒";
         }
 
+        _coinPanel.Visible = InRun;
         ShowEnemyAi(aiEnabled);
         var target = CurtainAlpha * skillFocus;
         _curtain.Color = _curtain.Color with { A = Mathf.Lerp(_curtain.Color.A, target, ViewParts.Damp(target > _curtain.Color.A ? 40f : 12f, delta)) };
         _flash.Color = _flash.Color with { A = Mathf.Lerp(_flash.Color.A, 0f, ViewParts.Damp(FlashSharpness, delta)) };
         _flash.Visible = _flash.Color.A > 0.005f;
     }
+
+    /// <summary>画面右上の、このランで持っているコインの枚数を変える。<see cref="InRun"/> の間だけ見える。</summary>
+    public void ShowCoins(int coins) => _coins.Text = coins.ToString();
 
     /// <summary>このランで取った強化カードの一覧を出す。1枚もなければ何も出さない。</summary>
     public void ShowBuild(in UpgradeStackCounts cards)
@@ -164,22 +176,14 @@ public partial class BattleHud : CanvasLayer
             }
 
             var color = ViewParts.GetRarityColor(card.Rarity);
-            var style = new StyleBoxFlat
-            {
-                BgColor = new Color(0.05f, 0.07f, 0.12f, 0.78f), BorderColor = color, BorderWidthLeft = 4, ContentMarginLeft = 10f, ContentMarginRight = 10f,
-                ContentMarginTop = 1f, ContentMarginBottom = 1f,
-            };
-            style.SetCornerRadiusAll(4);
             var label = new Label
             {
                 Text = count > 1 ? $"{card.DisplayName} ×{count}" : card.DisplayName,
-                Modulate = Colors.White,
                 SizeFlagsHorizontal = Control.SizeFlags.ShrinkBegin,
                 TooltipText = card.Description,
             };
-            label.AddThemeFontSizeOverride("font_size", 13);
-            label.AddThemeColorOverride("font_color", color.Lightened(0.35f));
-            label.AddThemeStyleboxOverride("normal", style);
+            HudStyle.ApplyText(label, 12, color.Lightened(0.55f));
+            label.AddThemeStyleboxOverride("normal", HudStyle.CreatePill(color, verticalMargin: 1f));
             _build.AddChild(label);
         }
     }
@@ -197,7 +201,7 @@ public partial class BattleHud : CanvasLayer
 
         _shownAi = enabled;
         _aiLabel.Text = $"敵AI : {(enabled ? "ON（実戦）" : "OFF（練習カカシ）")}   [B] 切替";
-        _aiLabel.Modulate = enabled ? new Color("ffb0a0") : new Color("b8e0b8");
+        _aiLabel.Modulate = enabled ? new Color("ffd2c6") : Colors.White;
     }
 
     /// <summary>スキルが炸裂した瞬間、画面を技の色で一瞬だけ染める。</summary>
@@ -212,68 +216,80 @@ public partial class BattleHud : CanvasLayer
     private void BuildStatusPanel()
     {
         var status = new VBoxContainer { Name = "Status", Position = new Vector2(StatusMargin, StatusMargin), MouseFilter = Control.MouseFilterEnum.Ignore };
-        status.AddThemeConstantOverride("separation", 5);
+        status.AddThemeConstantOverride("separation", 8);
         AddChild(status);
 
-        var style = ViewParts.CreatePanelStyle();
-        style.SetContentMarginAll(8f);
-        var panel = new PanelContainer { Name = "Panel", MouseFilter = Control.MouseFilterEnum.Ignore };
-        panel.AddThemeStyleboxOverride("panel", style);
-        status.AddChild(panel);
-        var rows = new VBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
-        rows.AddThemeConstantOverride("separation", 5);
-        panel.AddChild(rows);
-
-        _hp = new GaugeBar { Name = "Hp", Caption = "HP", FillColor = new Color("35c46a"), CustomMinimumSize = new Vector2(GaugeWidth, 24f) };
+        // 下地の板は敷かず、ゲージと枠を3Dの背景に直接浮かべる。バッジで列が広がっても、ゲージの幅は変えない。
+        _hp = new GaugeBar
+        {
+            Name = "Hp", Caption = "HP", FillColor = new Color("2fbd85"), FillEndColor = new Color("86e8b4"), CustomMinimumSize = new Vector2(GaugeWidth, 20f),
+        };
         _mp = new GaugeBar
         {
-            Name = "Mp", Caption = "MP", FillColor = new Color("2f86ff"), TickInterval = 100f, CustomMinimumSize = new Vector2(GaugeWidth, 20f),
+            Name = "Mp", Caption = "MP", FillColor = new Color("3a93e6"), FillEndColor = new Color("7cdcf2"), TickInterval = 100f,
+            CustomMinimumSize = new Vector2(GaugeWidth, 20f),
         };
-        rows.AddChild(_hp);
-        rows.AddChild(_mp);
+        var playerBars = Match.CreatePlayerBars(GaugeWidth);
+        _hp.SizeFlagsHorizontal = _mp.SizeFlagsHorizontal = playerBars.SizeFlagsHorizontal = Control.SizeFlags.ShrinkBegin;
+        status.AddChild(_hp);
+        status.AddChild(_mp);
 
         _slotRow = new HBoxContainer { CustomMinimumSize = new Vector2(0f, SlotSize.Y), MouseFilter = Control.MouseFilterEnum.Ignore };
         _slotRow.AddThemeConstantOverride("separation", SlotGap);
-        rows.AddChild(_slotRow);
+        status.AddChild(_slotRow);
 
         var notes = new VBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
-        notes.AddThemeConstantOverride("separation", -2);
-        rows.AddChild(notes);
-        _weaponLabel = AddNote(notes, new Color("ffe9a8"));
-        _aiLabel = AddNote(notes, Colors.White);
-        _helpLabel = AddNote(notes, new Color("c8d2e0"));
+        notes.AddThemeConstantOverride("separation", -1);
+        status.AddChild(notes);
+        _weaponLabel = AddNote(notes);
+        _aiLabel = AddNote(notes);
+        _helpLabel = AddNote(notes);
 
-        status.AddChild(Match.CreatePlayerBars(GaugeWidth));
+        status.AddChild(playerBars);
 
-        // 出入りしても上のパネルが動かないよう、状態のバッジはパネルの下に並べる。
+        // 出入りしても上の表示が動かないよう、状態のバッジは下に並べる。
         var badges = new HBoxContainer { Name = "Badges", MouseFilter = Control.MouseFilterEnum.Ignore };
-        badges.AddThemeConstantOverride("separation", SlotGap);
+        badges.AddThemeConstantOverride("separation", BadgeGap);
         status.AddChild(badges);
-        _meditationBadge = AddBadge(badges, "集中モード", new Color("1c7fa6"));
-        _mpGainBadge = AddBadge(badges, string.Empty, new Color("2b52c8"));
-        _trainingBadge = AddBadge(badges, "トレーニングモード（Rキーで出撃）", new Color("1c7fa6"));
+        _meditationBadge = AddBadge(badges, "集中モード", HudStyle.Aqua);
+        _mpGainBadge = AddBadge(badges, string.Empty, new Color("8fbcff"));
+        _trainingBadge = AddBadge(badges, "トレーニングモード（Rキーで出撃）", HudStyle.Champagne);
         _trainingBadge.Visible = false;
         _build = new VBoxContainer { Name = "Build", MouseFilter = Control.MouseFilterEnum.Ignore };
         _build.AddThemeConstantOverride("separation", 3);
         status.AddChild(_build);
     }
 
-    private static Label AddNote(Control parent, Color color)
+    /// <summary>画面右上のコイン。戦闘の邪魔をしないよう、小さなピルに収め、桁が増えたら左へ伸ばす。</summary>
+    private void BuildCoinPanel()
     {
-        var label = new Label { Modulate = color };
-        label.AddThemeFontSizeOverride("font_size", 11);
+        _coinPanel = new PanelContainer { Name = "Coins", Visible = false, MouseFilter = Control.MouseFilterEnum.Ignore };
+        _coinPanel.AddThemeStyleboxOverride("panel", HudStyle.CreatePill(HudStyle.Champagne, horizontalMargin: 12f, verticalMargin: 3f));
+        AddChild(_coinPanel);
+        _coinPanel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.TopRight, Control.LayoutPresetMode.Minsize, (int)StatusMargin);
+        _coinPanel.GrowHorizontal = Control.GrowDirection.Begin;
+        var row = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        row.AddThemeConstantOverride("separation", 7);
+        _coinPanel.AddChild(row);
+        row.AddChild(CoinIcon.Create(22f));
+        _coins = new Label { Text = "0", MouseFilter = Control.MouseFilterEnum.Ignore };
+        HudStyle.ApplyText(_coins, 20, CoinIcon.TextColor);
+        row.AddChild(_coins);
+    }
+
+    private static Label AddNote(Control parent)
+    {
+        var label = new Label();
+        HudStyle.ApplyText(label, 12, Colors.White);
         parent.AddChild(label);
         return label;
     }
 
-    private static Label AddBadge(Control parent, string text, Color color)
+    private static Label AddBadge(Control parent, string text, Color accent)
     {
-        var style = new StyleBoxFlat { BgColor = color with { A = 0.9f }, BorderColor = color.Lightened(0.5f), ContentMarginLeft = 8f, ContentMarginRight = 8f };
-        style.SetBorderWidthAll(1);
-        style.SetCornerRadiusAll(5);
         var label = new Label { Text = text, Visible = false };
-        label.AddThemeFontSizeOverride("font_size", 12);
-        label.AddThemeStyleboxOverride("normal", style);
+        HudStyle.ApplyText(label, 12, accent.Lightened(0.6f));
+        label.AddThemeStyleboxOverride("normal", HudStyle.CreatePill(accent));
         parent.AddChild(label);
         return label;
     }

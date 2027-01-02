@@ -1,4 +1,5 @@
 using System;
+using Els.Game.View;
 using Els.Sim;
 using Godot;
 
@@ -40,6 +41,7 @@ public partial class RouteSelectOverlay : CanvasLayer
     private Label _world = null!;
     private Label _title = null!;
     private Label _hp = null!;
+    private Label _coins = null!;
     private Label _shards = null!;
     private RouteMapCanvas _map = null!;
     private ScrollContainer _scroll = null!;
@@ -126,6 +128,7 @@ public partial class RouteSelectOverlay : CanvasLayer
         _title.Text = $"STAGE {run.Chapter}-{run.Stage + 1}  進路選択";
         _hp.Text = $"HP  {hp} / {maxHp}";
         _hp.AddThemeColorOverride("font_color", hp * 10 <= maxHp * 3 ? MenuUi.Warning : MenuUi.Good);
+        _coins.Text = $"コイン  {run.Coins}";
         _shards.Text = run.BonusShards > 0 ? $"シャード  ◆ {shards}（＋このラン {run.BonusShards}）" : $"シャード  ◆ {shards}";
         _map.Build(run);
         _grab = null;
@@ -314,6 +317,8 @@ public partial class RouteSelectOverlay : CanvasLayer
         _world = MenuUi.AddLabel(titles, "", 15, Faded);
         _title = MenuUi.AddLabel(titles, "", 28, MenuUi.Gold);
         _hp = AddChip(head);
+        _coins = AddChip(head);
+        _coins.AddThemeColorOverride("font_color", CoinIcon.TextColor);
         _shards = AddChip(head);
         _shards.AddThemeColorOverride("font_color", new Color("9fe8ff"));
     }

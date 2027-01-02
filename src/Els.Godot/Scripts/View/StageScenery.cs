@@ -18,6 +18,9 @@ internal sealed class StageScenery
     /// <summary>ラインの両端より外側へ、地面を延ばす長さ。</summary>
     private const float Overhang = 26f;
 
+    /// <summary>地面の断面のうち、キャラクターの通る帯の番号。</summary>
+    private const int PathBand = 5;
+
     /// <summary>石畳の目地の深さ。</summary>
     private const float GroutDepth = 0.05f;
 
@@ -31,6 +34,7 @@ internal sealed class StageScenery
     private const float AltarLateral = -7f;
 
     private static readonly Color Soil = new("94745a");
+    private static readonly Color CampSoil = new("a58a68");
     private static readonly Color Rock = new("a4917a");
     private static readonly Color[] Flags = [new("b7a286"), new("a8967b"), new("c0ab8b"), new("a1957d")];
     private static readonly Color[] SanctuaryFlags = [new("bfb5a0"), new("b0a895"), new("c9bea6"), new("a7a292")];
@@ -68,7 +72,7 @@ internal sealed class StageScenery
         _detail = new Random(seed ^ 0x3C6E);
         _theme = stage.Theme;
         _archetype = archetype;
-        _density = archetype is { } kind ? SceneryDensity.Get(kind) : SceneryDensity.Default;
+        _density = stage.IsRestCamp ? SceneryDensity.RestCamp : archetype is { } kind ? SceneryDensity.Get(kind) : SceneryDensity.Default;
         _glow = CrystalShader.CreateMaterial(_theme);
         _paint = SceneryShader.CreateMaterial(_theme, colorDepth: 1.22f, moss: 1f);
         _backgroundPaint = SceneryShader.CreateMaterial(_theme, colorDepth: 1.31f);
@@ -78,10 +82,15 @@ internal sealed class StageScenery
     {
         BuildTerrain();
         BuildCliffDetails();
-        BuildFlagstones();
         BuildForest();
-        BuildRuins();
-        BuildSanctuary();
+        if (!_stage.IsRestCamp)
+        {
+            // 休憩マップとショップには石畳も遺跡も置かず、土と草の広場にする。
+            BuildFlagstones();
+            BuildRuins();
+            BuildSanctuary();
+        }
+
         BuildUndergrowth();
         BuildEnds();
         new StageAtmosphere(_stage, _root, _seed).Build();
@@ -129,6 +138,10 @@ internal sealed class StageScenery
     {
         var b = new LowPolyMeshBuilder(11 ^ _seed) { ValueJitter = 0.075f, HueJitter = 0.015f };
         ReadOnlySpan<float> backs = [-4.4f, -6f, -8f, -10.5f, -13.5f, -17f];
+
+        // 石畳のない休憩マップとショップでは、土の面そのものを本床の高さに揃える。
+        var camp = _stage.IsRestCamp;
+        var bedDepth = camp ? 0f : GroutDepth;
         var sections = new List<Vector3[]>();
         foreach (var s in GetTerrainStations())
         {
@@ -139,9 +152,9 @@ internal sealed class StageScenery
                 AtGround(s, _near - 0.2f + Scatter(0.2f), -3f + Scatter(0.25f)),
                 AtGround(s, _near + 0.12f + Scatter(0.12f), -1.35f + Scatter(0.2f)),
                 AtGround(s, _near + 0.06f + Scatter(0.06f), -0.34f + Scatter(0.1f)),
-                AtGround(s, _near + 0.05f, -0.03f - GroutDepth),
-                AtGround(s, _near - 0.03f, -GroutDepth),
-                AtGround(s, PathFar, -GroutDepth),
+                AtGround(s, _near + 0.05f, -0.03f - bedDepth),
+                AtGround(s, _near - 0.03f, -bedDepth),
+                AtGround(s, PathFar, -bedDepth),
                 AtGround(s, PathFar - 0.25f, 0.05f + Scatter(0.03f)),
             };
             foreach (var lateral in backs)
@@ -156,8 +169,10 @@ internal sealed class StageScenery
         {
             for (var j = 0; j + 1 < sections[i].Length; j++)
             {
-                b.Surface = GetTerrainSurface(j);
-                b.Quad(sections[i][j], sections[i + 1][j], sections[i + 1][j + 1], sections[i][j + 1], GetTerrainColor(j), ((i + j) & 1) == 0);
+                var trodden = camp && j == PathBand;
+                b.Surface = trodden ? SurfaceKind.Soil : GetTerrainSurface(j);
+                b.Quad(
+                    sections[i][j], sections[i + 1][j], sections[i + 1][j + 1], sections[i][j + 1], trodden ? CampSoil : GetTerrainColor(j), ((i + j) & 1) == 0);
             }
         }
 
@@ -542,9 +557,14 @@ internal sealed class StageScenery
         Mesh[] trees = [.. Build(5, i => SceneryMeshes.BuildTree(100 + i)), .. Build(3, i => SceneryMeshes.BuildConifer(120 + i))];
         for (var s = -14f; s < _stage.Length + 24f; s += _density.TreeStep)
         {
+            if (_stage.IsRestCamp && s is > RestCamp3D.MoonGapMinS and < RestCamp3D.MoonGapMaxS)
+            {
+                continue;
+            }
+
             // 奥ほど大きく密に植え、祭壇の周りは空けて広場にする。
             var lateral = -Range(_density.TreeNear, _density.TreeFar);
-            if (s > SanctuaryS && s < _stage.Length + 1f && lateral > -10f)
+            if (!_stage.IsRestCamp && s > SanctuaryS && s < _stage.Length + 1f && lateral > -10f)
             {
                 lateral = -Range(10f, 13f);
             }

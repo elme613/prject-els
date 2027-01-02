@@ -10,7 +10,7 @@ using Godot;
 namespace Els.Game.Flow;
 
 /// <summary>
-/// 起動してから終わるまで常駐し、タイトル・拠点・ステージをフェードで切り替える。
+/// 起動してから終わるまで常駐し、タイトルとステージをフェードで切り替える。
 /// セーブデータとBGMはここが1つだけ持ち、各画面へ渡す。ステージ中のオプションは、ステージ側が自分で出す。
 /// </summary>
 public partial class AppRoot : Node
@@ -25,17 +25,18 @@ public partial class AppRoot : Node
     private BattleAudio _audio = null!;
     private ScreenFader _fader = null!;
 
-    /// <summary>タイトルと拠点の背景と、その間だけ使うオプション。ステージ中は null。</summary>
+    /// <summary>タイトルの背景と、その間だけ使うオプション。ステージ中は null。</summary>
     private Showcase3D? _showcase;
     private OptionsHud? _options;
     private UpdateHud? _update;
 
-    /// <summary>今の画面（<see cref="TitleScreen"/>・<see cref="HubScreen"/>・<see cref="BattleRunner"/>）。</summary>
+    /// <summary>今の画面（<see cref="TitleScreen"/>・<see cref="BattleRunner"/>）。</summary>
     private Node? _screen;
 
     public override void _Ready()
     {
         _gameOptions.Load();
+        DisplaySettings.ApplyAtStartup(GetWindow(), _gameOptions);
         _save = SaveManager.Load(_gameOptions);
         _audio = new BattleAudio { Name = "Audio" };
         AddChild(_audio);
@@ -52,35 +53,25 @@ public partial class AppRoot : Node
         PrepareMenu();
         _showcase!.SetView(0.42f, 5.2f, 0.98f);
         _showcase.Face(14f);
-        var title = new TitleScreen { Name = "Title", HasSave = _save.HasSave, IsBlocked = () => _fader.IsBusy || _options is { Visible: true } || _update is { Visible: true } };
-        title.StartRequested += () => _fader.Run(ShowHub);
+        var title = new TitleScreen { Name = "Title", IsBlocked = () => _fader.IsBusy || _options is { Visible: true } || _update is { Visible: true } };
+        title.SoloRequested += () => _fader.Run(() => ShowStage(StageLaunch.PrepCamp));
+        title.MultiplayerRequested += () => _fader.Run(() => ShowStage(StageLaunch.Online));
         title.OptionsRequested += () => _options?.SetOpen(true);
         title.QuitRequested += () => GetTree().Quit();
         SetScreen(title);
     }
 
-    private void ShowHub()
+    private void ShowStage(StageLaunch launch)
     {
-        PrepareMenu();
         if (!_save.HasSave)
         {
             // 初回にランダムで決まった見た目を、ここで確定させる。
             _save.Save();
         }
 
-        _showcase!.SetView(-0.5f, 4.7f, 0.86f);
-        var hub = new HubScreen { Name = "Hub", Save = _save, Showcase = _showcase };
-        hub.RunRequested += () => _fader.Run(() => ShowStage(StageLaunch.Run));
-        hub.TrainingRequested += () => _fader.Run(() => ShowStage(StageLaunch.Training));
-        hub.OnlineRequested += () => _fader.Run(() => ShowStage(StageLaunch.Online));
-        hub.OptionsRequested += () => _options?.SetOpen(true);
-        hub.TitleRequested += () => _fader.Run(ShowTitle);
-        SetScreen(hub);
-    }
-
-    private void ShowStage(StageLaunch launch)
-    {
+        // 前のステージがオプションを開いたまま終わると、ツリーが止まったままになる。
         FreeNow(ref _screen);
+        GetTree().Paused = false;
         FreeNow(ref _options);
         FreeNow(ref _showcase);
         var stage = ResourceLoader.Load<PackedScene>(StageScene).Instantiate<BattleRunner>();
@@ -90,7 +81,8 @@ public partial class AppRoot : Node
         stage.Audio = _audio;
         stage.Save = _save;
         stage.Launch = launch;
-        stage.ReturnRequested += () => _fader.Run(ShowHub);
+        stage.ReturnRequested += () => _fader.Run(() => ShowStage(StageLaunch.PrepCamp));
+        stage.TitleRequested += () => _fader.Run(ShowTitle);
         _audio.Calm = false;
         SetScreen(stage);
     }
@@ -102,7 +94,7 @@ public partial class AppRoot : Node
         AddChild(screen);
     }
 
-    /// <summary>タイトルと拠点で共通の、背景・オプション・BGMを用意する。</summary>
+    /// <summary>タイトルの、背景・オプション・BGMを用意する。</summary>
     private void PrepareMenu()
     {
         // ステージがオプションを開いたまま終わると、ツリーが止まったままになる。
@@ -118,7 +110,7 @@ public partial class AppRoot : Node
         }
 
         _audio.Calm = true;
-        _audio.PlayBgm(BgmTrack.Stage);
+        _audio.PlayBgm(BgmTrack.StageMorning);
     }
 
     /// <summary>シグナルの処理が終わった後に呼ばれるので、画面をその場で解放してよい。次の画面のカメラや入力と重ならないようにする。</summary>
@@ -143,6 +135,7 @@ public partial class AppRoot : Node
         _options = options;
         AddChild(options);
         options.Setup(bindings, _gameOptions.BgmVolume, _gameOptions.SeVolume, _gameOptions.Muted);
+        options.SetDisplay(_gameOptions);
         options.HideTraining();
         options.SetWeapon(_save.Weapon);
         options.SetUnlocks(_save.Unlocks, _save.UnlockAllCosmetics);
@@ -155,6 +148,10 @@ public partial class AppRoot : Node
             Change(o => o.Muted = !o.Muted);
             options.SetMuted(_gameOptions.Muted);
         };
+        options.DisplayModeChanged += mode => ChangeDisplay(o => o.DisplayMode = mode);
+        options.ResolutionChanged += size => ChangeDisplay(o => (o.ResolutionWidth, o.ResolutionHeight) = (size.X, size.Y));
+        options.GraphicsQualityChanged += quality => ChangeDisplay(o => o.GraphicsQuality = quality);
+        options.VSyncChanged += on => ChangeDisplay(o => o.VSync = on);
         options.ZeroCooldownsChanged += on => Change(o => o.ZeroCooldowns = on);
         options.InfiniteHpMpChanged += on => Change(o => o.InfiniteHpMp = on);
         options.EnemyAiChanged += on => Change(o => o.EnemyAiEnabled = on);
@@ -177,7 +174,7 @@ public partial class AppRoot : Node
             ApplyPlayer();
         };
 
-        // 拠点で変えた武器と見た目を、開いたときに反映する。
+        // 今の武器と見た目を、開いたときに反映する。
         options.OpenChanged += open =>
         {
             if (open)
@@ -198,6 +195,13 @@ public partial class AppRoot : Node
         _gameOptions.Save();
     }
 
+    private void ChangeDisplay(Action<GameOptions> change)
+    {
+        change(_gameOptions);
+        DisplaySettings.Apply(GetWindow(), _gameOptions);
+        _gameOptions.Save();
+    }
+
     private void ApplyAudio()
     {
         _audio.BgmVolume = _gameOptions.BgmVolume;
@@ -205,13 +209,12 @@ public partial class AppRoot : Node
         _audio.Muted = _gameOptions.Muted;
     }
 
-    /// <summary>オプションで変えた武器と見た目を、保存して背景と拠点へ反映する。</summary>
+    /// <summary>オプションで変えた武器と見た目を、保存して背景へ反映する。</summary>
     private void ApplyPlayer()
     {
         _save.Save();
         _showcase?.SetWeapon(_save.Weapon);
         _showcase?.SetAppearance(_save.Appearance);
-        (_screen as HubScreen)?.Refresh();
     }
 
     // --- 更新の確認 ---

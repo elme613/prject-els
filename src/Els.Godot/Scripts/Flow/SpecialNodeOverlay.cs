@@ -4,7 +4,7 @@ using Godot;
 
 namespace Els.Game.Flow;
 
-/// <summary>休憩・イベント・ショップに入ったときに開く、仮の画面。先へ進む操作は <see cref="Completed"/> で伝えるだけで、ランの状態は変えない。</summary>
+/// <summary>イベントに入ったときに開く、仮の画面。先へ進む操作は <see cref="Completed"/> で伝えるだけで、ランの状態は変えない。</summary>
 public partial class SpecialNodeOverlay : CanvasLayer
 {
     /// <summary>戦闘のHUDより手前、オプションやロビーより奥に出す。</summary>
@@ -61,12 +61,7 @@ public partial class SpecialNodeOverlay : CanvasLayer
         AddStat(card, "所持シャード", run.BonusShards > 0 ? $"◆ {shards}（＋このラン {run.BonusShards}）" : $"◆ {shards}");
         card.AddChild(new HSeparator());
         AddStat(card, "仮効果", look.Effect, look.Color.Lightened(0.35f));
-        AddStat(card, "", run.Node switch
-        {
-            NodeKind.Rest => $"進むと HP {hp} → {maxHp}、MPとスキルの再使用待ちも全快",
-            NodeKind.Event => $"進むと、ラン終了時の報酬に ◆ {RunRules.EventShards} を加算",
-            _ => "まだ何も購入できません",
-        }, MenuUi.Hint);
+        AddStat(card, "", $"進むと、ラン終了時の報酬に ◆ {RunRules.EventShards} を加算", MenuUi.Hint);
 
         var next = MenuUi.AddButton(rows, "次のステージへ進む", 22, new Vector2(320f, 58f), look.Color.Darkened(0.15f), Complete);
         next.SizeFlagsHorizontal = Control.SizeFlags.ShrinkCenter;

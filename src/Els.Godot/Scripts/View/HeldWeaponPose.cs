@@ -22,7 +22,7 @@ internal readonly record struct HeldWeaponPose(float Degrees, float Outward, flo
         _ => GetSword(state),
     };
 
-    /// <summary>タイトルと拠点では、正面からも武器の形が見えるよう外へ開いて持つ。</summary>
+    /// <summary>タイトルと準備エリアのメニューでは、正面からも武器の形が見えるよう外へ開いて持つ。</summary>
     public static HeldWeaponPose GetShowcase(WeaponKind weapon) => weapon switch
     {
         WeaponKind.Bow => new(235f, -10f, 40f),

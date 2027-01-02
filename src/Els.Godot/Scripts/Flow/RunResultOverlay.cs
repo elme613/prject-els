@@ -72,7 +72,7 @@ public partial class RunResultOverlay : CanvasLayer
 
         var buttons = MenuUi.AddRow(rows, 18);
         buttons.Alignment = BoxContainer.AlignmentMode.Center;
-        MenuUi.AddButton(buttons, "拠点へ戻る", 22, new Vector2(240f, 56f), new Color("4a90d9"), () => ReturnRequested?.Invoke());
+        MenuUi.AddButton(buttons, "準備エリアへ戻る", 22, new Vector2(240f, 56f), new Color("4a90d9"), () => ReturnRequested?.Invoke());
         MenuUi.AddButton(buttons, "もう一度出撃", 22, new Vector2(240f, 56f), new Color("e08a2e"), () => RetryRequested?.Invoke());
     }
 

@@ -22,3 +22,5 @@ Thumbs.db
 
 # Godot generated solution (tracked one is root ProjectEls.sln)
 src/Els.Godot/*.sln
+# Local secrets written by `elevenlabs onboard`
+/.env

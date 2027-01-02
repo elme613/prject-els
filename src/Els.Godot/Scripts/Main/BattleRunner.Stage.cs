@@ -81,7 +81,7 @@ public partial class BattleRunner
             {
                 amount = Mathf.Clamp((run.Run.PhaseTicks - 1 + alpha - WarpOutTick) / (RunRules.WipeoutTicks - WarpOutTick), 0f, 1f);
             }
-            else if (run.Run.IsPaused)
+            else if (run.Run.IsPaused && !IsInFreeArea)
             {
                 // カードや行き先の選択中と特殊ノードの中では、次の戦闘が始まるまで姿を消したまま待つ。
                 amount = 1f;
@@ -109,6 +109,7 @@ public partial class BattleRunner
         {
             NodeKind.LargeBoss => (_bosses[1], DungeonHud.LargeBossName, "大型ボス"),
             NodeKind.AreaBoss => (_bosses[2], DungeonHud.AreaBossName, "エリアボス"),
+            NodeKind.Rest => (_bosses[3], "大型カカシ", null),
             NodeKind.EliteBoss when _run is not null => (_bosses[0], DungeonHud.EliteBossName, "精鋭ボス"),
             _ => (_bosses[0], DungeonHud.EliteBossName, null),
         };
@@ -165,6 +166,8 @@ public partial class BattleRunner
         }
 
         _options.AddRunJump("エリアボス", () => JumpToStage(0, 0, isAreaBoss: true));
+        _options.AddRunJump("休憩マップ", () => JumpToSpecialNode(NodeKind.Rest));
+        _options.AddRunJump("ショップ", () => JumpToSpecialNode(NodeKind.Shop));
         _options.AddRunJump("次ステージへ", () =>
         {
             if (_run is { } run)
@@ -177,7 +180,7 @@ public partial class BattleRunner
         {
             if (open)
             {
-                _options.ShowRunJumps(_run is { Run.IsFinished: false });
+                _options.ShowRunJumps(_run is { Run.IsFinished: false } && !_inPrepCamp);
             }
         };
     }

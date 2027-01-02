@@ -8,7 +8,7 @@ using Godot;
 namespace Els.Game.View;
 
 /// <summary>
-/// ESC で開閉するオプションウインドウ（音量・キー設定、着せ替え、練習・デバッグ）。開閉は <see cref="OpenChanged"/> で伝え、ゲームの一時停止は受け取った側が行う（オンライン中は止めない）。
+/// ESC で開閉するオプションウインドウ（音量・キー設定、画面・グラフィック、着せ替え、練習・デバッグ）。開閉は <see cref="OpenChanged"/> で伝え、ゲームの一時停止は受け取った側が行う（オンライン中は止めない）。
 /// </summary>
 /// <remarks>一時停止中も操作できるよう常に動く。ボタンもスライダーもフォーカスを取らず、キー入力は割り当ての変更にだけ使う。</remarks>
 [GlobalClass]
@@ -29,8 +29,11 @@ public partial class OptionsHud : CanvasLayer
     private const float CustomizerOverlayAlpha = 0.12f;
     private const int FontSize = 15;
 
+    /// <summary>下に並べるボタンの大きさ。3つ並んでもパネルの幅に収める。</summary>
+    private static readonly Vector2 FooterButtonSize = new(168f, 36f);
+
     /// <summary>着せ替えのタブの番号。</summary>
-    private const int CustomizerTab = 1;
+    private const int CustomizerTab = 2;
     private const string IdleHint = "「変更」を押してから、割り当てたいキーを押してください。";
 
     private static readonly StringName ToggleAction = "toggle_options";
@@ -44,6 +47,10 @@ public partial class OptionsHud : CanvasLayer
     private HSlider _bgmSlider = null!;
     private HSlider _seSlider = null!;
     private Button _muteButton = null!;
+    private OptionButton _displayMode = null!;
+    private OptionButton _resolution = null!;
+    private OptionButton _graphicsQuality = null!;
+    private CheckButton _vsync = null!;
     private CharacterCustomizerHud _customizer = null!;
     private CheckButton _zeroCooldowns = null!;
     private CheckButton _infiniteHpMp = null!;
@@ -70,6 +77,18 @@ public partial class OptionsHud : CanvasLayer
     public event Action<float>? SeVolumeChanged;
 
     public event Action? MuteToggled;
+
+    /// <summary>表示モードが選ばれた。</summary>
+    public event Action<DisplayMode>? DisplayModeChanged;
+
+    /// <summary>ウインドウ表示の解像度が選ばれた。</summary>
+    public event Action<Vector2I>? ResolutionChanged;
+
+    /// <summary>グラフィック品質が選ばれた。</summary>
+    public event Action<GraphicsQuality>? GraphicsQualityChanged;
+
+    /// <summary>垂直同期のスイッチが操作された。</summary>
+    public event Action<bool>? VSyncChanged;
 
     /// <summary>スキルの再使用待ちをなくすスイッチが操作された。</summary>
     public event Action<bool>? ZeroCooldownsChanged;
@@ -125,6 +144,8 @@ public partial class OptionsHud : CanvasLayer
         settings.AddChild(new HSeparator());
         BuildKeySection(settings);
 
+        BuildDisplaySection(AddPage(tabs, "画面・グラフィック"));
+
         var customizerPage = AddPage(tabs, "着せ替え");
         _customizer = new CharacterCustomizerHud { Name = "Customizer" };
         customizerPage.AddChild(_customizer);
@@ -142,7 +163,7 @@ public partial class OptionsHud : CanvasLayer
         _footer = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
         _footer.AddThemeConstantOverride("separation", 12);
         rows.AddChild(_footer);
-        AddButton(_footer, "閉じる (ESC)", () => SetOpen(false)).CustomMinimumSize = new Vector2(180f, 36f);
+        AddButton(_footer, "閉じる (ESC)", () => SetOpen(false)).CustomMinimumSize = FooterButtonSize;
 
         panel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.CenterRight, Control.LayoutPresetMode.Minsize, (int)PanelMargin);
         panel.GrowHorizontal = Control.GrowDirection.Begin;
@@ -150,11 +171,17 @@ public partial class OptionsHud : CanvasLayer
     }
 
     /// <summary>「閉じる」の横に、ウインドウを閉じてから行う操作を足す。</summary>
-    public void AddFooterAction(string text, Action pressed) => AddButton(_footer, text, () =>
+    /// <returns>足したボタン。場面によって隠すときに使う。</returns>
+    public Button AddFooterAction(string text, Action pressed)
     {
-        SetOpen(false);
-        pressed();
-    }).CustomMinimumSize = new Vector2(180f, 36f);
+        var button = AddButton(_footer, text, () =>
+        {
+            SetOpen(false);
+            pressed();
+        });
+        button.CustomMinimumSize = FooterButtonSize;
+        return button;
+    }
 
     /// <summary>「ラン・ステージジャンプ」に、ウインドウを閉じてから行う操作を足す。</summary>
     public void AddRunJump(string text, Action pressed) => AddButton(_jumpButtons, text, () =>
@@ -185,6 +212,16 @@ public partial class OptionsHud : CanvasLayer
         _seSlider.Value = seVolume * 100f;
         SetMuted(muted);
         RefreshKeys();
+    }
+
+    /// <summary>今の画面・グラフィックの設定を、表示へ反映する。</summary>
+    public void SetDisplay(GameOptions options)
+    {
+        _displayMode.Selected = (int)options.DisplayMode;
+        _resolution.Selected = Array.IndexOf(GameOptions.Resolutions, new Vector2I(options.ResolutionWidth, options.ResolutionHeight));
+        _graphicsQuality.Selected = (int)options.GraphicsQuality;
+        ShowSwitch(_vsync, options.VSync);
+        ShowResolutionUsable(options.DisplayMode);
     }
 
     /// <summary>キーなど、このウインドウの外で切り替わったミュートの状態を合わせる。</summary>
@@ -316,6 +353,33 @@ public partial class OptionsHud : CanvasLayer
         _muteButton.AddThemeColorOverride("font_hover_pressed_color", HighlightColor);
     }
 
+    private void BuildDisplaySection(Control parent)
+    {
+        AddLabel(parent, "画面設定", 17).Modulate = HeadingColor;
+
+        // 選択肢は DisplayMode・GraphicsQuality の番号の順に並べる。
+        _displayMode = AddChoice(parent, "表示モード", "ボーダーレスは、他のアプリへすぐ切り替えられる", ["ボーダーレスフルスクリーン", "ウィンドウ", "フルスクリーン"], index =>
+        {
+            ShowResolutionUsable((DisplayMode)index);
+            DisplayModeChanged?.Invoke((DisplayMode)index);
+        });
+        _resolution = AddChoice(
+            parent,
+            "解像度",
+            "表示モードが「ウィンドウ」のときに選べる",
+            Array.ConvertAll(GameOptions.Resolutions, size => $"{size.X} × {size.Y}"),
+            index => ResolutionChanged?.Invoke(GameOptions.Resolutions[index]));
+        _vsync = AddSwitch(parent, "垂直同期", "ON : 画面のちらつきを防ぐ　　OFF : 操作の遅れを減らす", on => VSyncChanged?.Invoke(on));
+        parent.AddChild(new HSeparator());
+        AddLabel(parent, "グラフィック設定", 17).Modulate = HeadingColor;
+        _graphicsQuality = AddChoice(
+            parent, "グラフィック品質", "描画の解像度・輪郭の滑らかさ・影の細かさ", ["低", "中", "高"], index => GraphicsQualityChanged?.Invoke((GraphicsQuality)index));
+        AddLabel(parent, "変更はすぐに反映され、次回の起動時も残ります。\n画面に収まらない解像度は、収まる大きさに縮めて表示します。", 13).Modulate = HintColor;
+    }
+
+    /// <summary>全画面では画面の大きさで描くので、解像度を選べなくする。</summary>
+    private void ShowResolutionUsable(DisplayMode mode) => _resolution.Disabled = mode != DisplayMode.Windowed;
+
     private void BuildKeySection(Control parent)
     {
         _keyHeading = AddLabel(parent, "操作設定", 17);
@@ -395,8 +459,8 @@ public partial class OptionsHud : CanvasLayer
         return page;
     }
 
-    /// <summary>名前と説明を左に、ON・OFFのスイッチを右に置いた行。</summary>
-    private static CheckButton AddSwitch(Control parent, string title, string description, Action<bool> toggled)
+    /// <summary>名前と説明を左に置いた行。右側の操作は呼び出し側が足す。</summary>
+    private static HBoxContainer AddDescribedRow(Control parent, string title, string description)
     {
         var row = new HBoxContainer();
         parent.AddChild(row);
@@ -405,6 +469,39 @@ public partial class OptionsHud : CanvasLayer
         row.AddChild(texts);
         AddLabel(texts, title, 16);
         AddLabel(texts, description, 13).Modulate = HintColor;
+        return row;
+    }
+
+    /// <summary>名前と説明を左に、選択肢のボタンを右に置いた行。</summary>
+    private static OptionButton AddChoice(Control parent, string title, string description, string[] items, Action<int> selected)
+    {
+        var row = AddDescribedRow(parent, title, description);
+        var button = new OptionButton
+        {
+            FocusMode = Control.FocusModeEnum.None,
+            CustomMinimumSize = new Vector2(216f, 32f),
+            SizeFlagsVertical = Control.SizeFlags.ShrinkCenter,
+        };
+        button.AddThemeFontSizeOverride("font_size", FontSize);
+        button.AddThemeStyleboxOverride("normal", CreateButtonStyle(0.16f));
+        button.AddThemeStyleboxOverride("hover", CreateButtonStyle(0.3f));
+        button.AddThemeStyleboxOverride("pressed", CreateButtonStyle(0.42f));
+        button.AddThemeStyleboxOverride("disabled", CreateButtonStyle(0.06f));
+        button.GetPopup().AddThemeFontSizeOverride("font_size", FontSize);
+        foreach (var item in items)
+        {
+            button.AddItem(item);
+        }
+
+        button.ItemSelected += index => selected((int)index);
+        row.AddChild(button);
+        return button;
+    }
+
+    /// <summary>名前と説明を左に、ON・OFFのスイッチを右に置いた行。</summary>
+    private static CheckButton AddSwitch(Control parent, string title, string description, Action<bool> toggled)
+    {
+        var row = AddDescribedRow(parent, title, description);
         var button = new CheckButton
         {
             FocusMode = Control.FocusModeEnum.None,

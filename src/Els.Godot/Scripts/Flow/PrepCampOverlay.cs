@@ -8,28 +8,28 @@ using Godot;
 namespace Els.Game.Flow;
 
 /// <summary>
-/// 拠点・出撃準備画面。左で自キャラを回して眺め、右の4つのタブで出撃・武器・着せ替え・成長を選ぶ。
-/// 変えた内容はその場で背景のキャラに反映し、すぐ保存する。
+/// 準備エリアの焚き火メニュー。左に背後の自キャラを見せたまま、右の3つのタブで職業・着せ替え・成長を選ぶ。
+/// 成長と解放はここでセーブデータへ書き、職業と見た目は受け取った側がその場でキャラへ反映して保存する。
 /// </summary>
-public partial class HubScreen : CanvasLayer
+public partial class PrepCampOverlay : CanvasLayer
 {
+    /// <summary>戦闘のHUDより手前、オプションやロビーより奥に出す。</summary>
+    private const int MenuLayer = 30;
+
     /// <summary>右のパネルの幅。キャラの映る左側を空けておく。</summary>
     private const float PanelWidth = 640f;
     private const float Margin = 18f;
+    private const float FadeSeconds = 0.18f;
 
-    /// <summary>ドラッグ1ピクセルで回す角度と、回転ボタン1回で回す角度。</summary>
+    /// <summary>ドラッグ1ピクセルで回す角度。</summary>
     private const float DragDegrees = 0.45f;
-    private const float ButtonDegrees = 45f;
 
-    /// <summary>手に持った武器とスキンが見えるよう、武器を選ぶ間はキャラの背中を斜めに見せる。</summary>
+    /// <summary>手に持った武器とスキンが見えるよう、職業を選ぶ間はキャラの背中を斜めに見せる。</summary>
     private const float WeaponViewDegrees = 138f;
     private const float FrontViewDegrees = -16f;
 
-    private static readonly string[] TabNames = ["出撃", "職業", "着せ替え", "成長"];
-
-    /// <summary>1チャプターの流れ。</summary>
-    private static readonly (string Text, Color Color)[] ChapterSteps =
-        [("X-1 雑魚戦", new Color("7fc6a0")), ("X-2〜X-7 進路分岐", new Color("ffb35a")), ("X-8 大型ボス", new Color("ff7a6a"))];
+    private static readonly Color FireColor = new("e0904a");
+    private static readonly string[] TabNames = ["職業", "着せ替え", "成長"];
 
     private static readonly (MetaUpgradeKind Kind, string Name, Func<int, string> Effect)[] Upgrades =
     [
@@ -43,108 +43,156 @@ public partial class HubScreen : CanvasLayer
     private readonly VBoxContainer[] _pages = new VBoxContainer[TabNames.Length];
     private readonly ScrollContainer[] _scrolls = new ScrollContainer[TabNames.Length];
     private readonly Button[] _weaponButtons = new Button[Enum.GetValues<WeaponKind>().Length];
-    private readonly SkillLoadouts _loadouts = new();
-    private Label _wallet = null!;
-    private VBoxContainer _sortieInfo = null!;
+    private PanelContainer _panel = null!;
+    private GridContainer _record = null!;
     private VBoxContainer _skillList = null!;
     private VBoxContainer _rareList = null!;
     private VBoxContainer _growth = null!;
     private CharacterCustomizerHud _customizer = null!;
+    private float _age;
 
     public required SaveManager Save { get; init; }
-    public required Showcase3D Showcase { get; init; }
+    public required SkillLoadouts Loadouts { get; init; }
 
-    public event Action? RunRequested;
-    public event Action? TrainingRequested;
-    public event Action? OnlineRequested;
-    public event Action? OptionsRequested;
-    public event Action? TitleRequested;
+    /// <summary>キャラを正面から何度回して見せるか。タブに合わせて変わり、ドラッグでも回せる。</summary>
+    public float ViewDegrees { get; private set; } = FrontViewDegrees;
+
+    public event Action<WeaponKind>? WeaponSelected;
+    public event Action<ChibiAppearance>? AppearanceChanged;
+
+    /// <summary>シャードを使って、恒久強化かレアパーツの解放を行った。</summary>
+    public event Action? MetaChanged;
+
+    /// <summary>「1-1 へ出撃！」が押された。</summary>
+    public event Action? DepartRequested;
+
+    /// <summary>プレイヤーがメニューを閉じた。<see cref="Close"/> では起きない。</summary>
+    public event Action? Closed;
+
+    /// <summary>手前の画面が開いていて、操作を受け付けないか。</summary>
+    public Func<bool>? IsBlocked { get; set; }
 
     public override void _Ready()
     {
-        _loadouts.Load();
+        Layer = MenuLayer;
+        Visible = false;
         AddTurntable();
-        AddHeader();
         AddPanel();
-        BuildSortiePage(_pages[0]);
-        BuildWeaponPage(_pages[1]);
-        BuildCostumePage(_pages[2]);
-        BuildGrowthPage(_pages[3]);
+        BuildWeaponPage(_pages[0]);
+        BuildCostumePage(_pages[1]);
+        BuildGrowthPage(_pages[2]);
         SelectTab(0);
+    }
+
+    public void Open()
+    {
+        _age = 0f;
+        _panel.Modulate = Colors.White with { A = 0f };
+        Visible = true;
         Refresh();
     }
 
-    /// <summary>セーブデータの今の内容を、すべてのタブへ反映する。オプションから見た目を変えたときにも呼ぶ。</summary>
+    public void Close() => Visible = false;
+
+    /// <summary>セーブデータの今の内容を、すべてのタブへ反映する。</summary>
     public void Refresh()
     {
-        _wallet.Text = $"Lv {Save.Meta.Level}　　◆ {Save.Meta.Shards}";
-        RefreshSortie();
+        RefreshRecord();
         RefreshWeapon();
         RefreshCostume();
         RefreshGrowth();
     }
 
-    // --- 左側 ---
-    /// <summary>キャラの映る範囲をドラッグで回せるようにし、下に回転ボタンを置く。</summary>
+    public override void _Process(double delta)
+    {
+        if (Visible)
+        {
+            _age += (float)delta;
+            _panel.Modulate = Colors.White with { A = Mathf.SmoothStep(0f, 1f, Mathf.Min(_age / FadeSeconds, 1f)) };
+        }
+    }
+
+    public override void _Input(InputEvent @event)
+    {
+        if (!Visible || @event is not InputEventKey { Pressed: true, Echo: false } key || IsBlocked?.Invoke() == true)
+        {
+            return;
+        }
+
+        var tab = key.PhysicalKeycode switch
+        {
+            Key.Key1 or Key.Kp1 => 0,
+            Key.Key2 or Key.Kp2 => 1,
+            Key.Key3 or Key.Kp3 => 2,
+            _ => -1,
+        };
+        if (key.PhysicalKeycode == Key.Escape)
+        {
+            // オプションが同じキーで開かないよう、ここで受け取りきる。
+            GetViewport().SetInputAsHandled();
+            Dismiss();
+        }
+        else if (tab >= 0)
+        {
+            GetViewport().SetInputAsHandled();
+            SelectTab(tab);
+        }
+    }
+
+    private void Dismiss()
+    {
+        Visible = false;
+        Closed?.Invoke();
+    }
+
+    /// <summary>押されたボタン自身を作り直すことがあるので、その処理が終わってから反映する。</summary>
+    private void RefreshLater() => Callable.From(Refresh).CallDeferred();
+
+    // --- 枠 ---
+    /// <summary>キャラの映る範囲をドラッグで回せるようにする。奥のHUDへマウス操作が抜けるのも防ぐ。</summary>
     private void AddTurntable()
     {
         var area = new Control { Name = "Turntable", MouseDefaultCursorShape = Control.CursorShape.Drag };
         AddChild(area);
         area.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
-        area.OffsetRight = -PanelWidth - Margin;
         area.GuiInput += input =>
         {
             if (input is InputEventMouseMotion motion && (motion.ButtonMask & MouseButtonMask.Left) != 0)
             {
-                Showcase.Turn(motion.Relative.X * DragDegrees);
+                ViewDegrees += motion.Relative.X * DragDegrees;
             }
         };
-
-        var controls = new VBoxContainer { Name = "TurnButtons", Alignment = BoxContainer.AlignmentMode.End, MouseFilter = Control.MouseFilterEnum.Ignore };
-        area.AddChild(controls);
-        controls.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.BottomWide);
-        (controls.OffsetTop, controls.OffsetBottom) = (-128f, -Margin);
-        controls.AddThemeConstantOverride("separation", 10);
-        var turn = MenuUi.AddRow(controls, 10);
-        turn.Alignment = BoxContainer.AlignmentMode.Center;
-        turn.MouseFilter = Control.MouseFilterEnum.Ignore;
-        var accent = new Color("5b7fa8");
-        MenuUi.AddButton(turn, "⟲", 22, new Vector2(56f, 40f), accent, () => Showcase.Turn(-ButtonDegrees));
-        MenuUi.AddButton(turn, "正面", 15, new Vector2(72f, 40f), accent, () => Showcase.Face(FrontViewDegrees));
-        MenuUi.AddButton(turn, "⟳", 22, new Vector2(56f, 40f), accent, () => Showcase.Turn(ButtonDegrees));
-        var menu = MenuUi.AddRow(controls, 10);
-        menu.Alignment = BoxContainer.AlignmentMode.Center;
-        menu.MouseFilter = Control.MouseFilterEnum.Ignore;
-        MenuUi.AddButton(menu, "タイトルへ", 15, new Vector2(130f, 38f), new Color("5f6b80"), () => TitleRequested?.Invoke());
-        MenuUi.AddButton(menu, "オプション (ESC)", 15, new Vector2(160f, 38f), new Color("5f6b80"), () => OptionsRequested?.Invoke());
+        var hint = MenuUi.AddLabel(area, "ドラッグでキャラを回転", 14, MenuUi.Hint, 5);
+        hint.HorizontalAlignment = HorizontalAlignment.Center;
+        hint.SetAnchorsPreset(Control.LayoutPreset.BottomWide);
+        (hint.OffsetRight, hint.OffsetTop, hint.OffsetBottom) = (-PanelWidth - Margin, -44f, -Margin);
     }
 
-    private void AddHeader()
-    {
-        var header = new VBoxContainer { Name = "Header", Position = new Vector2(28f, 20f), MouseFilter = Control.MouseFilterEnum.Ignore };
-        header.AddThemeConstantOverride("separation", 0);
-        AddChild(header);
-        MenuUi.AddLabel(header, "拠点", 34, Colors.White, 10);
-        _wallet = MenuUi.AddLabel(header, "", 20, MenuUi.Gold, 8);
-    }
-
-    // --- 右側のパネル ---
     private void AddPanel()
     {
-        var panel = new PanelContainer { Name = "Panel" };
-        panel.AddThemeStyleboxOverride("panel", MenuUi.CreateStyle(new Color(0.05f, 0.07f, 0.12f, 0.93f), new Color(0.45f, 0.62f, 0.85f, 0.7f), 2, 14, 16f));
-        AddChild(panel);
-        panel.SetAnchorsPreset(Control.LayoutPreset.RightWide);
-        (panel.OffsetLeft, panel.OffsetRight, panel.OffsetTop, panel.OffsetBottom) = (-PanelWidth - Margin, -Margin, Margin, -Margin);
+        _panel = new PanelContainer { Name = "Panel" };
+        var style = MenuUi.CreateStyle(new Color(0.045f, 0.06f, 0.115f, 0.95f), FireColor, 2, 14, 16f);
+        style.ShadowColor = new Color(1f, 0.5f, 0.15f, 0.2f);
+        style.ShadowSize = 14;
+        _panel.AddThemeStyleboxOverride("panel", style);
+        AddChild(_panel);
+        _panel.SetAnchorsPreset(Control.LayoutPreset.RightWide);
+        (_panel.OffsetLeft, _panel.OffsetRight, _panel.OffsetTop, _panel.OffsetBottom) = (-PanelWidth - Margin, -Margin, Margin, -Margin);
         var rows = new VBoxContainer();
-        rows.AddThemeConstantOverride("separation", 14);
-        panel.AddChild(rows);
+        rows.AddThemeConstantOverride("separation", 12);
+        _panel.AddChild(rows);
+
+        MenuUi.AddLabel(rows, "焚き火メニュー", 26, MenuUi.Gold, 6).HorizontalAlignment = HorizontalAlignment.Center;
+        _record = new GridContainer { Columns = 6 };
+        _record.AddThemeConstantOverride("h_separation", 10);
+        _record.AddThemeConstantOverride("v_separation", 4);
+        MenuUi.AddCard(rows).AddChild(_record);
 
         var tabs = MenuUi.AddRow(rows, 8);
         for (var i = 0; i < TabNames.Length; i++)
         {
             var index = i;
-            _tabButtons[i] = MenuUi.AddToggle(tabs, TabNames[i], 18, new Vector2(0f, 46f), () => SelectTab(index));
+            _tabButtons[i] = MenuUi.AddToggle(tabs, $"[{i + 1}] {TabNames[i]}", 18, new Vector2(0f, 44f), () => SelectTab(index));
             var scroll = new ScrollContainer
             {
                 Name = $"Page{i}", SizeFlagsVertical = Control.SizeFlags.ExpandFill, HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
@@ -160,6 +208,18 @@ public partial class HubScreen : CanvasLayer
             _pages[i].AddThemeConstantOverride("separation", 12);
             margin.AddChild(_pages[i]);
         }
+
+        var foot = MenuUi.AddRow(rows, 12);
+        MenuUi.AddButton(foot, "閉じて試し撃ち [ESC]", 18, new Vector2(0f, 52f), new Color("5b8fc9"), () => Operate(Dismiss)).SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        MenuUi.AddButton(foot, "1-1 へ出撃！", 22, new Vector2(0f, 52f), new Color("f08a24"), () => Operate(() => DepartRequested?.Invoke())).SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+    }
+
+    private void Operate(Action action)
+    {
+        if (Visible && IsBlocked?.Invoke() != true)
+        {
+            action();
+        }
     }
 
     internal void SelectTab(int index)
@@ -170,100 +230,30 @@ public partial class HubScreen : CanvasLayer
             _scrolls[i].Visible = i == index;
         }
 
-        Showcase.Face(index == 1 ? WeaponViewDegrees : FrontViewDegrees);
+        ViewDegrees = index == 0 ? WeaponViewDegrees : FrontViewDegrees;
     }
 
-    // --- 出撃 ---
-    private void BuildSortiePage(VBoxContainer page)
+    /// <summary>上に出す、今のレベル・シャードと、これまでの戦績。</summary>
+    private void RefreshRecord()
     {
-        AddWorldList(page);
-        MenuUi.AddParagraph(page, "1-1 から 3-8 まで進み、最奥のエリアボスに挑むローグライト。戦闘に勝利するたびに強化カードを3枚から1枚選べる。倒れても、経験値と遺跡シャードは持ち帰れる。", 15, new Color("dfe7f2"));
-        var steps = new VBoxContainer();
-        steps.AddThemeConstantOverride("separation", 6);
-        page.AddChild(steps);
-        var route = MenuUi.AddRow(steps, 4);
-        for (var i = 0; i < ChapterSteps.Length; i++)
-        {
-            if (i > 0)
-            {
-                MenuUi.AddLabel(route, "›", 20, MenuUi.Hint);
-            }
-
-            AddStepChip(route, ChapterSteps[i].Text, ChapterSteps[i].Color);
-        }
-
-        // 全チャプターをくり返した後だけ、エリアボスへ続く。
-        var last = MenuUi.AddRow(steps, 4);
-        AddStepChip(last, $"1〜{RunRules.ChapterCount} 章をくり返す", new Color("7f9cc6"));
-        MenuUi.AddLabel(last, "›", 20, MenuUi.Hint);
-        AddStepChip(last, $"{RunRules.ChapterCount}-{RunRules.StagesPerChapter} 突破後：エリアボス", new Color("ff5a7a"));
-
-        _sortieInfo = MenuUi.AddCard(page, 8);
-        page.AddChild(new Control { SizeFlagsVertical = Control.SizeFlags.ExpandFill });
-        MenuUi.AddButton(page, "ランへ出撃！", 30, new Vector2(0f, 78f), new Color("f08a24"), () => RunRequested?.Invoke());
-        var others = MenuUi.AddRow(page, 12);
-        MenuUi.AddButton(others, "練習場", 17, new Vector2(0f, 46f), new Color("4f9a78"), () => TrainingRequested?.Invoke()).SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
-        MenuUi.AddButton(others, "マルチプレイ（協力 / 対戦）", 17, new Vector2(0f, 46f), new Color("7a6bc9"), () => OnlineRequested?.Invoke()).SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
-    }
-
-    /// <summary>出撃先のワールドの一覧。2つ目以降はまだ選べない。</summary>
-    private static void AddWorldList(VBoxContainer page)
-    {
-        var list = new VBoxContainer { Name = "Worlds" };
-        list.AddThemeConstantOverride("separation", 6);
-        page.AddChild(list);
-        var world = WorldCatalog.Get(WorldId.AncientRuins);
-        var first = MenuUi.AddToggle(
-            list, $"WORLD 1 : {world.DisplayName}（1-1〜{RunRules.ChapterCount}-{RunRules.StagesPerChapter}＋エリアボス）", 19, new Vector2(0f, 50f), () => { });
-        first.SetPressedNoSignal(true);
-
-        // 選べるワールドは1つだけなので、押しても選択は外れない。
-        first.Toggled += _ => first.SetPressedNoSignal(true);
-        var locked = MenuUi.AddRow(list, 8);
-        for (var number = 2; number <= 3; number++)
-        {
-            var button = MenuUi.AddButton(locked, $"🔒 WORLD {number} : ？？？　Coming Soon", 14, new Vector2(0f, 36f), new Color("5f6b80"), () => { });
-            button.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
-            button.Disabled = true;
-        }
-    }
-
-    private static void AddStepChip(Control parent, string text, Color color)
-    {
-        var chip = MenuUi.AddLabel(parent, text, 13, color.Lightened(0.4f));
-        chip.HorizontalAlignment = HorizontalAlignment.Center;
-        chip.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
-        chip.AddThemeStyleboxOverride("normal", MenuUi.CreateStyle(color.Darkened(0.7f) with { A = 0.8f }, color with { A = 0.7f }, 1, 8, 5f));
-    }
-
-    private void RefreshSortie()
-    {
-        MenuUi.Clear(_sortieInfo);
+        MenuUi.Clear(_record);
         var meta = Save.Meta;
-        var grid = new GridContainer { Columns = 4 };
-        grid.AddThemeConstantOverride("h_separation", 16);
-        grid.AddThemeConstantOverride("v_separation", 8);
-        _sortieInfo.AddChild(grid);
         foreach (var (name, value) in (ReadOnlySpan<(string, string)>)
         [
             ("レベル", $"Lv {meta.Level}"),
-            ("遺跡シャード", $"◆ {meta.Shards}"),
+            ("シャード", $"◆ {meta.Shards}"),
             ("クリア / 出撃", $"{meta.ClearCount} / {meta.TotalRuns} 回"),
-            ("最速クリア", meta.BestClearTicks > 0 ? DungeonHud.FormatTime(meta.BestClearTicks) : "—"),
+            ("最高到達", meta.BestFloor > 0 ? meta.BestFloor >= RunRules.FloorCount ? "AREA BOSS" : RunRules.GetFloorLabel(meta.BestFloor) : "—"),
             ("最大コンボ", meta.BestCombo > 0 ? $"{meta.BestCombo} HIT" : "—"),
-            ("最高到達", meta.BestFloor > 0 ? meta.BestFloor >= RunRules.FloorCount ? "AREA BOSS" : $"STAGE {RunRules.GetFloorLabel(meta.BestFloor)}" : "—"),
+            ("最速クリア", meta.BestClearTicks > 0 ? DungeonHud.FormatTime(meta.BestClearTicks) : "—"),
         ])
         {
-            var label = MenuUi.AddLabel(grid, name, 15, MenuUi.Hint);
-            label.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
-            MenuUi.AddLabel(grid, value, 18).SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+            MenuUi.AddLabel(_record, name, 14, MenuUi.Hint);
+            MenuUi.AddLabel(_record, value, 16, MenuUi.Gold).SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
         }
-
-        _sortieInfo.AddChild(new HSeparator());
-        MenuUi.AddLabel(_sortieInfo, $"職業 : {ViewParts.GetWeaponName(Save.Weapon)}", 17, MenuUi.Sky);
     }
 
-    // --- 武器 ---
+    // --- 職業 ---
     private void BuildWeaponPage(VBoxContainer page)
     {
         var row = MenuUi.AddRow(page, 10);
@@ -271,11 +261,8 @@ public partial class HubScreen : CanvasLayer
         {
             _weaponButtons[(int)weapon] = MenuUi.AddToggle(row, ViewParts.GetWeaponName(weapon), 24, new Vector2(0f, 62f), () =>
             {
-                Save.Weapon = weapon;
-                Save.Save();
-                Showcase.SetWeapon(weapon);
-                RefreshWeapon();
-                RefreshSortie();
+                WeaponSelected?.Invoke(weapon);
+                RefreshLater();
             });
         }
 
@@ -298,7 +285,7 @@ public partial class HubScreen : CanvasLayer
             WeaponKind.Staff => "杖でMPを溜めて大火力を放つ魔法職。瞬間移動で間合いを自在に操る。",
             _ => "大剣で広い範囲を薙ぎ払う近接職。重い一撃とスーパーアーマーで正面から押し切る。",
         }, 15, new Color("dfe7f2"));
-        var skills = _loadouts.TableFor(Save.Weapon);
+        var skills = Loadouts.TableFor(Save.Weapon);
         for (var i = 0; i < SkillTable.SlotCount; i++)
         {
             if (skills[i] is not { } skill)
@@ -321,7 +308,7 @@ public partial class HubScreen : CanvasLayer
             MenuUi.AddParagraph(texts, skill.Description, 14, new Color("dfe7f2"));
         }
 
-        MenuUi.AddLabel(_skillList, "スキルの配置は、練習場やランの中で Tab キーから変えられます。", 13, MenuUi.Hint);
+        MenuUi.AddLabel(_skillList, "スキルの配置は Tab キーから変えられます。閉じれば、そのまま奥のカカシで試し撃ちできます。", 13, MenuUi.Hint);
     }
 
     // --- 着せ替え ---
@@ -383,18 +370,14 @@ public partial class HubScreen : CanvasLayer
         }
 
         Save.Meta = meta;
+        MetaChanged?.Invoke();
         Wear(CosmeticUnlocks.Equip(Save.Appearance, id));
-        Refresh();
     }
 
     private void Wear(ChibiAppearance look)
     {
-        Save.Appearance = look;
-        Save.Save();
-        Showcase.SetAppearance(look);
-
-        // 押されたボタン自身を作り直すので、その処理が終わってから行う。
-        Callable.From(RefreshCostume).CallDeferred();
+        AppearanceChanged?.Invoke(look);
+        RefreshLater();
     }
 
     // --- 成長 ---
@@ -418,20 +401,24 @@ public partial class HubScreen : CanvasLayer
         RunResultOverlay.ShowExp(exp, meta.Level, meta.Exp);
 
         MenuUi.AddLabel(_growth, "恒久強化", 18, MenuUi.Gold);
+
+        // 4つともスクロールせずに見えるよう、2列に並べる。
+        var grid = new GridContainer { Columns = 2 };
+        grid.AddThemeConstantOverride("h_separation", 10);
+        grid.AddThemeConstantOverride("v_separation", 10);
+        _growth.AddChild(grid);
         foreach (var (kind, name, effect) in Upgrades)
         {
             var level = meta.Upgrades[kind];
             var max = MetaUpgrades.GetMaxLevel(kind);
-            var row = MenuUi.AddRow(MenuUi.AddCard(_growth), 12);
-            var texts = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
-            texts.AddThemeConstantOverride("separation", 2);
-            row.AddChild(texts);
-            var title = MenuUi.AddRow(texts, 14);
-            MenuUi.AddLabel(title, name, 18);
+            var card = MenuUi.AddCard(grid, 4);
+            ((Control)card.GetParent()).SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+            var title = MenuUi.AddRow(card, 10);
+            MenuUi.AddLabel(title, name, 18).SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
             MenuUi.AddLabel(title, $"{new string('●', level)}{new string('○', max - level)}", 16, MenuUi.Gold);
-            MenuUi.AddLabel(texts, level < max ? $"Lv {level}　{effect(level)}  →  {effect(level + 1)}" : $"Lv {level}　{effect(level)}（最大）", 15, MenuUi.Hint);
+            MenuUi.AddLabel(card, level < max ? $"Lv {level}　{effect(level)}  →  {effect(level + 1)}" : $"Lv {level}　{effect(level)}（最大）", 15, MenuUi.Hint);
             var cost = MetaRules.GetUpgradeCost(kind, level);
-            MenuUi.AddButton(row, cost is null ? "最大レベル" : $"強化 ({cost} シャード)", 16, new Vector2(200f, 46f), new Color("35a3a8"), () => BuyUpgrade(kind)).Disabled =
+            MenuUi.AddButton(card, cost is null ? "最大レベル" : $"強化 ({cost} シャード)", 16, new Vector2(0f, 38f), new Color("35a3a8"), () => BuyUpgrade(kind)).Disabled =
                 cost is null || meta.Shards < cost;
         }
 
@@ -448,6 +435,7 @@ public partial class HubScreen : CanvasLayer
 
         Save.Meta = meta;
         Save.Save();
-        Callable.From(Refresh).CallDeferred();
+        MetaChanged?.Invoke();
+        RefreshLater();
     }
 }

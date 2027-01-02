@@ -42,6 +42,9 @@ public partial class DungeonHud : Control
     /// <summary>ラン中のステージの通し番号。null ならダンジョンのエリアを出す。ランの結果は別の画面が出すので、ここでは出さない。</summary>
     public int? RunFloor { get; set; }
 
+    /// <summary>準備エリアなど、進行のない場所の名前。null でなければ、ステージとタイムの代わりに出す。</summary>
+    public string? PlaceName { get; set; }
+
     private (int Area, int Tenths) _shownProgress = (-1, -1);
     private DungeonPhase? _shownResult;
     private float _time;
@@ -50,14 +53,16 @@ public partial class DungeonHud : Control
     {
         MouseFilter = MouseFilterEnum.Ignore;
         SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
-        _progress = AddLabel(this, "Progress", 24, Colors.White, 8);
-        Place(_progress, LayoutPreset.TopWide, 10f, 44f);
+        _progress = AddLabel(this, "Progress", 20, Colors.White, 0);
+        HudStyle.ApplyText(_progress, 20, HudStyle.Ivory);
+        Place(_progress, LayoutPreset.TopWide, 6f, 34f);
+        _progress.Draw += () => HudStyle.DrawDivider(_progress, new Vector2(_progress.Size.X * 0.5f, _progress.Size.Y + 5f), 150f, HudStyle.Champagne, 3.5f);
         _bossBar = new BossBar { Name = "BossBar", MouseFilter = MouseFilterEnum.Ignore, Visible = false };
         AddChild(_bossBar);
         _bossBar.SetAnchorsPreset(LayoutPreset.CenterTop);
 
         // 横1280でも、左上のステータスに重ならない幅。
-        (_bossBar.OffsetLeft, _bossBar.OffsetRight, _bossBar.OffsetTop, _bossBar.OffsetBottom) = (-268f, 268f, 48f, 108f);
+        (_bossBar.OffsetLeft, _bossBar.OffsetRight, _bossBar.OffsetTop, _bossBar.OffsetBottom) = (-268f, 268f, 48f, 96f);
 
         _go = AddLabel(this, "Go", 64, Gold, 16);
         _go.Text = "GO!! →";
@@ -120,14 +125,14 @@ public partial class DungeonHud : Control
 
     private void RenderProgress(in DungeonState dungeon)
     {
-        var progress = (RunFloor is { } floor ? -floor : dungeon.Area, dungeon.ElapsedTicks * 10 / FighterSim.TicksPerSecond);
+        var progress = PlaceName is not null ? (int.MinValue, 0) : (RunFloor is { } floor ? -floor : dungeon.Area, dungeon.ElapsedTicks * 10 / FighterSim.TicksPerSecond);
         if (progress == _shownProgress)
         {
             return;
         }
 
         _shownProgress = progress;
-        _progress.Text = $"{GetStageName(dungeon)}     {FormatTime(dungeon.ElapsedTicks)}";
+        _progress.Text = PlaceName ?? $"{GetStageName(dungeon)}     {FormatTime(dungeon.ElapsedTicks)}";
     }
 
     private string GetStageName(in DungeonState dungeon) => RunFloor switch
@@ -263,9 +268,10 @@ public partial class DungeonHud : Control
     private sealed partial class BossBar : Control
     {
         private const float GaugeTop = 28f;
-        private static readonly Color Back = new(0.05f, 0.04f, 0.06f, 0.92f);
+        private const int TagFontSize = 11;
         private static readonly Color CoreCyan = new("22c8f0");
         private static readonly Color CoreGold = new("ffc02e");
+        private readonly SlantedGauge _gauge = new() { Top = GaugeTop };
         private float _ratio;
         private float _trail;
         private int _hp;
@@ -277,6 +283,14 @@ public partial class DungeonHud : Control
 
         public string BossName { get; set; } = EliteBossName;
 
+        public override void _Ready()
+        {
+            AddChild(_gauge);
+
+            // 怒り始める半分の位置に、印を付ける。
+            _gauge.SetTick(0.5f);
+        }
+
         public void SetState(float hp, float max, bool enraged, bool superArmor, bool coreExposed, float time, float trailBlend)
         {
             _ratio = Mathf.Clamp(hp / max, 0f, 1f);
@@ -287,16 +301,18 @@ public partial class DungeonHud : Control
             _superArmor = superArmor;
             _coreExposed = coreExposed;
             _time = time;
+            ShowGauge();
             QueueRedraw();
         }
 
         public override void _Draw()
         {
             var font = GetThemeDefaultFont();
-            var pulse = 0.5f + (0.5f * Mathf.Sin(_time * 10f));
-            Text(font, new Vector2(2f, 21f), BossName, HorizontalAlignment.Left, 20, _enraged ? new Color("ff9a7a") : Colors.White);
-            Text(font, new Vector2(2f, 21f), $"{_hp} / {_max:0}", HorizontalAlignment.Right, 15, Colors.White);
-            var tagX = font.GetStringSize(BossName, HorizontalAlignment.Left, -1f, 20).X + 16f;
+            var pulse = GetPulse();
+            var left = SlantedGauge.GetSlant(Size.Y - GaugeTop);
+            HudStyle.DrawText(this, font, new Vector2(left, 20f), BossName, 18, _enraged ? HudStyle.Coral : HudStyle.Ivory);
+            HudStyle.DrawText(this, font, new Vector2(0f, 20f), $"{_hp} / {_max:0}", 14, Colors.White, HorizontalAlignment.Right, Size.X);
+            var tagX = left + font.GetStringSize(BossName, HorizontalAlignment.Left, -1f, 18).X + 12f;
             foreach (var (shown, label, color) in GetTags(pulse))
             {
                 if (!shown)
@@ -304,40 +320,33 @@ public partial class DungeonHud : Control
                     continue;
                 }
 
-                var width = font.GetStringSize(label, HorizontalAlignment.Left, -1f, 13).X + 14f;
-                DrawRect(new Rect2(tagX, 5f, width, 19f), color with { A = 0.6f + (0.4f * pulse) });
-                DrawString(font, new Vector2(tagX + 7f, 19f), label, HorizontalAlignment.Left, -1f, 13);
-                tagX += width + 6f;
+                var width = font.GetStringSize(label, HorizontalAlignment.Left, -1f, TagFontSize).X + 18f;
+                DrawStyleBox(HudStyle.CreatePill(color), new Rect2(tagX, 5f, width, 18f));
+                HudStyle.DrawText(this, font, new Vector2(tagX + 9f, 18f), label, TagFontSize, Colors.White.Lerp(color, 0.5f * pulse));
+                tagX += width + 5f;
             }
+        }
 
-            var gauge = new Rect2(0f, GaugeTop, Size.X, Size.Y - GaugeTop);
-            DrawRect(gauge, Back);
-            var inner = gauge.Grow(-4f);
-            DrawRect(inner with { Size = new Vector2(inner.Size.X * _trail, inner.Size.Y) }, new Color("ffe9b0"));
-            var fill = inner with { Size = new Vector2(inner.Size.X * _ratio, inner.Size.Y) };
-            DrawRect(fill, _enraged ? new Color("ff3a1e").Lerp(new Color("ff7a2a"), pulse) : new Color("d3262f"));
-            DrawRect(fill with { Size = new Vector2(fill.Size.X, fill.Size.Y * 0.4f) }, new Color(1f, 1f, 1f, 0.22f));
+        private float GetPulse() => 0.5f + (0.5f * Mathf.Sin(_time * 10f));
 
-            // 怒り始める半分の位置に、印を付ける。
-            var half = inner.Position.X + (inner.Size.X * 0.5f);
-            DrawLine(new Vector2(half, inner.Position.Y), new Vector2(half, inner.End.Y), new Color(0f, 0f, 0f, 0.6f), 3f);
-            DrawRect(
-                gauge, _coreExposed ? CoreCyan.Lerp(CoreGold, pulse) : _superArmor ? new Color("ff4a30") : new Color("c9a25a"),
-                filled: false, width: _coreExposed || _superArmor ? 4f : 2f);
+        private void ShowGauge()
+        {
+            var pulse = GetPulse();
+            _gauge.SetRatio(_ratio, _trail);
+            _gauge.SetFill(
+                _enraged ? new Color("e0281c").Lerp(new Color("ff5a24"), pulse) : new Color("c42a44"),
+                _enraged ? new Color("ff7a3a").Lerp(new Color("ffb060"), pulse) : new Color("ff8a72"));
+            var alert = _coreExposed ? CoreCyan.Lerp(CoreGold, pulse) : new Color("ff6a3c");
+            var alerting = _coreExposed || _superArmor;
+            _gauge.SetBorder(alerting ? alert : HudStyle.Champagne, alerting ? 2f : 1.2f);
+            _gauge.SetGlow(alert with { A = alerting ? 0.45f + (0.25f * pulse) : 0f });
         }
 
         private IEnumerable<(bool Shown, string Label, Color Color)> GetTags(float pulse) =>
         [
-            (_coreExposed, "CORE EXPOSED!", CoreCyan.Lerp(CoreGold, pulse).Darkened(0.25f)),
-            (_enraged, "ENRAGED", new Color("c4201a")),
-            (_superArmor, "SUPER ARMOR", new Color("d9641e")),
+            (_coreExposed, "CORE EXPOSED!", CoreCyan.Lerp(CoreGold, pulse)),
+            (_enraged, "ENRAGED", new Color("ff5a48")),
+            (_superArmor, "SUPER ARMOR", new Color("ffa05a")),
         ];
-
-        private void Text(Font font, Vector2 position, string text, HorizontalAlignment alignment, int size, Color color)
-        {
-            var width = Size.X - 4f;
-            DrawStringOutline(font, position, text, alignment, width, size, 6, Outline);
-            DrawString(font, position, text, alignment, width, size, color);
-        }
     }
 }

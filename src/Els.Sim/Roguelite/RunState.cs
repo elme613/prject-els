@@ -85,6 +85,9 @@ public record struct RunState
     /// <summary>イベントで得た、報酬に足すシャード。</summary>
     public int BonusShards;
 
+    /// <summary>このランの間だけ使える、ショップの通貨。戦闘ステージを突破すると増え、ランが終わると失われる。</summary>
+    public int Coins;
+
     /// <summary>今の段階に入ってからの経過ティック。選択を待っている間は進まない。</summary>
     public int PhaseTicks;
 
@@ -132,11 +135,21 @@ public record struct RunState
     /// <summary>今の休憩マップで、回復・転職・スキル強化のいずれかを使ったか。次の休憩マップに入ると戻る。</summary>
     public bool RestActionUsed;
 
+    /// <summary>今のショップで買った商品。<see cref="ShopItemDef.Slot"/> 番目のビットが立つ。次のショップに入ると戻る。</summary>
+    public byte ShopPurchasedMask;
+
+    /// <summary>今のショップに入った時点のカードと、スキル枠ごとに4ビットずつ詰めた強化レベル。買い物の途中で品揃えが変わらないよう、覚えておく。</summary>
+    public UpgradeStackCounts ShopEntryCards;
+    public uint ShopEntrySkillLevels;
+
     /// <summary>2つ目の職業の武器。未転職なら null。</summary>
     public readonly WeaponKind? SecondaryWeapon => SecondaryClass == 0 ? null : (WeaponKind)(SecondaryClass - 1);
 
     /// <summary>休憩マップのアクションを、今選べるか。</summary>
     public readonly bool CanUseRestAction => IsInSpecialNode && Node == NodeKind.Rest && !RestActionUsed;
+
+    /// <summary>ショップの中で、買い物ができるか。</summary>
+    public readonly bool IsInShop => IsInSpecialNode && Node == NodeKind.Shop;
 
     /// <summary>強化カードの選択を待っているか。</summary>
     public readonly bool IsAwaitingDraft => SubPhase == RunSubPhase.Draft;
@@ -168,6 +181,20 @@ public record struct RunState
         3 => SkillLevel3,
         _ => throw new ArgumentOutOfRangeException(nameof(slot), slot, null),
     };
+
+    /// <summary>今のショップに入った時点の、スキル枠（0〜3）の強化レベル。</summary>
+    public readonly int GetShopEntrySkillLevel(int slot) => (int)(ShopEntrySkillLevels >> (slot * 4)) & 15;
+
+    /// <summary>今のショップの、その棚の商品を買ったか。</summary>
+    public readonly bool IsShopItemPurchased(int slot) => (ShopPurchasedMask & (1 << slot)) != 0;
+
+    /// <summary>新しいショップに入る。購入済みの印を消し、今の所持品を品揃えの基準にする。</summary>
+    public void EnterShop()
+    {
+        ShopPurchasedMask = 0;
+        ShopEntryCards = Cards;
+        ShopEntrySkillLevels = SkillLevel0 | ((uint)SkillLevel1 << 4) | ((uint)SkillLevel2 << 8) | ((uint)SkillLevel3 << 12);
+    }
 
     /// <summary>並んでいるカード（0〜2）。範囲外なら <see cref="UpgradeId.None"/>。</summary>
     public readonly UpgradeId GetDraftCard(int slot) => slot switch

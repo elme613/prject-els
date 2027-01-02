@@ -209,8 +209,11 @@ public partial class FighterView3D : Node3D
     /// <summary>デジタル転送の乱れの強さ（0〜1）。0 なら通常の見た目。</summary>
     private float _glitch;
 
-    /// <summary>体の向き（ラジアン）を外から決める。タイトルや拠点で、キャラを回して見せるときに使う。null なら Sim の向きに従う。</summary>
+    /// <summary>体の向き（ラジアン）を外から決める。タイトルや準備エリアのメニューで、キャラを回して見せるときに使う。null なら Sim の向きに従う。</summary>
     public float? FixedYaw { get; set; }
+
+    /// <summary>今の体の向き（ラジアン）。</summary>
+    public float Yaw => _yaw;
 
     private WeaponSkin _weaponSkin;
 
@@ -737,7 +740,7 @@ public partial class FighterView3D : Node3D
             // 提げ直すときに飛ばないよう、今の手と武器の向きを覚えておく。
             _leftHandOffset = _rig.GetRestingHand(-1) - resting.LeftHand;
             _rightHandOffset = _rig.GetRestingHand(1) - resting.RightHand;
-            _heldRotation = (new Basis(Vector3.Right, _lean) * HeldWeapon.Basis.Orthonormalized()).GetRotationQuaternion();
+            _heldRotation = NormalizeSafely((new Basis(Vector3.Right, _lean) * HeldWeapon.Basis.Orthonormalized()).GetRotationQuaternion());
             _heldScale = Weapon == WeaponKind.Greatsword ? _swordScale : HeldWeapon.Scale.X;
             return;
         }
@@ -745,7 +748,7 @@ public partial class FighterView3D : Node3D
         var lower = Damp(LowerSharpness, delta);
         _leftHandOffset = _leftHandOffset.Lerp(Vector3.Zero, lower);
         _rightHandOffset = _rightHandOffset.Lerp(Vector3.Zero, lower);
-        _heldRotation = _heldRotation.Slerp(GetHeldRotation(), lower);
+        _heldRotation = NormalizeSafely(NormalizeSafely(_heldRotation).Slerp(GetHeldRotation(), lower));
         _heldScale = Mathf.Lerp(_heldScale, GetHeldScale(), lower);
         _rig.ApplyPose(
             resting with { LeftHand = resting.LeftHand + _leftHandOffset, RightHand = resting.RightHand + _rightHandOffset }, delta);
@@ -773,7 +776,17 @@ public partial class FighterView3D : Node3D
         var swing = Mathf.Cos(_runCycle * Mathf.Tau) * HeldWeaponPose.GetSide(Weapon);
         var bounce = Mathf.Sin(_runCycle * 2f * Mathf.Tau);
         var sway = _runWeight * ((swing * Mathf.Lerp(7f, 13f, _dashWeight)) + (bounce * Mathf.Lerp(3f, 5f, _dashWeight)));
-        return (held with { Degrees = held.Degrees + sway }).ToBasis(Weapon).GetRotationQuaternion();
+        return NormalizeSafely((held with { Degrees = held.Degrees + sway }).ToBasis(Weapon).GetRotationQuaternion());
+    }
+
+    /// <summary>
+    /// 長さを1に揃える。<see cref="Quaternion.Slerp"/> は、わずかな誤差でも長さが1から外れていると例外を投げる。
+    /// 長さがほぼ 0 か、数値が壊れていて向きが決まらなければ、回転なしにする。
+    /// </summary>
+    private static Quaternion NormalizeSafely(Quaternion rotation)
+    {
+        var lengthSquared = rotation.LengthSquared();
+        return float.IsFinite(lengthSquared) && lengthSquared > 1e-8f ? rotation.Normalized() : Quaternion.Identity;
     }
 
     /// <summary>補間せずに、武器を提げた持ち方へ切り替える。</summary>

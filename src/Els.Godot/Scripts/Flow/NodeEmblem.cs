@@ -21,11 +21,11 @@ internal readonly record struct NodeLook(
         NodeKind.AreaBoss => new(
             "エリアボス", "AREA BOSS", "AREA BOSS", "ワールド最後の敵", "遺跡の最深部で目覚めた\n超大型の巨像", "撃破でワールドクリア", new Color("ff4fa0"), false),
         NodeKind.Rest => new(
-            "休憩マップ", "休憩", "REST", "HP・MPを全回復", "焚き火を囲んで\nひと息つける野営地", "HP・MP 全回復", new Color("6fd58a"), true),
+            "休憩マップ", "休憩", "REST", "回復・転職・スキル強化", "焚き火を囲んで\nひと息つける夜の野営地", "全回復 / 転職 / スキル強化\n（いずれか1つ）", new Color("6fd58a"), false),
         NodeKind.Event => new(
             "イベントマップ", "イベント", "EVENT", "シャードを獲得", "遺跡の奥で\n何かが待っている", $"遺跡シャード +{RunRules.EventShards}", new Color("b98aff"), true),
         NodeKind.Shop => new(
-            "ショップ", "ショップ", "SHOP", "買い物（準備中）", "旅の商人が\n荷を広げている", "品揃え準備中", new Color("ffc24a"), true),
+            "ショップ", "ショップ", "SHOP", "コインで買い物", "フードの商人が\n荷を広げている", "カード / スキル強化 / 回復を購入\n（時間帯で品揃えと価格が変化）", new Color("ffc24a"), false),
         _ => new(
             "戦闘エリア", "戦闘", "BATTLE", "敵の群れを突破", "敵の群れを突破する\n通常戦", "突破時 強化カードを1枚獲得", new Color("ff7a5c"), false),
     };

@@ -4,7 +4,7 @@ using Godot;
 
 namespace Els.Game.Flow;
 
-/// <summary>タイトル・拠点・カード選択・リザルトで揃える、文字とボタンと枠の見た目。</summary>
+/// <summary>準備エリア・カード選択・リザルトで揃える、文字とボタンと枠の見た目。</summary>
 internal static class MenuUi
 {
     public static readonly Color Gold = new("ffd166");

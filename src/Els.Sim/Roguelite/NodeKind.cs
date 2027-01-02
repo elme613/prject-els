@@ -21,7 +21,7 @@ public enum NodeKind : byte
     /// <summary>イベント。シャードを得る（仮）。</summary>
     Event,
 
-    /// <summary>ショップ。まだ何も起きない（仮）。</summary>
+    /// <summary>ショップ。コインを払って、カード・スキル強化・回復を買える。品揃えは <see cref="ShopCatalog"/>。</summary>
     Shop,
 }
 

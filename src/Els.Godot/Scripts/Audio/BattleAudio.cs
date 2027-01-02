@@ -7,8 +7,26 @@ namespace Els.Game.Audio;
 /// <summary>BGMの曲。</summary>
 public enum BgmTrack
 {
-    Stage,
-    Boss,
+    /// <summary>CH.1 の朝の道中。練習場とタイトルでも使う。</summary>
+    StageMorning,
+
+    /// <summary>CH.2 の黄昏の道中。</summary>
+    StageDusk,
+
+    /// <summary>CH.3 以降の月光の道中。</summary>
+    StageNight,
+
+    /// <summary>休憩エリア。</summary>
+    Rest,
+
+    /// <summary>精鋭ボス。</summary>
+    EliteBoss,
+
+    /// <summary>大型ボス。対戦でも使う。</summary>
+    LargeBoss,
+
+    /// <summary>エリアボス。</summary>
+    AreaBoss,
 }
 
 /// <summary>
@@ -41,7 +59,12 @@ public partial class BattleAudio : Node
     private static readonly (string Path, float TrimDb)[] BgmTracks =
     [
         ("res://Audio/stage_bgm.mp3", 0f),
+        ("res://Audio/stage_dusk_bgm.mp3", 0f),
+        ("res://Audio/stage_night_bgm.mp3", 0f),
+        ("res://Audio/rest_bgm.mp3", 0f),
+        ("res://Audio/elite_boss_bgm.mp3", 0f),
         ("res://Audio/boss_bgm.mp3", 0f),
+        ("res://Audio/area_boss_bgm.mp3", 0f),
     ];
 
     private static readonly StringName BusName = "SE";
@@ -67,7 +90,7 @@ public partial class BattleAudio : Node
     /// <summary>BGMの基準音量。<see cref="BgmVolume"/> が1のときの大きさ。</summary>
     [Export] public float BgmVolumeDb { get; set; } = -12f;
 
-    /// <summary>タイトルや拠点で、BGMを抑える量。</summary>
+    /// <summary>タイトルで、BGMを抑える量。</summary>
     private const float CalmVolumeDb = -6f;
     private bool _calm;
 
@@ -130,9 +153,10 @@ public partial class BattleAudio : Node
         PrepareBgm();
     }
 
-    /// <summary>指定した曲へクロスフェードし、頭からループ再生する。すでにその曲なら何もしない。</summary>
+    /// <summary>指定した曲へクロスフェードし、頭からループ再生する。音源がなければ代わりの曲を流し、すでにその曲なら何もしない。</summary>
     public void PlayBgm(BgmTrack track)
     {
+        track = ResolveBgm(track);
         if (_bgmTrack == track)
         {
             return;
@@ -383,6 +407,16 @@ public partial class BattleAudio : Node
             AudioServer.SetBusVolumeDb(bus, baseDb + Mathf.LinearToDb(volume));
         }
     }
+
+    /// <summary>音源がまだ置かれていない曲を、近い場面の曲に置き換える。</summary>
+    private BgmTrack ResolveBgm(BgmTrack track) => _bgmPlayers[(int)track] is not null
+        ? track
+        : track switch
+        {
+            BgmTrack.StageDusk or BgmTrack.StageNight or BgmTrack.Rest => BgmTrack.StageMorning,
+            BgmTrack.EliteBoss or BgmTrack.AreaBoss => BgmTrack.LargeBoss,
+            _ => track,
+        };
 
     private void PrepareBgm()
     {

@@ -216,6 +216,7 @@ internal struct StateHasher
         Add((uint)run.VisitedLanes);
         Add((uint)(run.VisitedLanes >> 32));
         Add(run.BonusShards);
+        Add(run.Coins);
         Add(run.PhaseTicks);
         Add(run.ElapsedTicks);
         Add(run.ActiveMinS);
@@ -239,6 +240,10 @@ internal struct StateHasher
         Add((uint)run.SkillLevel2);
         Add((uint)run.SkillLevel3);
         Add(run.RestActionUsed);
+        Add((uint)run.ShopPurchasedMask);
+        Add((uint)run.ShopEntryCards.Packed);
+        Add((uint)(run.ShopEntryCards.Packed >> 32));
+        Add(run.ShopEntrySkillLevels);
     }
 
     public void Add(in PvpState pvp)

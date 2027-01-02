@@ -156,11 +156,45 @@ internal sealed record StageTheme
         MoteColors = [new("ffc84a"), new("ffe79c"), new("6ff0ff")],
     };
 
-    public static StageTheme Get(int chapter, NodeKind node) => node == NodeKind.AreaBoss ? Sanctum : chapter switch
+    /// <summary>休憩マップ。月明かりだけの暗い森で、焚き火の暖かい光を引き立てる。</summary>
+    public static StageTheme RestNight { get; } = new()
     {
-        2 => Dusk,
-        >= 3 => Moonlight,
-        _ => Morning,
+        SunColor = new Color(0.56f, 0.72f, 1f),
+        SunEnergy = 0.5f,
+        SunAngles = new Vector2(-48f, -38f),
+        SkyTop = new Color(0.012f, 0.022f, 0.075f),
+        SkyHorizon = new Color(0.07f, 0.115f, 0.25f),
+        SkyGround = new Color(0.03f, 0.045f, 0.09f),
+        FogColor = new Color(0.06f, 0.1f, 0.21f),
+        FogDensity = 0.66f,
+        FoliageA = new Color("1f4f52"),
+        FoliageB = new Color("274a63"),
+        FoliageShift = 0.8f,
+        FoliageValue = 0.5f,
+        SurfaceTint = new Color(0.68f, 0.76f, 0.96f),
+        SkyShade = new Vector3(0.1f, 0.14f, 0.27f),
+        GroundShade = new Vector3(0.07f, 0.075f, 0.14f),
+        Crystal = new Color("7fb4ff"),
+        CrystalDeep = new Color(0.08f, 0.2f, 0.6f),
+        CrystalBody = new Color(0.22f, 0.46f, 0.95f),
+        CrystalEdge = new Color(0.5f, 0.74f, 1f),
+        CrystalRidge = new Color(0.82f, 0.92f, 1f),
+        CrystalLight = 0.8f,
+        ShaftColor = new Color(0.5f, 0.68f, 1f),
+        ShaftStrength = 0.16f,
+        MoteColors = [new("ffd873"), new("d8f08a"), new("9fc4ff")],
+    };
+
+    public static StageTheme Get(int chapter, NodeKind node) => node switch
+    {
+        NodeKind.AreaBoss => Sanctum,
+        NodeKind.Rest => RestNight,
+        _ => chapter switch
+        {
+            2 => Dusk,
+            >= 3 => Moonlight,
+            _ => Morning,
+        },
     };
 }
 
@@ -219,6 +253,13 @@ internal readonly record struct SceneryDensity
     {
         TreeStep = 0.85f, TreeNear = 4.2f, TreeFar = 13f, BushStep = 1.3f, GrassStep = 0.4f, MushroomStep = 2.7f,
         Pillars = 9, Arches = 2, RubbleStep = 6f, CrystalStep = 5.3f, CrystalSize = 1.25f, CrystalFar = 5.3f,
+    };
+
+    /// <summary>休憩マップ。野営地の周りを空け、奥の木々の間から夜空を覗かせる。</summary>
+    public static SceneryDensity RestCamp { get; } = Default with
+    {
+        TreeStep = 0.95f, TreeNear = 9.5f, TreeFar = 16f, BushStep = 1f, GrassStep = 0.24f, MushroomStep = 2.2f, Pillars = 0, Arches = 0,
+        BackSlope = -0.02f, HillScale = 0.55f,
     };
 
     public static SceneryDensity Get(SceneryArchetype archetype) => archetype switch

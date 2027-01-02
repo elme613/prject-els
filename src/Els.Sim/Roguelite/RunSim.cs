@@ -97,13 +97,8 @@ public static class RunSim
             return false;
         }
 
-        run.Cards = run.Cards.Add(card);
         run.Draft0 = run.Draft1 = run.Draft2 = UpgradeId.None;
-        if (card == UpgradeId.GuardCrystal)
-        {
-            state.Fighters[RunRules.Player].Heal(BuildModifiers.GuardCrystalHp, rules.GetSpecs(run)[RunRules.Player]);
-        }
-
+        GrantCard(rules, state, card);
         AdvanceAfterStage(rules, state);
         return true;
     }
@@ -174,15 +169,43 @@ public static class RunSim
             return false;
         }
 
-        switch (slot)
+        RaiseSkillLevel(ref run, slot, 1);
+        run.RestActionUsed = true;
+        return true;
+    }
+
+    /// <summary>ショップの商品を1つ買い、価格の分だけ <see cref="RunState.Coins"/> を減らして、効果をその場で反映する。</summary>
+    /// <param name="slot">棚の位置（<see cref="ShopItemDef.Slot"/>）。</param>
+    /// <returns>
+    /// ショップの中でないか、その棚に商品がないか、購入済みか、コインが足りないか、買っても何も変わらなければ false で、何も変えない。
+    /// </returns>
+    public static bool TryBuyShopItem(RunRules rules, RunSnapshot state, int slot)
+    {
+        ref var run = ref state.Run;
+        if (!run.IsInShop
+            || Array.Find(ShopCatalog.GetStock(run, rules.Weapon), i => i.Slot == slot) is not { } item
+            || run.IsShopItemPurchased(slot)
+            || run.Coins < item.Price
+            || !ShopCatalog.IsUseful(item, rules.GetSpecs(run)[RunRules.Player], state.Fighters[RunRules.Player]))
         {
-            case 0: run.SkillLevel0++; break;
-            case 1: run.SkillLevel1++; break;
-            case 2: run.SkillLevel2++; break;
-            default: run.SkillLevel3++; break;
+            return false;
         }
 
-        run.RestActionUsed = true;
+        switch (item.Kind)
+        {
+            case ShopItemKind.UpgradeCard:
+                GrantCard(rules, state, item.CardId);
+                break;
+            case ShopItemKind.SkillUpgrade:
+                RaiseSkillLevel(ref run, item.SkillSlot, item.SkillLevels);
+                break;
+            default:
+                state.Fighters[RunRules.Player].RefillResources(rules.GetSpecs(run)[RunRules.Player]);
+                break;
+        }
+
+        run.Coins -= item.Price;
+        run.ShopPurchasedMask |= (byte)(1 << slot);
         return true;
     }
 
@@ -341,6 +364,7 @@ public static class RunSim
         else if (AreAllEnemiesDefeated(state.Fighters))
         {
             run.IsBossEnraged = false;
+            run.Coins += RunRules.GetClearCoins(run.Node, run.Chapter);
             if (run.IsAreaBoss)
             {
                 run.Rank = RunRules.CalculateRank(run.ElapsedTicks, run.MaxCombo, run.DamageTaken);
@@ -397,6 +421,29 @@ public static class RunSim
         else
         {
             EnterStage(rules, state, run.Chapter, RunRules.StagesPerChapter, isAreaBoss: true);
+        }
+    }
+
+    /// <summary>カードを1枚加える。最大HPの増えるカードなら、増えた分を回復する。</summary>
+    private static void GrantCard(RunRules rules, RunSnapshot state, UpgradeId card)
+    {
+        ref var run = ref state.Run;
+        run.Cards = run.Cards.Add(card);
+        if (card == UpgradeId.GuardCrystal)
+        {
+            state.Fighters[RunRules.Player].Heal(BuildModifiers.GuardCrystalHp, rules.GetSpecs(run)[RunRules.Player]);
+        }
+    }
+
+    private static void RaiseSkillLevel(ref RunState run, int slot, int levels)
+    {
+        var level = (byte)Math.Min(run.GetSkillLevel(slot) + levels, RunState.MaxSkillUpgradeLevel);
+        switch (slot)
+        {
+            case 0: run.SkillLevel0 = level; break;
+            case 1: run.SkillLevel1 = level; break;
+            case 2: run.SkillLevel2 = level; break;
+            default: run.SkillLevel3 = level; break;
         }
     }
 
@@ -486,6 +533,11 @@ public static class RunSim
         ClearRoutes(ref run);
         run.IsBossEnraged = false;
         run.RestActionUsed &= run.Node != NodeKind.Rest;
+        if (run.Node == NodeKind.Shop)
+        {
+            run.EnterShop();
+        }
+
         if (run.Node.IsSpecial())
         {
             SetPhase(ref run, RunPhase.Intermission, RunSubPhase.SpecialNode);

@@ -444,7 +444,11 @@ internal sealed partial class RouteMapNode : Button
     private const float SettleSeconds = 1f;
 
     private readonly float _delay;
+    private readonly NodeEmblem _emblem;
     private float _age;
+
+    /// <summary>マウスが乗っている度合い（0〜1）。</summary>
+    private float _hover;
 
     public RouteMapNode(NodeKind kind, RouteNodeState state, int lane, int slot, int column, Vector2 center, float radius, bool isCurrent, float delay)
     {
@@ -455,7 +459,6 @@ internal sealed partial class RouteMapNode : Button
         FocusMode = FocusModeEnum.None;
         Size = Vector2.One * radius * 2f;
         Position = center - (Size * 0.5f);
-        PivotOffset = Size * 0.5f;
         MouseDefaultCursorShape = state == RouteNodeState.Selectable ? CursorShape.PointingHand : CursorShape.Arrow;
         foreach (var style in (ReadOnlySpan<string>)["normal", "hover", "pressed", "focus", "disabled"])
         {
@@ -463,14 +466,14 @@ internal sealed partial class RouteMapNode : Button
         }
 
         // 輪と印を紋章の手前に描けるよう、紋章は自分の奥に置く。
-        var emblem = new NodeEmblem { Node = kind, Radius = radius, ShowBehindParent = true, MouseFilter = MouseFilterEnum.Ignore, Size = Size };
-        emblem.SelfModulate = state switch
+        _emblem = new NodeEmblem { Node = kind, Radius = radius, ShowBehindParent = true, MouseFilter = MouseFilterEnum.Ignore, Size = Size };
+        _emblem.SelfModulate = state switch
         {
             RouteNodeState.Future => new Color(0.72f, 0.7f, 0.68f),
             RouteNodeState.Cleared => new Color(0.8f, 0.78f, 0.72f),
             _ => Colors.White,
         };
-        AddChild(emblem);
+        AddChild(_emblem);
         var isSelectable = state == RouteNodeState.Selectable;
         var label = MenuUi.AddLabel(this, look.ShortName, isSelectable || kind.IsBoss() ? 17 : 15, isSelectable ? Colors.White : new Color("e0cfae"), 6);
         label.HorizontalAlignment = HorizontalAlignment.Center;
@@ -511,32 +514,38 @@ internal sealed partial class RouteMapNode : Button
         {
             _age += (float)delta;
             Animate((float)delta);
-            if (_age > SettleSeconds && State != RouteNodeState.Selectable && !IsCurrent)
+            if (_age > SettleSeconds && State != RouteNodeState.Selectable)
             {
-                Scale = Vector2.One;
                 SetProcess(false);
             }
         }
     }
 
-    /// <summary>現在地に近い列から順に浮かび上がらせ、選べるノードは脈打たせる。</summary>
+    /// <summary>現在地に近い列から順に浮かび上がらせ、選べるノードは明るさで脈打たせる。拡縮すると絵と文字が震えるので、大きさは変えない。</summary>
     private void Animate(float delta)
     {
         var shown = Mathf.SmoothStep(0f, 1f, Mathf.Clamp((_age - _delay) / 0.2f, 0f, 1f));
-        var target = State != RouteNodeState.Selectable ? 1f : IsHovered() ? 1.17f : 1f + (0.025f * Mathf.Sin(_age * 4.2f));
-        Scale = Vector2.One * (delta <= 0f ? 0.85f : Mathf.Lerp(Scale.X, target, 1f - Mathf.Exp(-16f * delta)));
+        if (State == RouteNodeState.Selectable)
+        {
+            _hover = Mathf.Lerp(_hover, IsHovered() ? 1f : 0f, 1f - Mathf.Exp(-16f * delta));
+            var light = Mathf.Lerp(1f + (0.06f * Pulse), 1.25f, _hover);
+            _emblem.SelfModulate = new Color(light, light, light);
+        }
+
         Modulate = State == RouteNodeState.Skipped ? new Color(0.55f, 0.55f, 0.6f, 0.38f * shown) : Colors.White with { A = shown };
         QueueRedraw();
     }
+
+    /// <summary>選べるノードの脈動（0〜1）。</summary>
+    private float Pulse => 0.5f + (0.5f * Mathf.Sin(_age * 4.2f));
 
     public override void _Draw()
     {
         var center = Size * 0.5f;
         if (State == RouteNodeState.Selectable)
         {
-            var pulse = 0.5f + (0.5f * Mathf.Sin(_age * 4.2f));
-            var glow = IsHovered() ? 1f : 0.45f + (0.4f * pulse);
-            DrawArc(center, Radius + 9f, 0f, Mathf.Tau, 64, Tint with { A = 0.2f * glow }, 13f, antialiased: true);
+            var glow = Mathf.Lerp(0.45f + (0.4f * Pulse), 1f, _hover);
+            DrawArc(center, Radius + 9f, 0f, Mathf.Tau, 64, Tint with { A = (0.2f + (0.2f * _hover)) * glow }, 13f, antialiased: true);
             DrawArc(center, Radius + 3f, 0f, Mathf.Tau, 64, Tint.Lightened(0.45f) with { A = glow }, 3.5f, antialiased: true);
 
             // 外へ広がって消える輪。
@@ -552,7 +561,7 @@ internal sealed partial class RouteMapNode : Button
 
         if (IsCurrent)
         {
-            DrawCurrentMarker(new Vector2(center.X, center.Y - Radius - 8f + (2.5f * Mathf.Sin(_age * 3f))));
+            DrawCurrentMarker(new Vector2(center.X, center.Y - Radius - 8f));
         }
     }
 

@@ -18,6 +18,9 @@ public partial class LineCameraRig : Node3D
     /// <summary>スキル暗転のズームの進み具合（0〜1）。</summary>
     private float _skillZoom;
 
+    /// <summary>メニュー用の構図へ移る進み具合（0〜1）。</summary>
+    private float _menuFocus;
+
     /// <summary>揺れの残り振幅(m)と経過秒数。</summary>
     private float _shake;
     private float _shakeTime;
@@ -27,6 +30,12 @@ public partial class LineCameraRig : Node3D
 
     /// <summary>スキルの溜めによる細かい地鳴りの振幅(m)。</summary>
     private float _rumble;
+
+    /// <summary>注視点を収める s の範囲。null なら追従対象をそのまま追う。</summary>
+    public (float Min, float Max)? FocusRange { get; set; }
+
+    /// <summary>右側のメニューに隠れないよう、追従対象へ寄って画面の左側に映すか。滑らかに切り替わる。</summary>
+    public bool MenuFraming { get; set; }
 
     [Export] public Camera3D? Camera { get; set; }
 
@@ -64,15 +73,22 @@ public partial class LineCameraRig : Node3D
     private const int HeavyHitTicks = 10;
     private const int HeaviestHitTicks = 36;
 
+    /// <summary>メニュー用の構図で、寄る距離の倍率・注視点の高さ・追従対象を映す横の位置（画面の中央が 0、左端が 1）・切り替わる速さ。</summary>
+    private const float MenuZoomScale = 0.5f;
+    private const float MenuFocusHeight = 0.95f;
+    private const float MenuScreenX = 0.5f;
+    private const float MenuSharpness = 7f;
+
     /// <summary>補間なしで追従対象の正面へ移動する。</summary>
     public void Snap(Stage3D stage, float s, float y)
     {
-        _s = s;
+        _s = ClampFocus(s);
         _y = y;
         _lookAhead = 0f;
         _shake = 0f;
         _rumble = 0f;
         _skillZoom = 0f;
+        _menuFocus = MenuFraming ? 1f : 0f;
         _lateral = stage.SampleFrame(s).Lateral;
         Apply(stage);
     }
@@ -103,10 +119,11 @@ public partial class LineCameraRig : Node3D
     {
         _skillZoom = Mathf.Lerp(
             _skillZoom, skillFocus, Damp(skillFocus > _skillZoom ? SkillZoomInSharpness : SkillZoomOutSharpness, delta));
+        _menuFocus = Mathf.Lerp(_menuFocus, MenuFraming ? 1f : 0f, Damp(MenuSharpness, delta));
         _rumble = charge * charge * ChargeRumble * ShakeScale;
         var targetLookAhead = speedRatio * LookAheadDistance;
         _lookAhead = Mathf.Lerp(_lookAhead, targetLookAhead, Damp(LookAheadSharpness, delta));
-        _s = Mathf.Lerp(_s, s, Damp(FollowSharpness, delta));
+        _s = Mathf.Lerp(_s, ClampFocus(s), Damp(FollowSharpness, delta));
         _y = Mathf.Lerp(_y, y, Damp(VerticalSharpness, delta));
         _shake = Mathf.Lerp(_shake, 0f, Damp(_shakeDecay, delta));
         _shakeTime += delta;
@@ -116,6 +133,8 @@ public partial class LineCameraRig : Node3D
         Apply(stage);
     }
 
+    private float ClampFocus(float s) => FocusRange is { } range && !MenuFraming ? Mathf.Clamp(s, range.Min, range.Max) : s;
+
     private void Apply(Stage3D stage)
     {
         if (Camera is null)
@@ -124,15 +143,22 @@ public partial class LineCameraRig : Node3D
         }
 
         var pitch = Mathf.DegToRad(PitchDegrees);
-        var focus = stage.SampleFrame(_s + _lookAhead).Position + (Vector3.Up * (_y + FocusHeight));
+        var focus = stage.SampleFrame(_s + _lookAhead).Position + (Vector3.Up * (_y + Mathf.Lerp(FocusHeight, MenuFocusHeight, _menuFocus)));
         var back = (_lateral * Mathf.Cos(pitch)) + (Vector3.Up * Mathf.Sin(pitch));
 
         // カメラと注視点を同時にずらし、向きは変えずに画面だけを揺らす。
         var right = Vector3.Up.Cross(_lateral);
         focus += ((right * Mathf.Sin(_shakeTime * 71f)) + (Vector3.Up * Mathf.Cos(_shakeTime * 89f))) * Mathf.Max(_shake, _rumble);
 
+        var distance = Distance * Mathf.Lerp(1f, SkillZoomScale, _skillZoom) * Mathf.Lerp(1f, MenuZoomScale, _menuFocus);
+        if (_menuFocus > 0f)
+        {
+            var size = Camera.GetViewport().GetVisibleRect().Size;
+            focus += right * (Mathf.Tan(Mathf.DegToRad(Camera.Fov * 0.5f)) * distance * (size.X / size.Y) * MenuScreenX * _menuFocus);
+        }
+
         // 注視点・法線は Stage3D 基準なので、ワールド座標へ直してから置く。
         var toWorld = stage.GlobalTransform;
-        Camera.LookAtFromPosition(toWorld * (focus + (back * (Distance * Mathf.Lerp(1f, SkillZoomScale, _skillZoom)))), toWorld * focus, Vector3.Up);
+        Camera.LookAtFromPosition(toWorld * (focus + (back * distance)), toWorld * focus, Vector3.Up);
     }
 }

@@ -12,6 +12,9 @@ public enum StageLaunch
     /// <summary>敵の動かない練習場。</summary>
     Training,
 
+    /// <summary>1-1 の前の準備エリア。夜の野営地で、職業・着せ替え・成長を整えてから出撃する。</summary>
+    PrepCamp,
+
     /// <summary>1-1 からエリアボスまでのラン。</summary>
     Run,
 
@@ -60,8 +63,11 @@ public partial class BattleRunner
 
     public StageLaunch Launch { get; set; } = StageLaunch.Training;
 
-    /// <summary>拠点へ戻る操作がされた。受け取る側がなければ、戻る操作は出さない。</summary>
+    /// <summary>準備エリアへ戻る操作がされた。受け取る側がなければ、オプションに戻る操作を出さず、その場で準備エリアを始める。</summary>
     public event Action? ReturnRequested;
+
+    /// <summary>タイトルへ戻る操作がされた。受け取る側がなければ、戻る操作は出さない。</summary>
+    public event Action? TitleRequested;
 
     private void AddRunOverlays()
     {
@@ -75,10 +81,12 @@ public partial class BattleRunner
         _node = new SpecialNodeOverlay { Name = "SpecialNodeOverlay", IsBlocked = () => IsMenuOpen };
         AddChild(_node);
         _node.Completed += CompleteSpecialNode;
+        AddRestOverlays();
+        AddShopOverlays();
         _result = new RunResultOverlay { Name = "RunResultOverlay" };
         AddChild(_result);
         _result.RetryRequested += () => _floorFader.Run(StartRun);
-        _result.ReturnRequested += ReturnToHub;
+        _result.ReturnRequested += ReturnToPrepCamp;
 
         // カード選択と結果より手前、オプションより奥に置く。
         _floorFader = new ScreenFader { Name = "FloorFader", Layer = 40, Duration = 0.22f };
@@ -88,11 +96,11 @@ public partial class BattleRunner
         AddRunJumps();
     }
 
-    private void ReturnToHub()
+    private void ReturnToPrepCamp()
     {
         if (ReturnRequested is null)
         {
-            StartTraining();
+            _floorFader.Run(StartPrepCamp);
             return;
         }
 
@@ -112,21 +120,33 @@ public partial class BattleRunner
         _runRules = new RunRules(Stage.Map, _spec, Save!.Meta.Upgrades);
         var run = new RunSnapshot();
         RunSim.Start(_runRules, (uint)Random.Shared.NextInt64(), run);
+        SetUpRun(run);
+        BattleHud.InRun = true;
+        ShowFloor(run);
+    }
+
+    /// <summary>始めたばかりのランを、今の戦闘として描画につなぐ。</summary>
+    private void SetUpRun(RunSnapshot run)
+    {
         SetUpBattle(_runRules.GetSpecs(run.Run), playerCount: 1, localPlayer: 0, run.Projectiles.Length);
         _run = run;
         _current = run.Fighters;
         _projectiles = run.Projectiles;
-        BattleHud.InRun = true;
         BattleHud.ShowTraining(false);
         ShowSwitches();
-        ShowFloor(run);
     }
 
     /// <summary>ランを片付ける。練習場やオンラインを始める前に呼ばれる。</summary>
     private void LeaveRun()
     {
         _run = null;
-        _glitchTransition.Cancel();
+        _inPrepCamp = false;
+        if (_glitchTransition.IsClosing)
+        {
+            // 閉じきった裏で次を始めたときは、幕が開く演出を残す。
+            _glitchTransition.Cancel();
+        }
+
         _isChangingFloor = false;
         _isRewarded = false;
         _wipeoutTicks = 0;
@@ -138,7 +158,9 @@ public partial class BattleRunner
         ResetStage();
         CloseRunOverlays();
         BattleHud.InRun = false;
+        BattleHud.SecondaryWeapon = null;
         BattleHud.Dungeon.RunFloor = null;
+        BattleHud.Dungeon.PlaceName = null;
         BattleHud.ShowBuild(default);
     }
 
@@ -148,6 +170,8 @@ public partial class BattleRunner
         _route.Close();
         _node.Close();
         _result.Close();
+        CloseRestOverlays();
+        CloseShopOverlays();
     }
 
     /// <summary>始まったばかりのフロアの性能・地形・敵を、画面へ反映する。</summary>
@@ -160,10 +184,24 @@ public partial class BattleRunner
         _shownFloor = run.Run.Floor;
         ResetGlitch();
         ShowBoss(run.Run.Node);
-        var floorMap = _runRules.GetActiveMap(run.Run);
-        Stage.ApplyProceduralStage(
-            run.Run.Seed, run.Run.Floor, floorMap.Platforms, floorMap.MidSplit, floorMap.GroundProfile, run.Run.Chapter, run.Run.Node,
-            (floorMap.MinS, floorMap.MaxS));
+        LeaveRestCamp();
+        LeaveShopArea();
+        if (run.Run.Node == NodeKind.Rest)
+        {
+            EnterRestCamp(run);
+        }
+        else if (run.Run.Node == NodeKind.Shop)
+        {
+            EnterShopArea(run);
+        }
+        else
+        {
+            var floorMap = _runRules.GetActiveMap(run.Run);
+            Stage.ApplyProceduralStage(
+                run.Run.Seed, run.Run.Floor, floorMap.Platforms, floorMap.MidSplit, floorMap.GroundProfile, run.Run.Chapter, run.Run.Node,
+                (floorMap.MinS, floorMap.MaxS));
+        }
+
         ApplyStageTheme();
         ApplyRunSpecs(run);
         BattleHud.Dungeon.RunFloor = run.Run.Floor;
@@ -175,6 +213,12 @@ public partial class BattleRunner
     private void ApplyRunSpecs(RunSnapshot run)
     {
         _specs = _runRules.GetSpecs(run.Run).ToArray();
+        if (_restCamp.Visible)
+        {
+            _specs[RunRules.Boss] = ScarecrowSpec;
+        }
+
+        BattleHud.SecondaryWeapon = run.Run.SecondaryWeapon;
         BattleHud.Setup(_specs[_localPlayer]);
     }
 
@@ -183,6 +227,8 @@ public partial class BattleRunner
     {
         _runRules = new RunRules(Stage.Map, _spec, _runRules.Meta);
         ApplyRunSpecs(run);
+        RefreshRestMenu(run);
+        RefreshShopMenu(run);
     }
 
     private void StepRun(RunSnapshot run)
@@ -190,6 +236,18 @@ public partial class BattleRunner
         if (_isChangingFloor)
         {
             HoldFrame();
+            return;
+        }
+
+        if (IsResting)
+        {
+            StepRestCamp(run);
+            return;
+        }
+
+        if (IsShopping)
+        {
+            StepShopArea(run);
             return;
         }
 
@@ -292,7 +350,7 @@ public partial class BattleRunner
         }
     }
 
-    /// <summary>マップで選んだ行き先へ進む。戦闘なら幕を挟み、特殊ノードなら画面だけを切り替える。</summary>
+    /// <summary>マップで選んだ行き先へ進む。戦闘と休憩マップとショップなら幕を挟み、イベントなら画面だけを切り替える。</summary>
     private void ChooseRoute(int slot)
     {
         if (_run is not { } run || _isChangingFloor || !run.Run.IsAwaitingRoute || run.Run.GetRouteNode(slot) is not { } node)
@@ -300,7 +358,7 @@ public partial class BattleRunner
             return;
         }
 
-        if (node.IsSpecial())
+        if (node == NodeKind.Event)
         {
             SwitchOverlay(run, Advance);
         }
@@ -326,15 +384,12 @@ public partial class BattleRunner
             : ChangeFloor(run, Advance);
         if (advanced)
         {
+            CloseRestOverlays();
+            CloseShopOverlays();
             BattleHud.Flash(color);
         }
 
-        bool Advance()
-        {
-            // 転職・スキル強化を選ぶ画面ができるまでは、休憩では何も選ばずに進むと回復を使ったことにする。
-            RunSim.UseRestHeal(_runRules, run);
-            return RunSim.CompleteSpecialNode(_runRules, run);
-        }
+        bool Advance() => RunSim.CompleteSpecialNode(_runRules, run);
     }
 
     /// <summary>背景は止めたまま、幕を挟まずにランを進め、次の選択画面へ切り替える。</summary>
@@ -363,6 +418,10 @@ public partial class BattleRunner
         UpdateBgm();
         BattleHud.Dungeon.RunFloor = run.Run.Floor;
         CloseRunOverlays();
+
+        // 等速で動かしていた休憩マップとショップも、戦闘の後と同じく暗くしてスローで流す。
+        SwitchWipeoutSlowFactor(WipeoutDraftSlowFactor);
+        _wipeoutDimActive = true;
         OpenPausedOverlay(run);
         return true;
     }
@@ -404,7 +463,17 @@ public partial class BattleRunner
         // 決定に使ったキーを押し続けていても、次の戦闘でジャンプなどが暴発しないようにする。
         run.Fighters[RunRules.Player].PrevButtons = ReadInput().Buttons;
         ShowFloor(run);
-        if (run.Run.IsPaused)
+        if (IsResting)
+        {
+            WarpIn();
+            OpenRestBar(run);
+        }
+        else if (IsShopping)
+        {
+            WarpIn();
+            OpenShopBar(run);
+        }
+        else if (run.Run.IsPaused)
         {
             _wipeoutSlowFactor = WipeoutDraftSlowFactor;
             _wipeoutDimActive = true;
@@ -471,7 +540,7 @@ public partial class BattleRunner
 
         Span<InputFrame> emptyInputs = stackalloc InputFrame[RunRules.FighterCount];
         emptyInputs.Clear();
-        CombatWorld.Step(run.Fighters, emptyInputs, _specs, _runRules.GetActiveMap(run.Run), _events, ref run.World, run.Projectiles);
+        CombatWorld.Step(run.Fighters, emptyInputs, _specs, _restCamp.Visible || _shopArea.Visible ? _restMap : _runRules.GetActiveMap(run.Run), _events, ref run.World, run.Projectiles);
 
         player.Hp = savedHp;
         player.Mp = savedMp;
@@ -549,6 +618,7 @@ public partial class BattleRunner
     {
         _world = run.World;
         ref readonly var state = ref run.Run;
+        BattleHud.ShowCoins(state.Coins);
         _dungeon = new DungeonState
         {
             Phase = state.Phase switch

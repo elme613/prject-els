@@ -55,14 +55,16 @@ public static class UpgradeCatalog
     /// 武器に合う特化カードと共通カードから、重複のない3枚を抽選する。結果は引数だけで決まる。
     /// 上限まで取ったカードは出ない。候補が足りない枠は <see cref="UpgradeId.None"/> になる。
     /// </summary>
+    /// <param name="minimumRarity">これより希少度の低いカードは出さない。</param>
     public static void RollDraft(
-        uint seed, WeaponKind weapon, in UpgradeStackCounts owned, out UpgradeId c0, out UpgradeId c1, out UpgradeId c2)
+        uint seed, WeaponKind weapon, in UpgradeStackCounts owned, out UpgradeId c0, out UpgradeId c1, out UpgradeId c2,
+        UpgradeRarity minimumRarity = UpgradeRarity.Common)
     {
         Span<int> weights = stackalloc int[Cards.Length];
         var total = 0;
         for (var i = 0; i < weights.Length; i++)
         {
-            weights[i] = GetWeight(Cards[i], weapon, owned);
+            weights[i] = Cards[i].Rarity >= minimumRarity ? GetWeight(Cards[i], weapon, owned) : 0;
             total += weights[i];
         }
 

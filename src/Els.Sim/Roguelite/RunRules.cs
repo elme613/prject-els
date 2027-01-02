@@ -31,6 +31,16 @@ public sealed class RunRules
     /// <summary>イベントで得るシャード。</summary>
     public const int EventShards = 15;
 
+    // --- 突破報酬のコイン。基本額に、チャプター1つごとの増加額を足す ---
+    public const int BattleCoins = 15;
+    public const int BattleCoinsPerChapter = 5;
+    public const int EliteCoins = 30;
+    public const int EliteCoinsPerChapter = 10;
+
+    /// <summary>大型ボスとエリアボスのコイン。</summary>
+    public const int LargeBossCoins = 45;
+    public const int LargeBossCoinsPerChapter = 15;
+
     private readonly FighterSpec _playerSpec;
 
     /// <summary>ステージごとの地形と、敵（雑魚・ボス）の性能。並びは通し番号の順。</summary>
@@ -131,6 +141,15 @@ public sealed class RunRules
 
         return generated;
     }
+
+    /// <summary>ステージを突破したときに得るコイン。戦闘のない特殊ノードでは 0。</summary>
+    public static int GetClearCoins(NodeKind node, int chapter) => node switch
+    {
+        NodeKind.Battle => BattleCoins + (BattleCoinsPerChapter * chapter),
+        NodeKind.EliteBoss => EliteCoins + (EliteCoinsPerChapter * chapter),
+        NodeKind.LargeBoss or NodeKind.AreaBoss => LargeBossCoins + (LargeBossCoinsPerChapter * chapter),
+        _ => 0,
+    };
 
     /// <summary>クリアタイム・最大コンボ・被ダメージを各3点で採点し、合計で評価を決める。</summary>
     public static DungeonRank CalculateRank(int elapsedTicks, int maxCombo, int damageTaken)

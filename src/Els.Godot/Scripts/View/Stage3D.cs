@@ -121,6 +121,9 @@ public partial class Stage3D : Node3D
     /// <summary>今のステージの色と光。太陽・空・霧は、ステージを替えた側がこれに合わせる。</summary>
     internal StageTheme Theme { get; private set; } = StageTheme.Morning;
 
+    /// <summary>今のステージが、休憩マップかショップの、道の続かない平らな広場か。</summary>
+    internal bool IsRestCamp { get; private set; }
+
     public override void _Ready()
     {
         Rebuild();
@@ -331,7 +334,8 @@ public partial class Stage3D : Node3D
         }
 
         // ボスの広場は、予告の範囲と祭壇を見渡せるよう曲がりを抑える。
-        var shape = (CurveShape)PickVaried(runSeed, 0x43555256u, floor, CurveShapeCount);
+        IsRestCamp = node is NodeKind.Rest or NodeKind.Shop;
+        var shape = IsRestCamp ? CurveShape.GentleArc : (CurveShape)PickVaried(runSeed, 0x43555256u, floor, CurveShapeCount);
         var bend = node is NodeKind.LargeBoss or NodeKind.AreaBoss ? 0.6f : 1f;
         _path!.Curve = CreateProceduralCurve(stageSeed, shape, bend, activeRange ?? (0f, TargetCurveLength));
         _archetype = (SceneryArchetype)PickVaried(runSeed, 0x5343454Eu, floor, ArchetypeCount);
@@ -367,6 +371,7 @@ public partial class Stage3D : Node3D
         _scenerySeed = StageScenery.DefaultSeed;
         _archetype = null;
         Theme = StageTheme.Morning;
+        IsRestCamp = false;
         _isProceduralStage = false;
         Rebuild();
     }

@@ -5,7 +5,7 @@ using Godot;
 
 namespace Els.Game.Flow;
 
-/// <summary>タイトルと拠点の背景。森の遺跡に今の自キャラを立たせ、カメラの位置を画面ごとに変える。</summary>
+/// <summary>タイトルの背景。森の遺跡に今の自キャラを立たせる。</summary>
 public partial class Showcase3D : Node3D
 {
     /// <summary>キャラの立つ位置(s)。足場が頭上に重ならず、奥に遺跡が見える場所。</summary>
@@ -27,7 +27,7 @@ public partial class Showcase3D : Node3D
 
     public override void _Ready()
     {
-        // 戦闘の暗転の明るさを持ち込まない。タイトルと拠点は常に通常の明るさ。
+        // 戦闘の暗転の明るさを持ち込まない。タイトルは常に通常の明るさ。
         RenderingServer.GlobalShaderParameterSet("freeze_dim", 1f);
         AddChild(new WorldEnvironment { Name = "WorldEnvironment", Environment = ResourceLoader.Load<Godot.Environment>("res://Scenes/ForestEnvironment.tres") });
         AddChild(new DirectionalLight3D
@@ -77,9 +77,6 @@ public partial class Showcase3D : Node3D
 
     /// <summary>正面から何度回して見せるか。滑らかに回る。</summary>
     public void Face(float degrees) => _targetYaw = FrontYaw + Mathf.DegToRad(degrees);
-
-    /// <summary>今の向きから回す。マウスのドラッグに使う。</summary>
-    public void Turn(float degrees) => _targetYaw += Mathf.DegToRad(degrees);
 
     public override void _Process(double delta)
     {

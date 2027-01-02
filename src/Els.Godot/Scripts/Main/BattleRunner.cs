@@ -110,7 +110,7 @@ public partial class BattleRunner : Node3D
     /// <summary>敵の表示。並びは <see cref="_current"/> からプレイヤーを除いたもの。</summary>
     private readonly EnemyView3D[] _enemies = new EnemyView3D[EnemyCount];
 
-    /// <summary>ボスの表示。並びは精鋭・大型・エリアボスで、今のステージのものだけを <see cref="_enemies"/> の最後に入れる。</summary>
+    /// <summary>ボスの表示。並びは精鋭・大型・エリアボス・休憩マップのカカシで、今のステージのものだけを <see cref="_enemies"/> の最後に入れる。</summary>
     private EnemyView3D[] _bosses = [];
     private AreaBarrier3D[] _barriers = [];
     private HitSparks3D _sparks = null!;
@@ -175,6 +175,12 @@ public partial class BattleRunner : Node3D
 
         // オプションで変えた内容は、前回終了時の状態から始める。
         _gameOptions.Load();
+        if (ReturnRequested is null)
+        {
+            // タイトルから来たときは、起動時に反映し終えている。
+            DisplaySettings.ApplyAtStartup(GetWindow(), _gameOptions);
+        }
+
         ZeroCooldowns = _gameOptions.ZeroCooldowns;
         InfiniteHpMp = _gameOptions.InfiniteHpMp;
         EnemyAiEnabled = _gameOptions.EnemyAiEnabled;
@@ -195,6 +201,7 @@ public partial class BattleRunner : Node3D
             new EnemyView3D(BossMeshes.Create()) { Name = "EliteBoss" },
             new EnemyView3D(BossMeshes.CreateLargeBoss()) { Name = "LargeBoss" },
             new EnemyView3D(BossMeshes.CreateAreaBoss()) { Name = "AreaBoss" },
+            new EnemyView3D(ScarecrowMeshes.Create()) { Name = "RestScarecrow", StatusHeight = ScarecrowMeshes.Height + 0.3f },
         ];
         _enemies[^1] = _bosses[0];
         var floor3 = new RunRules(Stage.Map, _spec).GetActiveMap(new RunState { Chapter = 3, Stage = 1 });
@@ -238,6 +245,8 @@ public partial class BattleRunner : Node3D
         _projectileView = new Projectiles3D { Name = "Projectiles" };
         Stage.AddChild(_projectileView);
         AddStageHazards();
+        AddRestCamp();
+        AddShopArea();
         BattleHud.Setup(_spec);
         _fighters.Add(Fighter);
         Fighter.SetWeapon(_spec.Weapon);
@@ -258,6 +267,10 @@ public partial class BattleRunner : Node3D
         if (Launch == StageLaunch.Run)
         {
             StartRun();
+        }
+        else if (Launch == StageLaunch.PrepCamp)
+        {
+            StartPrepCamp();
         }
         else
         {
@@ -285,7 +298,14 @@ public partial class BattleRunner : Node3D
             return;
         }
 
-        if (Input.IsActionJustPressed(ResetAction) && _run is null or { Run.IsFinished: true })
+        if (_inPrepCamp)
+        {
+            if (Input.IsActionJustPressed(ResetAction) && !_prepMenu.Visible)
+            {
+                DepartFromPrepCamp();
+            }
+        }
+        else if (Input.IsActionJustPressed(ResetAction) && _run is null or { Run.IsFinished: true })
         {
             // Rキーで出撃する。途中の強化を失わないよう、ランの最中は効かない。
             StartRun();
@@ -300,8 +320,8 @@ public partial class BattleRunner : Node3D
             ResetCooldowns();
         }
 
-        // ランの武器は、出撃したときのまま変えられない。
-        for (var i = 0; _run is null && i < WeaponActions.Length; i++)
+        // ランの武器は、出撃したときのまま変えられない。準備エリアのメニューでは、同じ数字キーをタブの切り替えに使う。
+        for (var i = 0; (_run is null || (_inPrepCamp && !_isChangingFloor && !_prepMenu.Visible)) && i < WeaponActions.Length; i++)
         {
             if (Input.IsActionJustPressed(WeaponActions[i]))
             {
@@ -330,10 +350,10 @@ public partial class BattleRunner : Node3D
         _projectiles.CopyTo(_previousProjectiles, 0);
     }
 
-    /// <summary>ソロの武器を持ち替える。出している技は安全に打ち切り、すでに放った弾と再使用待ちはそのまま残す。ラン中と試合中は変えられない。</summary>
+    /// <summary>ソロの武器を持ち替える。出している技は安全に打ち切り、すでに放った弾と再使用待ちはそのまま残す。準備エリアでも変えられるが、ラン中と試合中は変えられない。</summary>
     private void SetWeapon(WeaponKind weapon)
     {
-        if (_session is not null || _run is not null)
+        if (_session is not null || (_run is not null && !_inPrepCamp))
         {
             _options.SetWeapon(_spec.Weapon);
             return;
@@ -345,28 +365,61 @@ public partial class BattleRunner : Node3D
             return;
         }
 
-        FighterSim.CancelAttack(ref _current[_localPlayer], _localPlayer, _spec, ref _world);
+        ref var world = ref _world;
+        if (_run is { } camp)
+        {
+            world = ref camp.World;
+        }
+
+        FighterSim.CancelAttack(ref _current[_localPlayer], _localPlayer, _spec, ref world);
         _spec = _spec with { Weapon = weapon, Skills = _skillLoadouts.TableFor(weapon) };
         _skillWindow.SetCurrentWeapon(weapon);
-        _rules = new DungeonRules(Stage.Map, _spec);
-        _specs = _rules.Specs.ToArray();
         Fighter.SetWeapon(weapon);
-        BattleHud.Setup(_spec);
+        if (_run is { } run)
+        {
+            // 持ち替えた武器のスキルを、すぐに試せるようにする。
+            _current[_localPlayer].ResetSkillCooldowns();
+            RebuildPrepCamp(run);
+        }
+        else
+        {
+            _rules = new DungeonRules(Stage.Map, _spec);
+            _specs = _rules.Specs.ToArray();
+            BattleHud.Setup(_spec);
+        }
+
         SavePlayer();
     }
 
-    /// <summary>道中とボス戦で曲を替え、対戦ではボス戦の曲を使う。決着後は、直前の曲を流し続ける。</summary>
+    /// <summary>ランではノードの種類とチャプターの時間帯で、練習場では道中とボス戦で曲を替え、対戦では大型ボスの曲を使う。決着後は、直前の曲を流し続ける。</summary>
     private void UpdateBgm()
     {
         if (!_hasEnemies)
         {
-            Audio.PlayBgm(BgmTrack.Boss);
+            Audio.PlayBgm(BgmTrack.LargeBoss);
         }
         else if (!_dungeon.IsFinished)
         {
-            Audio.PlayBgm(_dungeon.Phase is DungeonPhase.BossIntro or DungeonPhase.BossFight ? BgmTrack.Boss : BgmTrack.Stage);
+            Audio.PlayBgm(_run is { } run
+                ? GetRunBgm(run.Run.Chapter, run.Run.Node)
+                : _dungeon.Phase is DungeonPhase.BossIntro or DungeonPhase.BossFight ? BgmTrack.LargeBoss : BgmTrack.StageMorning);
         }
     }
+
+    /// <summary>ランの今の場所に合う曲。道中の時間帯の分け方は <see cref="StageTheme.Get"/> に揃える。</summary>
+    private static BgmTrack GetRunBgm(int chapter, NodeKind node) => node switch
+    {
+        NodeKind.Rest => BgmTrack.Rest,
+        NodeKind.EliteBoss => BgmTrack.EliteBoss,
+        NodeKind.LargeBoss => BgmTrack.LargeBoss,
+        NodeKind.AreaBoss => BgmTrack.AreaBoss,
+        _ => chapter switch
+        {
+            2 => BgmTrack.StageDusk,
+            >= 3 => BgmTrack.StageNight,
+            _ => BgmTrack.StageMorning,
+        },
+    };
 
     /// <summary>オプションウインドウを作る。オフラインなら、開いている間はツリーごと一時停止し、Simも演出も効果音も止める。</summary>
     private void AddOptions()
@@ -377,6 +430,11 @@ public partial class BattleRunner : Node3D
         _options.BgmVolumeChanged += volume => { Audio.BgmVolume = volume; SaveOptions(); };
         _options.SeVolumeChanged += volume => { Audio.SeVolume = volume; SaveOptions(); };
         _options.MuteToggled += ToggleMute;
+        _options.SetDisplay(_gameOptions);
+        _options.DisplayModeChanged += mode => { _gameOptions.DisplayMode = mode; ApplyDisplay(); };
+        _options.ResolutionChanged += size => { (_gameOptions.ResolutionWidth, _gameOptions.ResolutionHeight) = (size.X, size.Y); ApplyDisplay(); };
+        _options.GraphicsQualityChanged += quality => { _gameOptions.GraphicsQuality = quality; ApplyDisplay(); };
+        _options.VSyncChanged += on => { _gameOptions.VSync = on; ApplyDisplay(); };
         _options.SetAppearance(Fighter.Appearance);
         _options.SetWeapon(_spec.Weapon);
         _options.AppearanceChanged += SetAppearance;
@@ -386,6 +444,10 @@ public partial class BattleRunner : Node3D
             if (on)
             {
                 StartTraining();
+            }
+            else if (ReturnRequested is not null)
+            {
+                StartPrepCamp();
             }
             else
             {
@@ -399,7 +461,13 @@ public partial class BattleRunner : Node3D
         _options.UnlockAllChanged += SetUnlockAllCosmetics;
         if (ReturnRequested is not null)
         {
-            _options.AddFooterAction("拠点へ戻る", ReturnToHub);
+            var prepare = _options.AddFooterAction("準備エリアへ戻る", ReturnToPrepCamp);
+            _options.OpenChanged += _ => prepare.Visible = !_inPrepCamp;
+        }
+
+        if (TitleRequested is not null)
+        {
+            _options.AddFooterAction("タイトルへ戻る", () => TitleRequested?.Invoke());
         }
 
         _options.ZeroCooldownsChanged += on => { ZeroCooldowns = on; SaveOptions(); };
@@ -501,6 +569,13 @@ public partial class BattleRunner : Node3D
         SaveOptions();
     }
 
+    /// <summary>変わった画面・グラフィックの設定を、反映して保存する。</summary>
+    private void ApplyDisplay()
+    {
+        DisplaySettings.Apply(GetWindow(), _gameOptions);
+        SaveOptions();
+    }
+
     /// <summary>オプションの今の状態を保存し、次回起動時も同じ状態で始める。</summary>
     private void SaveOptions()
     {
@@ -545,7 +620,7 @@ public partial class BattleRunner : Node3D
     private void ApplyDebugSettings(ref WorldState world)
     {
         world.ZeroCooldowns = ZeroCooldowns;
-        world.InfiniteHpMp = InfiniteHpMp || _training;
+        world.InfiniteHpMp = InfiniteHpMp || _training || _inPrepCamp;
     }
 
     public override void _Process(double delta)
@@ -569,6 +644,7 @@ public partial class BattleRunner : Node3D
             ? Mathf.Clamp((_wipeoutSlowSubTick + rawAlpha) / slowFactor, 0f, 1f)
             : rawAlpha;
         var animDt = slowFactor > 1 ? dt / slowFactor : dt;
+        UpdatePrepView(dt);
         UpdateFocus();
         ref readonly var preFocusPrev = ref _previous[_focusPlayer];
         ref readonly var preFocusCurr = ref _current[_focusPlayer];
@@ -611,7 +687,7 @@ public partial class BattleRunner : Node3D
         _skillTypography.Render(CameraRig.Camera, focusWorldPos, dt);
         BattleHud.Render(local, _specs[_localPlayer], skillFocus, EnemyAiEnabled, dt);
         // 暗転は技が終わって行動できるようになるまで保つ。WIPEOUT中はカードや行き先を選択するまで背景暗転を維持する。
-        var skillDim = _run is { Run.Phase: RunPhase.Intermission } ? 0f
+        var skillDim = _run is { Run.Phase: RunPhase.Intermission } && !IsInFreeArea ? 0f
             : _world.IsSkillFreezing || focusMove is { SkillFreezeTicks: > 0 } ? 1f : 0f;
         var wipeoutDim = _wipeoutDimActive ? 0.70f : 0f;
         var dimFocus = Mathf.Max(skillDim, wipeoutDim);
@@ -625,6 +701,8 @@ public partial class BattleRunner : Node3D
     /// <summary>ステージを既定（平地・標準の朝）へ戻す。練習場・オンラインの地形は、必ずこの後に <see cref="Stage3D.Map"/> から作る。</summary>
     private void ResetStage()
     {
+        LeaveRestCamp();
+        LeaveShopArea();
         Stage.ResetToDefaultStage();
         ApplyStageTheme();
     }
@@ -668,6 +746,7 @@ public partial class BattleRunner : Node3D
         _sun.LightEnergy = _sunEnergy * _freezeDim;
         _environment.BackgroundEnergyMultiplier = _freezeDim;
         _environment.FogLightColor = _fogColor * _freezeDim;
+        _restCamp.SetDim(_freezeDim);
 
         // 暗い背景の手前に出すスキル名やエフェクトが滲まないよう、暗転中はボケも引く。
         if (_lens is not null)
@@ -690,8 +769,8 @@ public partial class BattleRunner : Node3D
 
         foreach (var barrier in _barriers)
         {
-            barrier.Visible = !_training;
-            if (!_training)
+            barrier.Visible = !_training && !_restCamp.Visible && !_shopArea.Visible;
+            if (barrier.Visible)
             {
                 barrier.Render(Stage, barrier.S == (barrier.Outward > 0 ? _dungeon.ActiveMaxS : _dungeon.ActiveMinS), dt);
             }
